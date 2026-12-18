@@ -1,4 +1,4 @@
-"""Smoke test the local onepic:0.6-nas image. No NAS or private media required."""
+"""Smoke test the local onepic:0.7-nas image. No NAS or private media required."""
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 import json
@@ -32,7 +32,7 @@ def request(path, expected=200, *, cookie="", data=None, headers=None):
 
 def synthetic(size, *args):
     return subprocess.check_output([
-        "docker", "run", "--network", "none", "--rm", "--pull=never", "onepic:0.6-nas",
+        "docker", "run", "--network", "none", "--rm", "--pull=never", "onepic:0.7-nas",
         "ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=10",
         "-threads", "1", *args, "pipe:1",
     ])
@@ -123,9 +123,18 @@ def check(root):
         cookie = login()
         pages = "/api/v1/media/query"
         request(pages, 401, data={})
+        mount = json.loads(request("/api/v1/folders", cookie=cookie)[1])["folders"][0]
+        assert mount["mode"] is None and not mount["selection"]
+        assert json.loads(request(pages, cookie=cookie, data={})[1])["total"] == 0
+        folder = "/api/v1/folders/" + mount["id"]
+        request(folder + "/browse", 401, data={})
+        choice = json.loads(request(folder + "/browse", cookie=cookie, data={})[1])["current"]
+        assert choice["relative"] == ""
         # The new client never downloads the legacy list. Fetch the latter
         # only as a reference for byte size and ordering on the same dataset.
         start = time.monotonic()
+        request(folder, 204, cookie=cookie, data={"mode": "ro", "previous": None, "selection": [choice],
+                                                  "revision": mount["revision"]})
         first_body = request(pages, cookie=cookie, data={})[1]
         cold = round(time.monotonic()-start, 2)
         first = json.loads(first_body)
@@ -246,7 +255,8 @@ def check(root):
         wait_ready()
         request("/api/media", 401, cookie=cookie)
         cookie = login()
-        assert json.loads(request("/api/v1/folders", cookie=cookie)[1])["folders"][0]["mode"] == "ro"
+        saved = json.loads(request("/api/v1/folders", cookie=cookie)[1])["folders"][0]
+        assert saved["mode"] == "ro" and saved["selection"] == [choice]
         _, _, _, stats = catalog(True)
         assert stats["reused"] == COUNT + 2 and stats["live"] == 1
         assert preview(clip)[0] == "hit" and preview(phone)[0] == "hit"

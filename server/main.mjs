@@ -196,14 +196,29 @@ export async function createApp({
         return frame.mp4 ? send(200, frame.mp4, 'video/mp4') : send(200, frame.jpeg, 'image/jpeg')
       }
       if (read && path === '/api/v1/folders') return json(catalog.folders())
+      const browse = path.match(/^\/api\/v1\/folders\/([a-f0-9]{64})\/browse$/)
+      if (browse) {
+        if (req.method !== 'POST') return send(405)
+        if (req.headers['content-type'] !== 'application/json') return send(415)
+        const { data, error } = await readJson(req, 8192)
+        if (error) return send(error)
+        try {
+          const entries = await catalog.browse(browse[1], data)
+          if (!(tokens.get(token) > Date.now())) return send(401)
+          return json(entries)
+        } catch (err) {
+          return send(err.status || (['EACCES', 'EPERM'].includes(err.code) ? 403 : 404))
+        }
+      }
       const folder = path.match(/^\/api\/v1\/folders\/([a-f0-9]{64})$/)
       const trash = path.match(/^\/api\/v1\/media\/([a-f0-9]{64})\/trash$/)
       const bin = path.match(/^\/api\/v1\/trash\/([a-f0-9-]{36})\/(restore|purge)$/)
       if (folder || trash || bin) {
         if (req.method !== 'POST') return send(405)
         if (req.headers['content-type'] !== 'application/json') return send(415)
-        const { data, error } = await readJson(req)
+        const { data, error } = await readJson(req, folder ? 640 * 1024 : 4096)
         if (error) return send(error)
+        if (!(tokens.get(token) > Date.now())) return send(401)
         try {
           if (folder) await catalog.mount(folder[1], data, false)
           else if (trash) await catalog.modify(trash[1], 'trash', data)

@@ -3,7 +3,16 @@ import { ChevronRight, Folder, LockKeyhole, Pencil, Trash2 } from 'lucide-react'
 import { showcase, type Media } from './library'
 
 type Mode = 'ro' | 'rw'
-type FolderInfo = { id: string; name: string; mode: Mode | null; allowWrite: boolean }
+export type Choice = { relative: string; token?: string; unavailable?: boolean }
+export type BrowsePage = { current: Choice; entries: Choice[]; after: string | null }
+export type FolderInfo = {
+  id: string
+  name: string
+  mode: Mode | null
+  allowWrite: boolean
+  revision?: string
+  selection?: Choice[]
+}
 type Trashed = { id: string; mount: string; title: string; created: number }
 type Storage = { folders: FolderInfo[]; trash: Trashed[] }
 type Action = 'restore' | 'purge'
@@ -43,8 +52,10 @@ export function useFolders(lock: () => void, toast: (text: string) => void) {
         if (!res.ok) {
           toast(
             res.status === 403
-              ? '目录不允许写入，请检查挂载权限'
-              : '操作未完成，请检查同名文件、权限或重新扫描',
+              ? '访问被拒绝，请检查目录的挂载和账户权限'
+              : res.status === 409 && path.startsWith('folders/')
+                ? '目录或设置已变化，请核对选择后重试'
+                : '操作未完成，请检查同名文件、权限或重新扫描',
           )
           return false
         }
@@ -70,10 +81,51 @@ export function useFolders(lock: () => void, toast: (text: string) => void) {
           return { ...item, writable: root.mode === 'rw', folder: root.name }
         })
     },
+    async browse(
+      id: string,
+      location: { relative: string; after: string },
+      signal: AbortSignal,
+    ): Promise<BrowsePage | undefined> {
+      if (showcase) return
+      const res = await fetch('/api/v1/folders/' + id + '/browse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(location),
+        signal,
+      })
+      if (res.status === 401) {
+        lock()
+        return
+      }
+      if (!res.ok) throw Error()
+      return res.json()
+    },
+    async bind(
+      folder: FolderInfo,
+      selection: Choice[],
+      mode: Mode,
+      confirmWrite: boolean,
+      confirmRemove: boolean,
+    ) {
+      const ok = await write(
+        'folders/' + folder.id,
+        {
+          previous: folder.mode,
+          mode: selection.length ? mode : null,
+          revision: folder.revision,
+          selection: selection.map(({ relative, token }) => ({ relative, token })),
+          confirmWrite,
+          confirmRemove,
+        },
+        () => data,
+      )
+      if (!ok) await refresh().catch(() => {})
+      return ok
+    },
     mode(folder: FolderInfo, mode: Mode) {
       return write(
         'folders/' + folder.id,
-        { mode, previous: folder.mode, confirmWrite: mode === 'rw' },
+        { mode, previous: folder.mode, revision: folder.revision, confirmWrite: mode === 'rw' },
         () => ({
           ...data,
           folders: data.folders.map((f) => (f.id === folder.id ? { ...f, mode } : f)),
@@ -97,9 +149,13 @@ export function useFolders(lock: () => void, toast: (text: string) => void) {
     },
   }
 }
-type Props = { store: ReturnType<typeof useFolders>; changed: (text: string) => Promise<void> }
+type Props = {
+  openPicker: () => void
+  store: ReturnType<typeof useFolders>
+  changed: (text: string) => Promise<void>
+}
 
-export function Folders({ store, changed }: Props) {
+export function Folders({ store, changed, openPicker }: Props) {
   const [edit, select] = useState<FolderInfo>()
   const [mode, choose] = useState<Mode>('ro')
   const [confirmed, confirm] = useState(false)
@@ -231,19 +287,36 @@ export function Folders({ store, changed }: Props) {
     )
   return (
     <section className="folderPanel">
-      <h3>图库目录</h3>
+      <div className="row">
+        <h3>图库目录</h3>
+        {!showcase && (
+          <button className="soft" onClick={openPicker}>
+            选择文件夹
+          </button>
+        )}
+      </div>
       {store.folders.map((f) => (
         <button
           key={f.id}
           className="folderRow"
           onClick={() => {
+            if (!showcase && !f.mode) return openPicker()
             select(f)
             choose(f.mode ?? 'ro')
             confirm(false)
           }}
         >
           <Folder size={19} />
-          <strong>{f.name}</strong>
+          <strong>
+            {f.name}
+            {!!f.selection?.length && (
+              <span className="sourceSummary">
+                {f.selection
+                  .map((c) => (c.relative || '整个目录') + (c.unavailable ? '（不可访问）' : ''))
+                  .join('、')}
+              </span>
+            )}
+          </strong>
           <small>
             {f.mode === 'rw' ? (
               <>

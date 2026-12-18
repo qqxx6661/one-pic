@@ -56,6 +56,7 @@ import {
 } from './library'
 import { useCollections, LegacyCollections, AlbumSettings } from './Collections'
 import { ActiveFilters, GalleryFilters, type Selection } from './GalleryFilters'
+import { FolderPicker } from './FolderPicker'
 import { Folders, useFolders } from './Folders'
 import { Tasks, type TaskFilter } from './Tasks'
 import { useCatalog, DiskAlbum } from './Catalog'
@@ -75,7 +76,7 @@ const nav = [
   ['插件中心', Puzzle],
 ] as const
 type Page = (typeof nav)[number][0]
-type Sheet = 'settings' | 'import' | 'album' | 'delete' | 'manage' | 'filter' | null
+type Sheet = 'folders' | 'settings' | 'import' | 'album' | 'delete' | 'manage' | 'filter' | null
 const disk = !showcase && !!document.querySelector('meta[name="disk"]')
 const hasPreviews = disk && !!document.querySelector('meta[name="disk"][content="previews"]')
 const scope = disk ? 'disk-' : 'demo-'
@@ -300,7 +301,13 @@ function App() {
         lock()
         return
       }
-      if (!res.ok) throw new Error()
+      if (!res.ok) {
+        await store.refresh()
+        setAuth('ready')
+        setSheet('folders')
+        toast('无法扫描图库，请检查所选文件夹及读取权限')
+        return
+      }
       await store.refresh()
       if (disk && auth === 'ready') shared.rescan()
       setVideoCount(Number(res.headers.get('X-OnePic-Videos')))
@@ -334,7 +341,7 @@ function App() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (sheet) setSheet(null)
+        if (sheet && !store.saving) setSheet(null)
         else if (focus) setFocus(null)
         else if (drawer) setDrawer(false)
         else if (sortOpen) setSortOpen(false)
@@ -711,6 +718,17 @@ function App() {
         <nav>
           {nav.map(([name, Icon], i) => (
             <div key={name}>
+              {i === 4 && disk && (
+                <button
+                  onClick={() => {
+                    setDrawer(false)
+                    setSheet('folders')
+                  }}
+                >
+                  <Folder size={20} />
+                  图库文件夹
+                </button>
+              )}
               {i === 4 && <div className="navLabel">工具</div>}
               <button className={name === page ? 'selected' : ''} onClick={() => go(name)}>
                 <Icon size={20} strokeWidth={name === page ? 2.15 : 1.8} />
@@ -853,29 +871,17 @@ function App() {
                       ? '打开照片或视频，点击文件夹图标来添加。'
                       : disk
                         ? hasFolders
-                          ? '检查目录中的文件，或重新扫描。'
+                          ? '检查已选文件夹，或点击顶部的重新扫描。'
                           : '先选择一个目录，并设置原件的访问权限。'
                         : '导入本地媒体或在设置中开启示例图库。'}
                 </p>
                 <button
                   className="soft"
                   onClick={() =>
-                    showcase || page !== '图库'
-                      ? go('图库')
-                      : disk
-                        ? hasFolders
-                          ? scan(true)
-                          : setSheet('settings')
-                        : setSheet('import')
+                    showcase || page !== '图库' ? go('图库') : disk ? setSheet('folders') : setSheet('import')
                   }
                 >
-                  {showcase || page !== '图库'
-                    ? '浏览图库'
-                    : disk
-                      ? hasFolders
-                        ? '重新扫描'
-                        : '添加目录'
-                      : '导入文件'}
+                  {showcase || page !== '图库' ? '浏览图库' : disk ? '选择文件夹' : '导入文件'}
                 </button>
               </div>
             )}
@@ -1120,6 +1126,7 @@ function App() {
         <Modal
           title={
             {
+              folders: '选择文件夹',
               settings: '图库设置',
               filter: '筛选图库',
               manage: '管理相册',
@@ -1128,7 +1135,9 @@ function App() {
               delete: focus?.item.writable ? '移入回收站？' : '移除导入副本',
             }[sheet]
           }
-          close={() => setSheet(null)}
+          close={() => {
+            if (!store.saving) setSheet(null)
+          }}
         >
           {sheet === 'filter' && disk && (
             <GalleryFilters
@@ -1164,7 +1173,20 @@ function App() {
               </span>
             </div>
           )}
-          {sheet === 'settings' && (showcase || disk) && <Folders store={store} changed={changed} />}
+          {sheet === 'folders' && disk && (
+            <FolderPicker
+              store={store}
+              done={async (text) => {
+                setSheet(null)
+                setSelection({})
+                go('图库')
+                await changed(text)
+              }}
+            />
+          )}
+          {sheet === 'settings' && (showcase || disk) && (
+            <Folders store={store} changed={changed} openPicker={() => setSheet('folders')} />
+          )}
           {sheet === 'settings' && !showcase && (
             <>
               {disk && (

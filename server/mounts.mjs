@@ -15,6 +15,8 @@ import {
 } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 
+import { browseDirectories, matchesScope, scopeRevision, target, validateSelection } from './directories.mjs'
+
 export const key = (value) => createHash('sha256').update(value).digest('hex')
 const identity = (s) => s.dev + ':' + s.ino
 // Link count and change time change during a move. Keep the stable part for crash recovery.
@@ -79,11 +81,14 @@ function checkRestore(base) {
 export function mountStore(db, configs, database) {
   if (!Array.isArray(configs) || !configs.length) throw Error('Expected a nonempty directory list')
   db.exec(`CREATE TABLE IF NOT EXISTS mounts(id TEXT PRIMARY KEY, mode TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS folder_choices(id TEXT PRIMARY KEY, selection TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS trash(id TEXT PRIMARY KEY, mount TEXT NOT NULL, path TEXT NOT NULL,
       stamp TEXT NOT NULL, created INTEGER NOT NULL)`)
   const mode = db.prepare('SELECT mode FROM mounts WHERE id=?')
   const save = db.prepare('INSERT OR REPLACE INTO mounts VALUES (?,?)')
   const forget = db.prepare('DELETE FROM trash WHERE id=?')
+  const choices = db.prepare('SELECT selection FROM folder_choices WHERE id=?')
+  const saveChoices = db.prepare('INSERT OR REPLACE INTO folder_choices VALUES (?,?)')
   const roots = []
   for (const config of configs) {
     const path = realpathSync(config.path)
@@ -108,11 +113,24 @@ export function mountStore(db, configs, database) {
       current = 'ro'
       save.run(id, current)
     }
-    roots.push({ path, id, name, identity: identity(s), allowWrite, mode: current })
+    const stored = choices.get(id)
+    const selection = stored ? JSON.parse(stored.selection) : current ? [{ relative: '', token: id }] : []
+    roots.push({
+      path,
+      id,
+      name,
+      identity: identity(s),
+      allowWrite,
+      mode: selection.length ? current : null,
+      selection,
+    })
   }
   // Never silently reactivate a previously removed writable configuration.
   for (const row of db.prepare('SELECT id FROM mounts').all())
     if (!roots.some((r) => r.id === row.id)) db.prepare('DELETE FROM mounts WHERE id=?').run(row.id)
+
+  for (const row of db.prepare('SELECT id FROM folder_choices').all())
+    if (!roots.some((r) => r.id === row.id)) db.prepare('DELETE FROM folder_choices WHERE id=?').run(row.id)
 
   function verify(root) {
     check(root && realpathSync(root.path) === root.path && identity(stat(root.path)) === root.identity)
@@ -124,30 +142,61 @@ export function mountStore(db, configs, database) {
     return root
   }
   function status() {
-    const folders = roots.map(({ id, name, mode, allowWrite }) => ({ id, name, mode, allowWrite }))
+    const folders = roots.map((root) => ({
+      id: root.id,
+      name: root.name,
+      mode: root.mode,
+      allowWrite: root.allowWrite,
+      revision: scopeRevision(root),
+      selection: root.selection.map((choice) => {
+        try {
+          verify(root)
+          target(root, choice)
+          return choice
+        } catch {
+          return { ...choice, unavailable: true }
+        }
+      }),
+    }))
     const trash = []
     for (const row of db.prepare('SELECT * FROM trash ORDER BY created DESC').all()) {
       const root = roots.find((r) => r.id === row.mount)
-      if (!root?.mode || !inside(root.path, row.path)) continue
+      if (!matchesScope(root, row.path)) continue
       trash.push({ id: row.id, mount: root.id, title: relative(root.path, row.path), created: row.created })
     }
     return { folders, trash }
   }
+  // Stage changes in memory, then commit with the matching media index.
+  function persist(root) {
+    if (root.mode) save.run(root.id, root.mode)
+    else db.prepare('DELETE FROM mounts WHERE id=?').run(root.id)
+    saveChoices.run(root.id, JSON.stringify(root.selection))
+  }
   function setMode(id, data) {
     const root = get(id)
-    check(data && ['ro', 'rw'].includes(data.mode), 400)
+    const scoped = data?.selection !== undefined
+    check(data && (['ro', 'rw'].includes(data.mode) || (scoped && data.mode === null)), 400)
     check(data.previous === root.mode)
+    if (!scoped && data.revision !== undefined) check(data.revision === scopeRevision(root))
+    const selection = scoped
+      ? validateSelection(root, data)
+      : root.selection.length
+        ? root.selection
+        : [{ relative: '', token: id }]
     if (data.mode === 'rw') {
       check(root.allowWrite && data.confirmWrite === true, 403)
-      accessSync(root.path, constants.W_OK | constants.X_OK)
+      for (const choice of selection) accessSync(target(root, choice), constants.W_OK | constants.X_OK)
     }
-    save.run(id, data.mode)
-    const previous = root.mode
+    const previous = { mode: root.mode, selection: root.selection }
     root.mode = data.mode
+    root.selection = selection
     return () => {
-      if (previous === null) db.prepare('DELETE FROM mounts WHERE id=?').run(id)
-      else save.run(id, previous)
-      root.mode = previous
+      Object.assign(root, previous)
+      // Never reopen write access after a failed downgrade.
+      if (previous.mode === 'rw' && data.mode !== 'rw') {
+        root.mode = 'ro'
+        persist(root)
+      }
     }
   }
 
@@ -156,7 +205,7 @@ export function mountStore(db, configs, database) {
   function modify(row, action, data) {
     check(row, 404)
     const root = get(row.mount)
-    check(root.allowWrite && root.mode === 'rw', 403)
+    check(root.allowWrite && root.mode === 'rw' && matchesScope(root, row.path), 403)
     check(
       ['trash', 'restore', 'purge'].includes(action) &&
         data?.confirm === action &&
@@ -229,7 +278,7 @@ export function mountStore(db, configs, database) {
   function reconcile() {
     for (const row of db.prepare('SELECT * FROM trash').all()) {
       const root = roots.find((r) => r.id === row.mount)
-      if (!root?.mode || !inside(root.path, row.path)) continue
+      if (!matchesScope(root, row.path)) continue
       const parent = dirname(row.path)
       const dir = join(parent, '.onepic-trash-' + row.id)
       try {
@@ -241,7 +290,17 @@ export function mountStore(db, configs, database) {
       }
     }
   }
-  return { roots, status, get, verify, setMode, modify, reconcile }
+  return {
+    roots,
+    status,
+    get,
+    verify,
+    setMode,
+    modify,
+    reconcile,
+    persist,
+    browse: (id, body) => browseDirectories(get(id), body, pin),
+  }
 }
 
 function nameValid(name) {

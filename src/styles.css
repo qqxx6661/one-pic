@@ -2051,3 +2051,52 @@ main {
 @media (max-width: 390px) {
   .dateFields {grid-template-columns: minmax(0,1fr)}
 }
+
+.sourceSummary {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  margin-top: 3px;
+}
+.modal:has(.picker) {width:min(510px,100%)}
+.picker {font-size: 14px;overflow-wrap:anywhere}
+.picker p {font-size:13px}
+.pickBox {
+  margin: 12px 0;
+  border: 1px solid #dce3ef;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.pickPath, .pickEntry, .pickLock {
+  display:flex;
+  align-items:center;
+  gap:10px;
+}
+.pickPath {
+  background:var(--pale);
+  min-height:44px;
+  padding:6px 14px;
+}
+.pickPath button {width:26px; height:30px; flex-shrink:0}
+.pickEntry {
+  border-top:1px solid #ecf0f6;
+  padding:0 14px;
+  min-height:45px;
+}
+.pickEntry input {width:18px; height:18px; margin:0 4px; flex-shrink:0;cursor:pointer;accent-color:var(--blue)}
+.pickEntry button {flex:1;justify-content:flex-start;min-height:44px; text-align:left;min-width:0}
+.pickEntry button span {flex:1}
+.pickEntry svg {flex-shrink:0;color:#6582b4}
+.pickAll {cursor:pointer;color:#244d9f}
+.pickList {max-height:min(32dvh,240px);overflow:auto}
+.pickList p, .pickList > button {padding:10px 16px}
+.picker .scopeHint {margin-top:10px}
+.picker .mappingHelp {margin:12px 0 18px; font-size:13px}
+.mappingHelp summary {cursor:pointer;color:var(--blue)}
+.mappingHelp p {margin-top:7px}
+.picker .row button {font-size:13px;color:var(--blue)}
+.picked {display:flex;flex-wrap:wrap; gap:7px;max-height:105px;overflow:auto;margin:10px 0 14px}
+.picked button {font-size:13px;padding:6px 10px; border-radius:8px; background:#eff4fe;color:#2455c8;max-width:100%}
+.picked svg {flex-shrink:0}
+.picker .scopeWarning, .picker p[role='alert'] {color:#995420; margin-top:10px}

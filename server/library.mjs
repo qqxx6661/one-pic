@@ -4,6 +4,7 @@ import { key, mountStore, version, inside, prepareState } from './mounts.mjs'
 import { constants } from 'node:fs'
 import { lstat, open, opendir, realpath } from 'node:fs/promises'
 import { dirname, extname, join, relative } from 'node:path'
+import { matchesScope, target, visibleDirectory } from './directories.mjs'
 import { taskRegistry } from './tasks.mjs'
 import { collectionStore } from './collections.mjs'
 import { mediaPages } from './pages.mjs'
@@ -102,7 +103,7 @@ export async function library(
       throw error
     }
   }
-  async function scan() {
+  async function scan(changedRoot) {
     const entries = []
     const stats = { added: 0, updated: 0, removed: 0, reused: 0, live: 0 }
     let walked = 0,
@@ -126,7 +127,7 @@ export async function library(
         if (scanDelayMs && ++walked % 512 === 0) await sleep(scanDelayMs)
         if (dirent.isSymbolicLink() || dirent.name.startsWith('.')) continue
         // QTS can expose recycle bins and snapshots inside a shared folder.
-        if (dirent.isDirectory() && ['@Recycle', '@Recently-Snapshot'].includes(dirent.name)) continue
+        if (dirent.isDirectory() && !visibleDirectory(dirent.name)) continue
         const path = join(folder, dirent.name)
         if (dirent.isDirectory()) {
           await visit(root, path)
@@ -181,16 +182,30 @@ export async function library(
       }
     }
     db.exec('DELETE FROM staging; DELETE FROM seen; DELETE FROM pairs')
+    const visited = []
     for (const root of mounts.roots) {
       if (!root.mode) continue
       mounts.verify(root)
-      await visit(root, root.path)
+      for (const choice of root.selection) {
+        let folder
+        try {
+          folder = target(root, choice)
+        } catch (error) {
+          if (root === changedRoot) throw error
+          // Never fall back to scanning a parent or a replacement directory.
+          continue
+        }
+        await visit(root, folder)
+        visited.push([root, choice])
+      }
     }
     if (entries.length) flush()
     for (const root of mounts.roots) if (root.mode) mounts.verify(root)
+    for (const [root, choice] of visited) target(root, choice)
     mounts.reconcile()
     db.exec('BEGIN IMMEDIATE')
     try {
+      if (changedRoot) mounts.persist(changedRoot)
       stats.removed = db
         .prepare(
           `DELETE FROM media WHERE rowid NOT IN (SELECT rid FROM seen)
@@ -294,7 +309,7 @@ export async function library(
     const row = get.get(id)
     if (!row || (expectedVersion && row.version !== expectedVersion)) return null
     const root = mounts.get(row.mount)
-    if (!root.mode) return null
+    if (!matchesScope(root, row.path)) return null
     const { handle, stat, stamp } = await access(root, row.path)
     if (stamp !== row.version || row.bytes !== stat.size || row.modified !== stat.mtimeMs) {
       await handle.close()
@@ -342,7 +357,7 @@ export async function library(
       const row = get.get(id)
       if (!ready || !row) return null
       const root = mounts.get(row.mount)
-      return root.mode ? present(row) : null
+      return matchesScope(root, row.path) ? present(row) : null
     },
     json,
     scan: () =>
@@ -351,17 +366,17 @@ export async function library(
         return list()
       }),
     folders: mounts.status,
+    browse: mounts.browse,
     mount: (id, data, includeList = true) =>
       exclusive(async () => {
         const undo = mounts.setMode(id, data)
         ready = false
-        revision++
+        const pending = ++revision
         try {
-          await scan()
+          await scan(mounts.get(id))
           if (includeList) return list()
         } catch (err) {
-          // Never reopen a write permission that the user just revoked.
-          if (data.mode === 'rw' || data.previous === null) undo()
+          if (revision === pending) undo()
           throw err
         }
       }),

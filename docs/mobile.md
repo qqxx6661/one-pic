@@ -1,11 +1,11 @@
 # Android 和 iOS 接入计划
 
-现阶段已有响应式 Web 页面、本机服务和视频文字 API。手机尺寸的浏览器测试覆盖搜索、播放器、文字跳转和任务管理。尚无 Android 或 iOS 安装包，未完成真机验证。服务默认只接受回环地址。[NAS 轻量版](nas.md)可配置固定内网地址和 ONEPIC_ORIGIN，供手机浏览器在可信内网试用。日常使用建议通过独立的 HTTPS 主机名访问。
+现阶段已有响应式 Web 页面、本机服务和视频文字 API。手机尺寸的浏览器测试覆盖文件夹选择、搜索、播放器、文字跳转和任务管理。尚无 Android 或 iOS 安装包，未完成真机验证。服务默认只接受回环地址。[NAS 轻量版](nas.md)可配置固定内网地址和 ONEPIC_ORIGIN，供手机浏览器在可信内网试用。日常使用建议通过独立的 HTTPS 主机名访问。
 
 ## 实现顺序
 
 1. **私网访问与认证**。先实现可信 HTTPS 入口、一次性配对、按设备发放凭据与单独撤销。维持本机默认值。NAS 路径、插件密钥、GPU 凭据不交给手机。公网 Pages 不作为私人图库入口。
-2. **只读客户端**。优先复用 TypeScript 数据类型和客户端逻辑，评估 React Native。Android 用 Media3，iOS 用 AVPlayer 验证 Range 播放、横竖屏、耳机中断和按毫秒定位。仅在 NAS 上保存 OCR、语义向量和摘要，手机按需请求命中与小图。NAS 0.6 已提供小图、分页、HEIC 浏览、实况播放和跨设备收藏相册接口。还需真机验证长列表的内存回收和弱网重试。
+2. **只读客户端**。优先复用 TypeScript 数据类型和客户端逻辑，评估 React Native。Android 用 Media3，iOS 用 AVPlayer 验证 Range 播放、横竖屏、耳机中断和按毫秒定位。仅在 NAS 上保存 OCR、语义向量和摘要，手机按需请求命中与小图。NAS 0.7 已提供文件夹选择、小图、分页、HEIC 浏览、实况播放和跨设备收藏相册接口。还需真机验证长列表的内存回收和弱网重试。
 3. **用户选择的照片与视频**。在 iOS 上需保留实况照片的原图与配对视频资源，避免转码时丢弃配对标识。先使用系统选择器进行前台上传，校验后去重，保留原件。后续再单独开启备份，处理系统权限收缩、断网与断点续传。Android 用 WorkManager，iOS 用后台 URLSession 配合系统允许的调度机会。iOS 不承诺常驻或即时备份。仅 Wi-Fi、仅充电与暂停均应可选。
 4. **设备安全**。Android 用 Keystore 保护加密密钥，iOS 用 Keychain 保存凭据。设备锁定、退出或被撤销时清除本机派生缓存。将搜索原文和媒体地址排除在诊断日志外。
 
@@ -19,8 +19,9 @@
 | POST /api/v1/media/query | 读取筛选后的一页媒体。返回 items、total、videos 和 nextCursor |
 | GET /api/v1/collections | 返回 revision 和 albums，每本相册只含 id 与 name |
 | POST /api/v1/collections | 更新单项收藏或相册，成功后返回最新 revision、albums 和 changed。修改单项时另返回 item |
-| GET /api/v1/folders | 已授权的目录名称、权限上限、已选模式与回收项 |
-| POST /api/v1/folders/{id} | 用 previous 和 mode 设置 ro 或 rw，开启读写需显式 confirmWrite |
+| GET /api/v1/folders | 返回映射名称、权限上限、模式、revision、已选 selection 和回收项。无法访问的已选目录标记 unavailable |
+| POST /api/v1/folders/{id}/browse | 发送 `{}` 打开根目录，发送 relative 进入子目录，同层继续传 after 翻页。返回 current、entries 和 after。仅可选项有 token |
+| POST /api/v1/folders/{id} | 发送最新 revision、previous、mode 和 selection。每项原样使用 relative 和 token。mode 为 ro 或 rw，清空时传 null。缩小范围需 confirmRemove，开启读写需 confirmWrite。成功返回 204，409 时重新获取映射和目录 |
 | POST /api/v1/media/{id}/trash | 提交媒体 version 和 confirm 值 trash，移入回收站 |
 | POST /api/v1/trash/{id}/restore 或 purge | 提交与动作一致的 confirm，恢复或永久删除 |
 | POST /api/v1/plugins/ocr | 用布尔值 suspended 暂停或恢复图库后台识别 |
