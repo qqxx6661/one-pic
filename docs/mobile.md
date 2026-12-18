@@ -5,7 +5,7 @@
 ## 实现顺序
 
 1. **私网访问与认证**。先实现可信 HTTPS 入口、一次性配对、按设备发放凭据与单独撤销。维持本机默认值。NAS 路径、插件密钥、GPU 凭据不交给手机。公网 Pages 不作为私人图库入口。
-2. **只读客户端**。优先复用 TypeScript 数据类型和客户端逻辑，评估 React Native。Android 用 Media3，iOS 用 AVPlayer 验证 Range 播放、横竖屏、耳机中断和按毫秒定位。仅在 NAS 上保存 OCR、语义向量和摘要，手机按需请求命中与小图。NAS 0.5 已提供小图、分页、HEIC 浏览和实况播放接口。还需真机验证长列表的内存回收和弱网重试。
+2. **只读客户端**。优先复用 TypeScript 数据类型和客户端逻辑，评估 React Native。Android 用 Media3，iOS 用 AVPlayer 验证 Range 播放、横竖屏、耳机中断和按毫秒定位。仅在 NAS 上保存 OCR、语义向量和摘要，手机按需请求命中与小图。NAS 0.6 已提供小图、分页、HEIC 浏览、实况播放和跨设备收藏相册接口。还需真机验证长列表的内存回收和弱网重试。
 3. **用户选择的照片与视频**。在 iOS 上需保留实况照片的原图与配对视频资源，避免转码时丢弃配对标识。先使用系统选择器进行前台上传，校验后去重，保留原件。后续再单独开启备份，处理系统权限收缩、断网与断点续传。Android 用 WorkManager，iOS 用后台 URLSession 配合系统允许的调度机会。iOS 不承诺常驻或即时备份。仅 Wi-Fi、仅充电与暂停均应可选。
 4. **设备安全**。Android 用 Keystore 保护加密密钥，iOS 用 Keychain 保存凭据。设备锁定、退出或被撤销时清除本机派生缓存。将搜索原文和媒体地址排除在诊断日志外。
 
@@ -17,6 +17,8 @@
 | --- | --- |
 | HEAD /api/media | 验证清单或重新扫描，不返回清单正文，X-OnePic-Videos 提供独立视频总数，X-OnePic-Scan 返回最近一次扫描的 JSON 统计 |
 | POST /api/v1/media/query | 读取筛选后的一页媒体。返回 items、total、videos 和 nextCursor |
+| GET /api/v1/collections | 返回 revision 和 albums，每本相册只含 id 与 name |
+| POST /api/v1/collections | 更新单项收藏或相册，成功后返回最新 revision、albums 和 changed。修改单项时另返回 item |
 | GET /api/v1/folders | 已授权的目录名称、权限上限、已选模式与回收项 |
 | POST /api/v1/folders/{id} | 用 previous 和 mode 设置 ro 或 rw，开启读写需显式 confirmWrite |
 | POST /api/v1/media/{id}/trash | 提交媒体 version 和 confirm 值 trash，移入回收站 |
@@ -35,7 +37,21 @@
 | POST /api/v1/previews | action 取 pause、resume 或 clear。清空另需布尔值 confirm 为 true |
 | GET /api/file/{id} | 按需读取原件，支持单个 HTTP 字节范围 |
 
-**目录翻页**　首次发送 `{}` 获取最近 120 项。可选参数包括 `limit`（1–120）、`video`（只看视频）、`oldest`（最早在前）和 `query`（不超过 256 个字符的文件名关键词）。`ids` 限定收藏或相册中的媒体 ID，单次最多 16,384 个，设 `exclude: true` 可排除这批 ID。下次保持筛选条件并将响应的 nextCursor 作为 `cursor` 提交。nextCursor 为 null 表示结束。409 表示原游标已失效，应丢弃已加载列表并重查。查询条件不放进网址。
+**目录翻页**　首次发送 `{}` 获取最近 120 项。可选参数包括 `limit`（1–120）、`video`（只看视频）、`oldest`（最早在前）和 `query`（不超过 256 个字符的文件名关键词）。`ids` 限定指定媒体 ID，单次最多 16,384 个，设 `exclude: true` 可排除这批 ID。下次保持筛选条件并将响应的 nextCursor 作为 `cursor` 提交。nextCursor 为 null 表示结束。409 表示原游标已失效，应丢弃已加载列表并重查。查询条件不放进网址。
+
+**筛选与相册**　日期用 `from` 和 `to` 指定，可只传一端，按 YYYY-MM-DD 包含首尾两天。`mount` 取挂载目录 ID。`kind` 可为 photo、video 或 live。照片包含实况，视频仅含独立视频。使用 kind 时省略旧版 video 标志。`collection` 为 favorites 或相册 ID，不与 ids 混用。返回的单项媒体带可选的 collections 数组，缺省代表未加入任何集合。客户端不要拼装绝对文件路径。
+
+向 `/api/v1/collections` 发送 JSON，按下表选取字段。集合变更后，其他设备在重新打开、恢复前台或刷新时获取新状态。
+
+| action | 字段 |
+| --- | --- |
+| set | album 填 favorites 或相册 ID，media 与 version 来自当前媒体，selected 为布尔值 |
+| create | name 必填，创建并添加时另传 media 与 version |
+| rename | album、name 和 revision |
+| delete | album、revision 和字符串 confirm 为 delete。仅删除相册记录 |
+| merge | confirm 为 merge，favorites 为旧媒体 ID 数组，albums 为包含 name 和 ids 的对象数组。返回 stats 中的 added、created、skipped |
+
+响应 409 时重读状态并核对名称或版本，不自动重试删除。导入按同名合并，单批最多 16,384 条成员记录。最多 500 本相册，每个名称最长 50 个 UTF-16 代码单元。
 
 **视频文字**　全库查询可传 `includeMedia: true` 随命中一起获取去重后的 media 数组，按 mediaId 关联。查找可传 `{"query":"海边","limit":30,"offset":0}`。指定 `mediaId` 后可用空 query 获取单个视频的文字列表。limit 上限 100。用 nextOffset 读取下一页，为 null 时结束。任务运行期间结果可能增加，刷新应从第一页重新查询。
 
