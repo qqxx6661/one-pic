@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open, opendir, realpath } from 'node:fs/promises'
 import { extname, join, relative, sep } from 'node:path'
+import { createTextIndex } from './ocr.mjs'
 
 const types = new Map(
   Object.entries({
@@ -20,7 +21,7 @@ const types = new Map(
 const key = (path) => createHash('sha256').update(path).digest('hex')
 const localDate = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
 
-export async function library(directory, database) {
+export async function library(directory, database, recognizer) {
   const root = await realpath(directory)
   const db = new DatabaseSync(database)
   db.exec(`PRAGMA journal_mode=WAL;
@@ -72,30 +73,35 @@ export async function library(directory, database) {
       db.exec('ROLLBACK')
       throw error
     }
+    ocr.reconcile()
     return all.all().map(({ id, name, type, date, bytes }) => {
       const url = '/api/file/' + id,
         video = type.startsWith('video/')
       return { id, title: name, origin: 'disk', date, bytes, video, url, poster: video ? undefined : url }
     })
   }
+  async function openMedia(id) {
+    const row = get.get(id)
+    if (!row) return null
+    const { handle, stat } = await access(row.path)
+    if (row.bytes !== stat.size || row.modified !== stat.mtimeMs) {
+      await handle.close()
+      return null
+    }
+    return { handle, size: stat.size, type: row.type }
+  }
+  const ocr = createTextIndex(db, openMedia, recognizer)
   let scanning
   return {
+    ocr,
+    open: openMedia,
     scan() {
       return (scanning ??= scan().finally(() => {
         scanning = undefined
       }))
     },
-    async open(id) {
-      const row = get.get(id)
-      if (!row) return null
-      const { handle, stat } = await access(row.path)
-      if (row.bytes !== stat.size || row.modified !== stat.mtimeMs) {
-        await handle.close()
-        return null
-      }
-      return { handle, size: stat.size, type: row.type }
-    },
     close() {
+      ocr.close()
       db.close()
     },
   }

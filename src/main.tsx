@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Images,
@@ -9,7 +9,7 @@ import {
   Settings2,
   LayoutGrid,
   Grid3X3,
-  Cpu,
+  ListChecks,
   Menu,
   Upload,
   MapPin,
@@ -48,8 +48,10 @@ import {
   type Media,
   type Mode,
 } from './library'
-import { Compute, Plugins, StorageNote, Switch } from './Tools'
+import { Tasks } from './Tasks'
+import { Plugins, StorageNote, Switch } from './Tools'
 import { Viewer } from './Viewer'
+import { useOcr, useTextHits } from './Ocr'
 import './styles.css'
 
 const nav = [
@@ -58,8 +60,8 @@ const nav = [
   ['收藏', Heart],
   ['相册', Albums],
   ['智能搜索', Sparkles],
+  ['处理任务', ListChecks],
   ['插件中心', Puzzle],
-  ['算力中心', Cpu],
 ] as const
 type Page = (typeof nav)[number][0]
 type Sheet = 'settings' | 'import' | 'album' | 'delete' | null
@@ -167,8 +169,13 @@ function Modal({ title, close, children }: { title: string; close: () => void; c
     </div>
   )
 }
+function demoPage(): Page {
+  if (showcase && location.hash === '#tasks') return '处理任务'
+  if (showcase && location.hash === '#plugins') return '插件中心'
+  return '图库'
+}
 function App() {
-  const [page, setPage] = useState<Page>('图库')
+  const [page, setPage] = useState<Page>(demoPage)
   const [drawer, setDrawer] = useState(false)
   const [sheet, setSheet] = useState<Sheet>(null)
   const [showDemo, setShowDemo] = useState(!disk && persisted('showDemo', true))
@@ -189,6 +196,25 @@ function App() {
   const [busy, setBusy] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const timer = useRef(0)
+  const lock = useCallback(() => {
+    setPersonal([])
+    setFocus(null)
+    setSheet(null)
+    setQ('')
+    setAuth('login')
+  }, [])
+  const ocr = useOcr(disk && auth === 'ready' && !busy, lock)
+  const lookup = disk && page === '智能搜索' && flags.ocr && (mode === '全部' || mode === '文字')
+  const matches = useTextHits(lookup ? ocr : undefined, q)
+  useEffect(() => {
+    if (!showcase) return
+    function followLink() {
+      setFocus(null)
+      go(demoPage())
+    }
+    window.addEventListener('hashchange', followLink)
+    return () => window.removeEventListener('hashchange', followLink)
+  }, [])
   function toast(text: string) {
     clearTimeout(timer.current)
     setMessage(text)
@@ -203,15 +229,16 @@ function App() {
     try {
       const res = await fetch('/api/media')
       if (res.status === 401) {
-        setAuth('login')
+        lock()
         return
       }
       if (!res.ok) throw new Error()
       setPersonal(await res.json())
+      setFocus(null)
       setAuth('ready')
     } catch {
-      toast('目录读取失败，请检查本机服务')
-      setAuth('login')
+      toast('暂时无法打开图库，请稍后重试')
+      lock()
     } finally {
       setBusy(false)
     }
@@ -258,11 +285,29 @@ function App() {
           : true,
   )
   const hits = page === '智能搜索' ? search(all, q, mode, flags) : []
+  if (lookup && matches.hits.length) {
+    const byId = new Map(personal.map((item) => [item.id, item]))
+    for (const hit of matches.hits) {
+      const item = byId.get(hit.mediaId)
+      if (item)
+        hits.push({
+          item,
+          channel: '画面文字',
+          scene: { at: hit.atMs / 1000, text: hit.text, image: hit.preview, tags: '' },
+        })
+    }
+  }
   const hitOrder = [...new Set(hits.map((hit) => hit.item))]
   const totalVideo = visible.filter((m) => m.video).length
   function go(next: Page) {
     setDrawer(false)
     setPage(next)
+    if (showcase)
+      history.replaceState(
+        null,
+        '',
+        location.pathname + (next === '处理任务' ? '#tasks' : next === '插件中心' ? '#plugins' : ''),
+      )
     setAlbum('')
     setSortOpen(false)
     setSheet(null)
@@ -365,7 +410,7 @@ function App() {
               if (!res.ok) toast(res.status === 429 ? '请稍后再试' : '密码不正确')
               else await scan()
             } catch {
-              toast('无法连接本机服务')
+              toast('暂时无法连接图库')
             }
           }}
         >
@@ -488,10 +533,10 @@ function App() {
           <button className="storage" onClick={() => setSheet('settings')}>
             <HardDrive size={20} />
             <div>
-              <strong>{disk ? '只读目录' : showDemo ? '示例图库' : '本机图库'}</strong>
+              <strong>{disk ? '私人图库' : showDemo ? '示例图库' : '本机图库'}</strong>
               <small>
                 <i />
-                {showcase ? '公开演示' : disk ? '本机服务' : '本地模式'}
+                {showcase ? '公开演示' : disk ? '只读模式' : '本地模式'}
               </small>
             </div>
             <Settings2 size={17} />
@@ -660,26 +705,37 @@ function App() {
               {q && <span className="subtle">{hits.length} 个结果</span>}
             </div>
             <div className="filters">
-              {modeList.map((m) => (
-                <button
-                  key={m}
-                  className={mode === m ? 'active' : ''}
-                  onClick={() => {
-                    setMode(m)
-                    input.current?.focus()
-                  }}
-                >
-                  {m}
-                </button>
-              ))}
+              {modeList
+                .filter((m) => !disk || m !== '画面')
+                .map((m) => (
+                  <button
+                    key={m}
+                    className={mode === m ? 'active' : ''}
+                    onClick={() => {
+                      setMode(m)
+                      input.current?.focus()
+                    }}
+                  >
+                    {m}
+                  </button>
+                ))}
             </div>
             <p className="intro">
               {showDemo
-                ? '示例媒体可按画面标签和预设文字查找。点击视频片段直接播放。'
-                : '个人文件仅支持按文件名搜索，尚未建立 AI 索引。'}
+                ? '试试搜索画面内容或视频中的文字。点击片段可直接播放。'
+                : disk && ocr.status?.engine && flags.ocr
+                  ? '可按文件名或视频里的文字搜索。已识别 ' +
+                    ocr.status.jobs.filter((j) => j.state === 'complete').length +
+                    ' / ' +
+                    personal.filter((m) => m.video).length +
+                    ' 个视频。短暂出现的文字可能漏掉。'
+                  : disk
+                    ? '当前仅支持文件名搜索。请在插件中心查看文字识别设置。'
+                    : '导入的文件可按文件名搜索。'}
               {personal.length > 0 && showDemo ? ' 个人文件仅支持文件名。' : ''}
             </p>
-            {(!flags.scenes || !flags.ocr || !flags.vision) && (
+            {disk && ocr.problem && <p className="intro">{ocr.problem}</p>}
+            {(disk ? !flags.ocr : !flags.scenes || !flags.ocr || !flags.vision) && (
               <button className="textBtn" onClick={() => go('插件中心')}>
                 部分搜索插件已关闭，查看插件 <ChevronRight size={15} />
               </button>
@@ -700,7 +756,9 @@ function App() {
                 </div>
               </>
             )}
-            {q.trim() && !hits.length && (
+            {lookup && matches.error && <p className="intro">无法读取识别结果，请稍后重试。</p>}
+            {lookup && matches.loading && !hits.length && <p className="intro">正在查询画面文字…</p>}
+            {q.trim() && !hits.length && !(lookup && (matches.loading || matches.error)) && (
               <div className="empty">
                 <Search />
                 <h2>没有匹配结果</h2>
@@ -715,7 +773,11 @@ function App() {
                   onClick={() => open(item, scene?.at, hitOrder)}
                 >
                   <div className="resultPic">
-                    {scene || item.poster ? <img src={scene?.image ?? item.poster} alt="" /> : <Film />}
+                    {scene || item.poster ? (
+                      <img loading="lazy" src={scene?.image ?? item.poster} alt="" />
+                    ) : (
+                      <Film />
+                    )}
                     {item.video && (
                       <span className="duration">
                         <Play fill="white" size={12} />
@@ -730,10 +792,12 @@ function App() {
                 </button>
               ))}
             </div>
+            {lookup && matches.more}
           </section>
         )}
         {page === '插件中心' && (
           <Plugins
+            ocr={disk ? ocr : undefined}
             flags={flags}
             toggle={(k) => {
               const next = { ...flags, [k]: !flags[k] }
@@ -742,14 +806,17 @@ function App() {
             }}
           />
         )}
-        {page === '算力中心' && (
-          <Compute
-            personal={personal}
+        {page === '处理任务' && (
+          <Tasks
+            ocr={disk ? ocr : undefined}
+            enabled={flags.ocr && (disk || flags.scenes)}
+            items={all.filter((m) => m.video && (disk || m.origin === 'sample'))}
+            plugins={() => go('插件中心')}
             open={(m) =>
               open(
                 m,
                 0,
-                personal.filter((x) => x.video),
+                all.filter((x) => x.video && (disk || x.origin === 'sample')),
               )
             }
           />
@@ -757,6 +824,7 @@ function App() {
       </main>
       {focus && (
         <Viewer
+          ocr={disk ? ocr : undefined}
           key={focus.item.id}
           item={focus.item}
           at={focus.at}
@@ -789,7 +857,7 @@ function App() {
             <div className="note">
               <ShieldCheck size={19} />
               <span>
-                公开演示仅含合成素材和预设索引，不连接私人图库。收藏、相册和插件开关仅在当前页面生效，刷新后重置。
+                公开演示仅含合成素材和预设结果，不连接私人图库。收藏、相册和插件开关仅在当前页面生效，刷新后重置。
               </span>
             </div>
           )}
@@ -809,7 +877,7 @@ function App() {
                 <ShieldCheck size={20} />
                 <div>
                   <h3>仅本机处理</h3>
-                  <p>无云端连接，无外部推理请求</p>
+                  <p>照片和视频不会发送到其他设备</p>
                 </div>
               </div>
               {disk && (

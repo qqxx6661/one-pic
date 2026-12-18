@@ -1,0 +1,196 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, mkdir, writeFile, readFile, rm, unlink, symlink, copyFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
+import { library } from '../server/library.mjs'
+import { createApp } from '../server/main.mjs'
+import { rapidOCR } from '../server/rapidocr.mjs'
+
+async function fixture(t) {
+  const base = await mkdtemp(join(tmpdir(), 'onepic-'))
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const directory = join(base, 'media')
+  const path = join(directory, 'clip.mp4')
+  await mkdir(directory)
+  await writeFile(path, 'example')
+  await writeFile(join(directory, 'cover.jpg'), 'picture')
+  return { directory, path, database: join(base, 'catalog.db'), password: randomUUID() }
+}
+async function until(check, timeout = 3000) {
+  const deadline = Date.now() + timeout
+  while (!(await check())) {
+    if (Date.now() > deadline) assert.fail('Timed out waiting for OCR state')
+    await wait(12)
+  }
+}
+
+const preview = Buffer.from([255, 216, 255, 217]).toString('base64')
+const lines = ['单号 0042', '单号 0042', '', '单号 0042', 'A_B%']
+const frame = (i) => ({ atMs: i * 2000, text: lines[i], confidence: 0.9, preview })
+const engine = {
+  id: 'fixture-v1',
+  stepMs: 2000,
+  async *run(fd, done) {
+    yield { durationMs: 10000 }
+    for (let i = done; i < lines.length; i++) yield frame(i)
+  },
+}
+
+test('authenticated, paged, literal OCR search, thumbnail isolation and file revocation', async (t) => {
+  const options = await fixture(t)
+  const app = await createApp({ ...options, recognizer: engine })
+  await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve))
+  t.after(() => app.close())
+  const url = 'http://127.0.0.1:' + app.address().port
+  const base = '/api/v1/ocr'
+  const query = '/api/v1/search/ocr'
+  const login = await fetch(url + '/api/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: options.password }),
+  })
+  const cookie = login.headers.get('set-cookie').split(';')[0]
+  const call = (path, method = 'GET', data) =>
+    fetch(url + path, {
+      method,
+      headers: { cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    })
+  const search = async (data) => (await call(query, 'POST', data)).json()
+  const media = await (await call('/api/media')).json()
+  const id = media.find((m) => m.video).id
+  const task = base + '/' + id
+  assert.equal((await fetch(url + base)).status, 401)
+  assert.equal((await fetch(url + task, { method: 'POST' })).status, 401)
+  assert.equal((await fetch(url + query, { method: 'POST' })).status, 401)
+  assert.equal((await call(base + '/' + media.find((m) => !m.video).id, 'POST')).status, 404)
+  assert.equal((await fetch(url + task, { method: 'POST', headers: { cookie } })).status, 415)
+  assert.equal((await call(task, 'POST')).status, 200)
+  await until(async () => (await (await call(base)).json()).jobs[0].state === 'complete')
+  assert.equal((await call(task, 'POST')).status, 200)
+  assert.equal((await call(query, 'POST', { query: '' })).status, 400)
+  assert.equal((await call(query, 'POST', { query: '单号', limit: 1000 })).status, 400)
+  assert.equal((await call(query, 'POST', { query: '单号', mediaId: '../private' })).status, 400)
+  const first = await search({ query: '0042', limit: 1 })
+  assert.equal(first.nextOffset, 1)
+  assert.deepEqual(first.hits, [
+    { mediaId: id, atMs: 0, lastMs: 2000, text: '单号 0042', confidence: 0.9, preview: task + '/0.jpg' },
+  ])
+  const second = await search({ query: '0042', offset: first.nextOffset, limit: 1 })
+  assert.equal(second.hits[0].atMs, 6000)
+  assert.equal(second.nextOffset, null)
+  assert.equal((await search({ query: 'a_b%' })).hits.length, 0)
+  assert.equal((await search({ query: '%' })).hits.length, 1)
+  assert.equal((await search({ query: '', mediaId: id })).hits.length, 3)
+  const thumb = first.hits[0].preview
+  assert.equal((await fetch(url + thumb)).status, 401)
+  const jpg = await call(thumb)
+  assert.equal(jpg.headers.get('content-type'), 'image/jpeg')
+  assert.equal(jpg.headers.get('cache-control'), 'no-store')
+  assert.equal(Buffer.from(await jpg.arrayBuffer()).toString('base64'), preview)
+  await unlink(options.path)
+  await symlink(options.database, options.path)
+  assert.equal((await call(thumb)).status, 404)
+  assert.deepEqual((await search({ query: '0042' })).hits, [])
+  assert.deepEqual((await (await call(base)).json()).jobs, [])
+})
+
+test('checkpoints survive restart and pause, discard late frames and invalidate changed files', async (t) => {
+  const options = await fixture(t)
+  const starts = []
+  const controlled = {
+    ...engine,
+    async *run(fd, done, signal) {
+      starts.push(done)
+      yield { durationMs: 10000 }
+      yield frame(done)
+      if (done < 2) {
+        if (!signal.aborted)
+          await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
+        yield frame(done + 1)
+      } else for (let i = done + 1; i < lines.length; i++) yield frame(i)
+    },
+  }
+  let lib
+  const start = async () => {
+    lib = await library(options.directory, options.database, controlled)
+    return (await lib.scan()).find((m) => m.video).id
+  }
+  const id = await start()
+  const job = () => lib.ocr.status().jobs[0]
+  lib.ocr.change(id, 'start')
+  lib.ocr.change(id, 'start')
+  await until(() => job().done === 1)
+  lib.ocr.change(id, 'pause')
+  lib.close()
+  await start()
+  assert.equal(job().state, 'paused')
+  assert.equal(job().done, 1)
+  lib.ocr.change(id, 'start')
+  await until(() => job().done === 2)
+  lib.close()
+  await start()
+  await until(() => job().state === 'complete')
+  assert.deepEqual(starts, [0, 1, 2])
+  assert.equal(job().done, 5)
+  assert.equal((await lib.ocr.search({ query: '0042' })).hits.length, 2)
+  await writeFile(options.path, 'replaced media')
+  await lib.scan()
+  assert.equal(job(), undefined)
+  assert.equal((await lib.ocr.search({ query: '0042' })).hits.length, 0)
+  lib.ocr.change(id, 'start')
+  await until(() => job().done === 1)
+  lib.ocr.change(id, 'delete')
+  await wait(25)
+  assert.equal(job(), undefined)
+  assert.equal((await lib.ocr.search({ query: '0042' })).hits.length, 0)
+  assert.equal(await readFile(options.path, 'utf8'), 'replaced media')
+  lib.close()
+})
+
+test('invalid plugin output fails closed and a disabled worker cannot launch jobs', async (t) => {
+  const { directory, database } = await fixture(t)
+  const bad = {
+    ...engine,
+    async *run() {
+      yield { durationMs: 10000 }
+      yield frame(4)
+    },
+  }
+  const lib = await library(directory, database, bad)
+  const id = (await lib.scan()).find((m) => m.video).id
+  lib.ocr.change(id, 'start')
+  await until(() => lib.ocr.status().jobs[0].state === 'failed')
+  assert.equal(lib.ocr.status().jobs[0].done, 0)
+  lib.close()
+  const disabled = await library(directory, database)
+  await disabled.scan()
+  assert.equal(disabled.ocr.change(id, 'start'), false)
+  assert.equal(disabled.ocr.status().engine, null)
+  disabled.close()
+})
+
+const python = process.env.ONEPIC_OCR_PYTHON
+test(
+  'CPU integration reads Chinese text from the sample video without using its labels',
+  { skip: !python },
+  async (t) => {
+    const { path, directory, database } = await fixture(t)
+    await copyFile(new URL('../public/demo/2.mp4', import.meta.url), path)
+    const lib = await library(directory, database, rapidOCR(python))
+    t.after(() => lib.close())
+    const id = (await lib.scan()).find((m) => m.video).id
+    lib.ocr.change(id, 'start')
+    const job = () => lib.ocr.status().jobs[0]
+    await until(() => ['failed', 'complete'].includes(job().state), 60000)
+    assert.equal(job().state, 'complete')
+    assert.equal(job().done, 8)
+    const { hits } = await lib.ocr.search({ query: '海边' })
+    assert.equal(hits.length, 1)
+    assert.equal(hits[0].atMs, 8000)
+    assert.ok((await lib.ocr.preview(id, 8000)).length > 100)
+  },
+)

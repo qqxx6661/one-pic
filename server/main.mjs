@@ -5,15 +5,30 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { library, byteRange } from './library.mjs'
+import { rapidOCR } from './rapidocr.mjs'
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
 const hash = (s) => createHash('sha256').update(s).digest()
 
-export async function createApp({ directory, password, database }) {
+async function readJson(req) {
+  let body = ''
+  req.setEncoding('utf8')
+  for await (const chunk of req) {
+    body += chunk
+    if (body.length > 4096) return { error: 413 }
+  }
+  try {
+    return { data: JSON.parse(body) }
+  } catch {
+    return { error: 400 }
+  }
+}
+
+export async function createApp({ directory, password, database, recognizer }) {
   if (directory && (!password || password.length < 12))
     throw Error('Set ONEPIC_PASSWORD to at least 12 characters before opening a private directory.')
   const index = await readFile(join(dist, 'index.html'), 'utf8')
-  const catalog = directory ? await library(directory, database) : null
+  const catalog = directory ? await library(directory, database, recognizer) : null
   const tokens = new Map()
   const failed = []
   const html = catalog ? index.replace('<head>', '<head><meta name="disk" content="on">') : index
@@ -62,18 +77,9 @@ export async function createApp({ directory, password, database }) {
       while (failed.length && failed[0] < now - 60000) failed.shift()
       if (failed.length >= 8) return send(429)
       if (req.headers['content-type'] !== 'application/json') return send(415)
-      let body = ''
-      req.setEncoding('utf8')
-      for await (const chunk of req) {
-        body += chunk
-        if (body.length > 4096) return send(413)
-      }
-      let value
-      try {
-        value = JSON.parse(body)?.password
-      } catch {
-        return send(400)
-      }
+      const { data, error } = await readJson(req)
+      if (error) return send(error)
+      const value = data?.password
       if (typeof value !== 'string' || !timingSafeEqual(hash(value), hash(password))) {
         failed.push(now)
         return send(401)
@@ -88,6 +94,36 @@ export async function createApp({ directory, password, database }) {
       tokens.delete(token)
       res.setHeader('Set-Cookie', 'onepic=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0')
       return send(204)
+    }
+    if (path.startsWith('/api/v1/')) {
+      const { ocr } = catalog
+      const json = (data) => send(200, JSON.stringify(data), 'application/json')
+      if (read && path === '/api/v1/ocr') return json(ocr.status())
+      if (!ocr.enabled) return send(404)
+      if (!read && req.headers['content-type'] !== 'application/json') return send(415)
+      if (req.method === 'POST' && path === '/api/v1/search/ocr') {
+        const { data, error } = await readJson(req)
+        if (error) return send(error)
+        const result = await ocr.search(data ?? {})
+        return result ? json(result) : send(400)
+      }
+      const preview = path.match(/^\/api\/v1\/ocr\/([a-f0-9]{64})\/(\d{1,8})\.jpg$/)
+      if (read && preview) {
+        const bytes = await ocr.preview(preview[1], Number(preview[2]))
+        return bytes ? send(200, bytes, 'image/jpeg') : send(404)
+      }
+      const task = path.match(/^\/api\/v1\/ocr\/([a-f0-9]{64})(\/pause)?$/)
+      if (!task) return send(404)
+      const action =
+        req.method === 'DELETE' && !task[2]
+          ? 'delete'
+          : req.method === 'POST'
+            ? task[2]
+              ? 'pause'
+              : 'start'
+            : null
+      if (!action) return send(405)
+      return ocr.change(task[1], action) ? json(ocr.status()) : send(404)
     }
     if (!read) return send(405)
     if (path === '/api/media') {
@@ -138,6 +174,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     directory,
     password: process.env.ONEPIC_PASSWORD,
     database: join(state, 'library.sqlite'),
+    recognizer: process.env.ONEPIC_OCR_PYTHON ? rapidOCR(process.env.ONEPIC_OCR_PYTHON) : undefined,
   })
   const port = Number(process.env.PORT || 4173)
   app.listen(port, '127.0.0.1', () =>

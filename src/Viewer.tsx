@@ -15,8 +15,10 @@ import {
   ZoomOut,
 } from 'lucide-react'
 import { time, type Features, type Media } from './library'
+import { VideoText, type Ocr } from './Ocr'
 
 type Props = {
+  ocr?: Ocr
   item: Media
   at: number
   flags: Features
@@ -28,7 +30,7 @@ type Props = {
   album: () => void
   remove: () => void
 }
-export function Viewer({ item, at, flags, liked, like, close, step, canStep, album, remove }: Props) {
+export function Viewer({ item, at, flags, liked, like, close, step, canStep, album, remove, ocr }: Props) {
   const player = useRef<HTMLVideoElement>(null)
   const [pos, setPos] = useState(at)
   const [info, setInfo] = useState(item.video)
@@ -134,15 +136,15 @@ export function Viewer({ item, at, flags, liked, like, close, step, canStep, alb
               {item.location}
             </p>
           )}
-          {item.origin === 'sample' && <span className="chip">示例媒体 · 预设索引</span>}
+          {item.origin === 'sample' && <span className="chip">示例内容</span>}
           {item.origin !== 'sample' && (
             <p>
               {item.origin === 'disk' ? '只读目录' : '浏览器本地副本'} ·{' '}
               {((item.bytes ?? 0) / 1048576).toFixed(2)} MB
-              <br />
-              未进行 AI 分析
+              {item.origin === 'browser' && ' · 未分析'}
             </p>
           )}
+          {ocr && item.video && <VideoText item={item} ocr={ocr} jump={jump} pos={pos} enabled={flags.ocr} />}
           {flags.summary && scenes && item.summary && (
             <div className="summary">
               <strong>

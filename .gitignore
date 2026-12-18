@@ -8,3 +8,6 @@ dist-demo/
 .DS_Store
 playwright-report/
 test-results/
+.venv*/
+__pycache__/
+*.pyc
