@@ -41,9 +41,13 @@ jobs:
           # Show the public example directly in Checks even after artifacts expire.
           # No untrusted queries or private clips are passed into this job.
           if not data['errors']:
-              preview = json.dumps(data, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
-              escaped = preview.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
-              print("::notice title=One Pic public sample result::" + escaped)
+              # Limit each annotation to one part. GitHub truncates long UTF-8 messages.
+              for field in ('ocr', 'search', 'summaries', 'metadata'):
+                  part = ({field: data[field]} if field != 'metadata' else
+                          {k:v for k,v in data.items() if k not in ('ocr','search','summaries')})
+                  preview = json.dumps(part, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+                  escaped = preview.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+                  print(f"::notice title=One Pic {field}::" + escaped)
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               print("score=" + score, file=out)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
@@ -55,6 +59,10 @@ jobs:
                   print(row['query'], best['clip'], best['atMs'], file=out)
           assert not data["errors"] and m["queries"] == m["summaries"] == 4
           assert m["ocrExact"] >= 14 and m["top3"] >= 3
+          for row in data["summaries"].values():
+              assert row["evidenceMs"] == [2000, 6000, 10000, 14000]
+              assert len(row["captions"]) == 4 and all(row["captions"])
+          assert "篝火" in data["summaries"]["11"]["captions"][-1]
           PY
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always() && steps.verify.outputs.score != ''
