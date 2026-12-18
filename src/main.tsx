@@ -1,0 +1,877 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  Images,
+  Heart,
+  Video,
+  Search,
+  Sparkles,
+  Settings2,
+  LayoutGrid,
+  Grid3X3,
+  Cpu,
+  Menu,
+  Upload,
+  MapPin,
+  X,
+  ArrowDownWideNarrow,
+  Play,
+  ChevronDown,
+  HardDrive,
+  Folder,
+  Plus,
+  Check,
+  ArrowLeft,
+  Monitor,
+  Puzzle,
+  ShieldCheck,
+  Film,
+  Album as Albums,
+  ChevronRight,
+  RefreshCw,
+} from 'lucide-react'
+import {
+  files,
+  formats,
+  initialFeatures,
+  localItem,
+  modeList,
+  parts,
+  read,
+  samples,
+  save,
+  search,
+  time,
+  type Album,
+  type Features,
+  type Media,
+  type Mode,
+} from './library'
+import { Compute, Plugins, StorageNote, Switch } from './Tools'
+import { Viewer } from './Viewer'
+import './styles.css'
+
+const nav = [
+  ['图库', Images],
+  ['视频', Video],
+  ['收藏', Heart],
+  ['相册', Albums],
+  ['智能搜索', Sparkles],
+  ['插件中心', Puzzle],
+  ['算力中心', Cpu],
+] as const
+type Page = (typeof nav)[number][0]
+type Sheet = 'settings' | 'import' | 'album' | 'delete' | null
+const disk = !!document.querySelector('meta[name="disk"]')
+const scope = disk ? 'disk-' : 'demo-'
+const defaultFav = ['s4', 's6', 's11', 's16']
+const demoAlbums = [
+  { name: '镰仓的夏天', ids: samples.slice(0, 9).map((i) => i.id) },
+  { name: '山间徒步', ids: samples.slice(9).map((i) => i.id) },
+]
+const storeKey = (name: string) => scope + name
+function persisted<T>(name: string, init: T) {
+  return read<T>(storeKey(name), init)
+}
+function group(items: Media[]) {
+  const m = new Map<string, Media[]>()
+  for (const item of items) {
+    if (!m.has(item.date)) m.set(item.date, [])
+    m.get(item.date)!.push(item)
+  }
+  return [...m]
+}
+function Brand() {
+  return (
+    <span className="brand">
+      <svg viewBox="0 0 40 40" width="38" height="38" fill="none" aria-hidden>
+        <rect x="1" y="9" width="28" height="26" rx="8" transform="rotate(-16 1 9)" fill="#85acff" />
+        <rect x="7" y="8" width="32" height="29" rx="8" fill="#3569ed" />
+        <circle cx="17" cy="17.5" r="3.3" fill="white" />
+        <path
+          d="M10.5 31 18 24.5 21.5 27.5 29 19.5 35.5 26.4V29a4.5 4.5 0 0 1-4.5 4.5H15a5 5 0 0 1-4.5-2.5Z"
+          fill="white"
+        />
+      </svg>
+      One Pic
+    </span>
+  )
+}
+function Tile({
+  item,
+  liked,
+  open,
+  like,
+}: {
+  item: Media
+  liked: boolean
+  open: () => void
+  like: () => void
+}) {
+  const [duration, setDuration] = useState(item.seconds)
+  const [broken, setBroken] = useState(false)
+  return (
+    <div className="tile">
+      <button className="openTile" aria-label={item.title} onClick={open}>
+        {broken ? (
+          <span className="broken">{item.title}</span>
+        ) : item.poster ? (
+          <img loading="lazy" alt={item.title} src={item.poster} onError={() => setBroken(true)} />
+        ) : (
+          <video
+            preload="metadata"
+            src={item.url + '#t=0.1'}
+            muted
+            playsInline
+            onError={() => setBroken(true)}
+            onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
+          />
+        )}
+        {item.video && (
+          <span className="duration">
+            <Play size={11} fill="currentColor" strokeWidth={0} />
+            {duration && Number.isFinite(duration) ? time(duration) : '视频'}
+          </span>
+        )}
+      </button>
+      <button
+        title={liked ? '取消收藏' : '收藏'}
+        aria-pressed={liked}
+        className={'like ' + (liked ? 'liked' : '')}
+        onClick={like}
+      >
+        <Heart size={18} fill={liked ? 'white' : 'none'} />
+      </button>
+    </div>
+  )
+}
+function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+  return (
+    <div className="mask" onClick={close}>
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="modal"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="row">
+          <h2>{title}</h2>
+          <button className="icon" aria-label="关闭" onClick={close}>
+            <X size={20} />
+          </button>
+        </div>
+        {children}
+      </section>
+    </div>
+  )
+}
+function App() {
+  const [page, setPage] = useState<Page>('图库')
+  const [drawer, setDrawer] = useState(false)
+  const [sheet, setSheet] = useState<Sheet>(null)
+  const [showDemo, setShowDemo] = useState(!disk && persisted('showDemo', true))
+  const [personal, setPersonal] = useState<Media[]>([])
+  const [favs, setFavs] = useState<string[]>(() => persisted('likes', disk ? [] : defaultFav))
+  const [albums, setAlbums] = useState<Album[]>(() => persisted('albums', []))
+  const [album, setAlbum] = useState('')
+  const [draft, setDraft] = useState('')
+  const [q, setQ] = useState('')
+  const [mode, setMode] = useState<Mode>('全部')
+  const [small, setSmall] = useState(() => persisted('small', false))
+  const [reverse, setReverse] = useState(false)
+  const [sortOpen, setSortOpen] = useState(false)
+  const [focus, setFocus] = useState<{ item: Media; at: number; order: Media[] } | null>(null)
+  const [flags, setFlags] = useState<Features>(() => persisted('flags', initialFeatures))
+  const [message, setMessage] = useState('')
+  const [auth, setAuth] = useState<'waiting' | 'login' | 'ready'>(disk ? 'waiting' : 'ready')
+  const [busy, setBusy] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  const timer = useRef(0)
+  function toast(text: string) {
+    clearTimeout(timer.current)
+    setMessage(text)
+    timer.current = window.setTimeout(() => setMessage(''), 3000)
+  }
+  function persist(name: string, val: unknown) {
+    if (!save(storeKey(name), val)) toast('浏览器不允许持久保存设置')
+  }
+  async function scan() {
+    setBusy(true)
+    try {
+      const res = await fetch('/api/media')
+      if (res.status === 401) {
+        setAuth('login')
+        return
+      }
+      if (!res.ok) throw new Error()
+      setPersonal(await res.json())
+      setAuth('ready')
+    } catch {
+      toast('目录读取失败，请检查本机服务')
+      setAuth('login')
+    } finally {
+      setBusy(false)
+    }
+  }
+  useEffect(() => {
+    if (disk) void scan()
+    else
+      files()
+        .then((entries) => setPersonal(entries.map(localItem)))
+        .catch(() => toast('浏览器存储不可用，可继续浏览示例'))
+  }, [])
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (sheet) setSheet(null)
+        else if (focus) setFocus(null)
+        else if (drawer) setDrawer(false)
+        else if (sortOpen) setSortOpen(false)
+        else if (page === '智能搜索') go('图库')
+      } else if (!sheet && focus && !(e.target instanceof HTMLVideoElement)) {
+        if (e.key === 'ArrowLeft') step(-1)
+        if (e.key === 'ArrowRight') step(1)
+      } else if (!sheet && !focus && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        input.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  })
+  const all = [...personal, ...(showDemo ? samples : [])].sort(
+    (a, b) => a.date.localeCompare(b.date) * (reverse ? 1 : -1),
+  )
+  const books = [...albums, ...(showDemo ? demoAlbums : [])]
+  const current = books.find((x) => x.name === album)
+  const visible = all.filter((item) =>
+    page === '视频'
+      ? item.video
+      : page === '收藏'
+        ? favs.includes(item.id)
+        : current
+          ? current.ids.includes(item.id)
+          : true,
+  )
+  const hits = page === '智能搜索' ? search(all, q, mode, flags) : []
+  const hitOrder = [...new Set(hits.map((hit) => hit.item))]
+  const totalVideo = visible.filter((m) => m.video).length
+  function go(next: Page) {
+    setDrawer(false)
+    setPage(next)
+    setAlbum('')
+    setSortOpen(false)
+    setSheet(null)
+    if (next !== '智能搜索') {
+      setQ('')
+      setMode('全部')
+    }
+    window.scrollTo(0, 0)
+  }
+  function open(item: Media, at = 0, order = visible) {
+    setFocus({ item, at, order })
+  }
+  function step(dir: number) {
+    if (!focus) return
+    const { item, order } = focus
+    open(order[(order.indexOf(item) + dir + order.length) % order.length], 0, order)
+  }
+  function like(item: Media) {
+    const value = favs.includes(item.id) ? favs.filter((id) => id !== item.id) : [...favs, item.id]
+    setFavs(value)
+    persist('likes', value)
+  }
+  function changeDemo() {
+    setShowDemo(!showDemo)
+    persist('showDemo', !showDemo)
+    setAlbum('')
+  }
+  function putAlbum(name: string) {
+    const existing = albums.find((a) => a.name === name)
+    const id = focus?.item.id
+    const ids = existing?.ids ?? []
+    const next = id ? (ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id]) : []
+    const updated = [...albums.filter((a) => a.name !== name), { name, ids: next }]
+    setAlbums(updated)
+    persist('albums', updated)
+    setDraft('')
+    setSheet(null)
+    toast(!id ? '已创建相册' : next.includes(id) ? '已添加到 ' + name : '已从相册移除')
+  }
+  function syncLocal(entries: Awaited<ReturnType<typeof files>>) {
+    const ids = new Set(entries.map((e) => e.id))
+    for (const item of personal) if (!ids.has(item.id)) URL.revokeObjectURL(item.url)
+    setPersonal(entries.map((e) => personal.find((i) => i.id === e.id) ?? localItem(e)))
+  }
+  async function importFiles(list: FileList | null) {
+    if (!list?.length || busy) return
+    const entries = [...list]
+      .filter((f) => formats.split(',').includes(f.type))
+      .map((file) => ({ id: crypto.randomUUID(), file }))
+    if (!entries.length) {
+      toast('请选取支持的照片或视频格式')
+      return
+    }
+    setBusy(true)
+    try {
+      syncLocal(await files(entries))
+      go('图库')
+      toast('已导入 ' + entries.length + ' 项' + (list.length > entries.length ? '，已跳过不支持的格式' : ''))
+    } catch {
+      toast('保存失败，请检查浏览器可用空间与文件权限')
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function remove() {
+    if (!focus || focus.item.origin !== 'browser') return
+    try {
+      const id = focus.item.id
+      syncLocal(await files(id))
+      if (favs.includes(id)) like(focus.item)
+      const updated = albums.map((a) => ({ ...a, ids: a.ids.filter((i) => i !== id) }))
+      setAlbums(updated)
+      persist('albums', updated)
+      setFocus(null)
+      setSheet(null)
+      toast('已移除浏览器副本')
+    } catch {
+      toast('移除失败，请重试')
+    }
+  }
+  const banner = message && (
+    <div role="status" className="toast">
+      {message}
+    </div>
+  )
+  if (auth !== 'ready')
+    return (
+      <div className="login">
+        {banner}
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault()
+            const password = new FormData(e.currentTarget).get('password')
+            try {
+              const res = await fetch('/api/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password }),
+              })
+              if (!res.ok) toast(res.status === 429 ? '请稍后再试' : '密码不正确')
+              else await scan()
+            } catch {
+              toast('无法连接本机服务')
+            }
+          }}
+        >
+          <Brand />
+          {auth === 'login' ? (
+            <>
+              <h2>解锁本机图库</h2>
+              <input autoFocus type="password" name="password" required placeholder="图库密码" />
+              <button className="primary">进入图库</button>
+            </>
+          ) : (
+            <p>正在读取目录…</p>
+          )}
+        </form>
+      </div>
+    )
+
+  const bookList = page === '相册' && !album
+  const gallery = page === '图库' || page === '视频' || page === '收藏' || (page === '相册' && album)
+  return (
+    <>
+      <header>
+        <div className="brandArea">
+          <button aria-label="展开导航" className="icon mobile" onClick={() => setDrawer(true)}>
+            <Menu />
+          </button>
+          <button aria-label="One Pic 首页" onClick={() => go('图库')}>
+            <Brand />
+          </button>
+        </div>
+        <form
+          className="searchBar"
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault()
+            go('智能搜索')
+          }}
+        >
+          <Search size={20} />
+          <input
+            ref={input}
+            aria-label="搜索"
+            value={q}
+            placeholder="搜索照片、视频或画面中的文字"
+            onChange={(e) => {
+              setQ(e.target.value)
+              if (page !== '智能搜索') go('智能搜索')
+            }}
+          />
+          {q ? (
+            <button
+              aria-label="清空搜索"
+              type="button"
+              onClick={() => {
+                setQ('')
+                input.current?.focus()
+              }}
+            >
+              <X size={18} />
+            </button>
+          ) : (
+            <kbd>{navigator.platform.includes('Mac') ? '⌘ K' : 'Ctrl K'}</kbd>
+          )}
+        </form>
+        <div className="headerActions">
+          {disk ? (
+            <button className="primary import" disabled={busy} onClick={scan}>
+              <RefreshCw size={18} />
+              <span>重新扫描</span>
+            </button>
+          ) : (
+            <button className="primary import" onClick={() => setSheet('import')} title="导入">
+              <Upload size={18} />
+              <span>导入</span>
+            </button>
+          )}
+          <button className="avatar" title="图库设置" onClick={() => setSheet('settings')}>
+            {disk ? (
+              <Monitor size={20} />
+            ) : (
+              <img src={samples.find((m) => m.id === 's12')!.poster} alt="图库设置" />
+            )}
+          </button>
+        </div>
+      </header>
+      {drawer && <div className="shade" onClick={() => setDrawer(false)} />}
+      <aside className={'rail ' + (drawer ? 'drawer' : '')}>
+        <div className="mobile row">
+          <Brand />
+          <button aria-label="关闭导航" className="icon" onClick={() => setDrawer(false)}>
+            <X />
+          </button>
+        </div>
+        <nav>
+          {nav.map(([name, Icon], i) => (
+            <div key={name}>
+              {i === 4 && <div className="navLabel">工具</div>}
+              <button className={name === page ? 'selected' : ''} onClick={() => go(name)}>
+                <Icon size={20} strokeWidth={name === page ? 2.15 : 1.8} />
+                {name}
+              </button>
+            </div>
+          ))}
+        </nav>
+        <div className="sideFoot">
+          <button className="storage" onClick={() => setSheet('settings')}>
+            <HardDrive size={20} />
+            <div>
+              <strong>{disk ? '只读目录' : showDemo ? '示例图库' : '本机图库'}</strong>
+              <small>
+                <i />
+                {disk ? '本机服务' : '本地模式'}
+              </small>
+            </div>
+            <Settings2 size={17} />
+          </button>
+        </div>
+      </aside>
+      <main>
+        {gallery && (
+          <>
+            <div className="heading">
+              {album && (
+                <button className="icon" title="返回相册" onClick={() => setAlbum('')}>
+                  <ArrowLeft size={21} />
+                </button>
+              )}
+              <h1>{album || page}</h1>
+              <div className="subtle count">
+                {page === '视频'
+                  ? totalVideo + ' 个视频'
+                  : `${visible.length - totalVideo} 张照片 · ${totalVideo} 个视频`}
+              </div>
+              <div className="controls">
+                <button
+                  className="sort"
+                  aria-expanded={sortOpen}
+                  title="排序"
+                  onClick={() => setSortOpen(!sortOpen)}
+                >
+                  <ArrowDownWideNarrow size={17} />
+                  <span>{reverse ? '最早在前' : '最新在前'}</span>
+                  <ChevronDown size={14} />
+                </button>
+                {sortOpen && (
+                  <>
+                    <div className="backdrop" onClick={() => setSortOpen(false)} />
+                    <div className="sortMenu">
+                      {['最新在前', '最早在前'].map((option, i) => (
+                        <button
+                          key={option}
+                          onClick={() => {
+                            setReverse(!!i)
+                            setSortOpen(false)
+                          }}
+                        >
+                          {option}
+                          {reverse === !!i && <Check size={16} />}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+                <div className="seg">
+                  {[LayoutGrid, Grid3X3].map((Icon, i) => (
+                    <button
+                      key={i}
+                      title={i ? '紧凑视图' : '舒展视图'}
+                      aria-pressed={small === !!i}
+                      onClick={() => {
+                        setSmall(!!i)
+                        persist('small', !!i)
+                      }}
+                    >
+                      <Icon size={17} />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            {!visible.length && (
+              <div className="empty">
+                <Images />
+                <h2>{page === '收藏' ? '还没有收藏' : album ? '相册里还没有内容' : '这里还是空的'}</h2>
+                <p>
+                  {page === '收藏'
+                    ? '点击照片或视频上的爱心即可收藏。'
+                    : album
+                      ? '打开照片或视频，点击文件夹图标来添加。'
+                      : '导入本地媒体或在设置中开启示例图库。'}
+                </p>
+                <button
+                  className="soft"
+                  onClick={() => (page !== '图库' ? go('图库') : disk ? scan() : setSheet('import'))}
+                >
+                  {page !== '图库' ? '浏览图库' : disk ? '重新扫描' : '导入文件'}
+                </button>
+              </div>
+            )}
+            {group(visible).map(([date, items]) => {
+              const p = parts(date),
+                where = items.every((m) => m.location === items[0].location) ? items[0].location : null
+              return (
+                <section className="day" key={date}>
+                  <div className="dayBar">
+                    <h2>
+                      {p.year === new Date().getFullYear() ? '' : p.year + '年'}
+                      {p.day}
+                    </h2>
+                    <span>{p.week}</span>
+                    {where && (
+                      <span className="place">
+                        <MapPin size={14} />
+                        {where}
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    className={
+                      'photos ' +
+                      (small ? 'compact' : '') +
+                      (items.length === 9 && items.every((m) => m.origin === 'sample') ? ' composed' : '')
+                    }
+                  >
+                    {items.map((m) => (
+                      <Tile
+                        key={m.id}
+                        item={m}
+                        liked={favs.includes(m.id)}
+                        like={() => like(m)}
+                        open={() => open(m)}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )
+            })}
+          </>
+        )}
+        {bookList && (
+          <>
+            <div className="heading">
+              <h1>相册</h1>
+              <button
+                className="primary right"
+                onClick={() => {
+                  setDraft('')
+                  setSheet('album')
+                }}
+              >
+                <Plus size={17} />
+                新建相册
+              </button>
+            </div>
+            <div className="albumGrid">
+              {books.map((a) => {
+                const contents = all.filter((m) => a.ids.includes(m.id))
+                return (
+                  <button className="album" key={a.name} onClick={() => setAlbum(a.name)}>
+                    <span>
+                      {contents[0]?.poster ? <img src={contents[0].poster} alt="" /> : <Folder size={42} />}
+                    </span>
+                    <h3>{a.name}</h3>
+                    <small>{contents.length} 项</small>
+                  </button>
+                )
+              })}
+            </div>
+            {!books.length && <p className="intro">新建相册后，打开照片或视频即可添加。</p>}
+          </>
+        )}
+        {page === '智能搜索' && (
+          <section className="tool">
+            <div className="heading">
+              <h1>智能搜索</h1>
+              {q && <span className="subtle">{hits.length} 个结果</span>}
+            </div>
+            <div className="filters">
+              {modeList.map((m) => (
+                <button
+                  key={m}
+                  className={mode === m ? 'active' : ''}
+                  onClick={() => {
+                    setMode(m)
+                    input.current?.focus()
+                  }}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+            <p className="intro">
+              {showDemo
+                ? '示例媒体可按画面标签和预设文字查找。点击视频片段直接播放。'
+                : '个人文件仅支持按文件名搜索，尚未建立 AI 索引。'}
+              {personal.length > 0 && showDemo ? ' 个人文件仅支持文件名。' : ''}
+            </p>
+            {(!flags.scenes || !flags.ocr || !flags.vision) && (
+              <button className="textBtn" onClick={() => go('插件中心')}>
+                部分搜索插件已关闭，查看插件 <ChevronRight size={15} />
+              </button>
+            )}
+            {!q.trim() && showDemo && (
+              <>
+                <h2>试试这些搜索</h2>
+                <div className="suggestions">
+                  {(mode === '文字'
+                    ? ['七里滨', '小船', '林中徒步', '江之电', '渔船']
+                    : ['海边', '花', '帐篷', '柴犬', '日落']
+                  ).map((word) => (
+                    <button className="soft" key={word} onClick={() => setQ(word)}>
+                      <Search size={15} />
+                      {word}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+            {q.trim() && !hits.length && (
+              <div className="empty">
+                <Search />
+                <h2>没有匹配结果</h2>
+                <p>试试更短的关键词，或切换搜索范围。</p>
+              </div>
+            )}
+            <div className="results">
+              {hits.map(({ item, scene, channel }) => (
+                <button
+                  key={item.id + '-' + scene?.at}
+                  className="result"
+                  onClick={() => open(item, scene?.at, hitOrder)}
+                >
+                  <div className="resultPic">
+                    {scene || item.poster ? <img src={scene?.image ?? item.poster} alt="" /> : <Film />}
+                    {item.video && (
+                      <span className="duration">
+                        <Play fill="white" size={12} />
+                        {time(scene?.at ?? 0)}
+                      </span>
+                    )}
+                  </div>
+                  <h3>{scene && flags.ocr ? scene.text : item.title}</h3>
+                  <small>
+                    {channel} · {scene ? item.title : item.date}
+                  </small>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+        {page === '插件中心' && (
+          <Plugins
+            flags={flags}
+            toggle={(k) => {
+              const next = { ...flags, [k]: !flags[k] }
+              setFlags(next)
+              persist('flags', next)
+            }}
+          />
+        )}
+        {page === '算力中心' && (
+          <Compute
+            personal={personal}
+            open={(m) =>
+              open(
+                m,
+                0,
+                personal.filter((x) => x.video),
+              )
+            }
+          />
+        )}
+      </main>
+      {focus && (
+        <Viewer
+          key={focus.item.id}
+          item={focus.item}
+          at={focus.at}
+          flags={flags}
+          liked={favs.includes(focus.item.id)}
+          like={() => like(focus.item)}
+          album={() => {
+            setDraft('')
+            setSheet('album')
+          }}
+          canStep={focus.order.length > 1}
+          step={step}
+          close={() => setFocus(null)}
+          remove={() => setSheet('delete')}
+        />
+      )}
+      {sheet && (
+        <Modal
+          title={
+            {
+              settings: '图库设置',
+              import: '导入到浏览器',
+              album: focus ? '添加到相册' : '新建相册',
+              delete: '移除导入副本',
+            }[sheet]
+          }
+          close={() => setSheet(null)}
+        >
+          {sheet === 'settings' && (
+            <>
+              <StorageNote disk={disk} />
+              {!disk && (
+                <div className="lineRow">
+                  <div>
+                    <h3>显示示例图库</h3>
+                    <p>18 项合成旅行素材与预设分析结果</p>
+                  </div>
+                  <Switch label="显示示例图库" on={showDemo} set={changeDemo} />
+                </div>
+              )}
+              <div className="lineRow">
+                <ShieldCheck size={20} />
+                <div>
+                  <h3>仅本机处理</h3>
+                  <p>无云端连接，无外部推理请求</p>
+                </div>
+              </div>
+              {disk && (
+                <button
+                  className="soft"
+                  onClick={async () => {
+                    await fetch('/api/logout', { method: 'POST' })
+                    location.reload()
+                  }}
+                >
+                  锁定图库
+                </button>
+              )}
+            </>
+          )}
+          {sheet === 'import' && (
+            <>
+              <StorageNote disk={false} />
+              <label
+                className="drop"
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  void importFiles(e.dataTransfer.files)
+                }}
+              >
+                <Upload size={27} />
+                <strong>{busy ? '正在导入…' : '选择文件或拖放到这里'}</strong>
+                <small>照片或视频 · 支持多选</small>
+                <input
+                  aria-label="选择媒体"
+                  disabled={busy}
+                  type="file"
+                  accept={formats}
+                  multiple
+                  onChange={(e) => importFiles(e.target.files)}
+                />
+              </label>
+            </>
+          )}
+          {sheet === 'album' && (
+            <>
+              {focus &&
+                albums.map((a) => (
+                  <button key={a.name} className="lineRow full" onClick={() => putAlbum(a.name)}>
+                    <Folder size={19} />
+                    {a.name}
+                    {a.ids.includes(focus.item.id) && <Check size={18} />}
+                  </button>
+                ))}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  const name = draft.trim()
+                  if (!name) return
+                  if ([...albums, ...demoAlbums].some((a) => a.name === name)) {
+                    toast('相册已存在')
+                    return
+                  }
+                  putAlbum(name)
+                }}
+              >
+                <input
+                  autoFocus
+                  className="field"
+                  maxLength={50}
+                  required
+                  placeholder="新相册名称"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                />
+                <button className="primary" disabled={!draft.trim()}>
+                  {focus ? '新建并添加' : '创建'}
+                </button>
+              </form>
+            </>
+          )}
+          {sheet === 'delete' && (
+            <>
+              <p>将从本浏览器移除「{focus?.item.title}」及相关收藏和相册记录，原文件不受影响。</p>
+              <button className="soft danger" onClick={remove}>
+                确认移除
+              </button>
+            </>
+          )}
+        </Modal>
+      )}
+      {banner}
+    </>
+  )
+}
+createRoot(document.getElementById('root')!).render(<App />)

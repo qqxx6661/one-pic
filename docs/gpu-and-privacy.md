@@ -55,10 +55,14 @@ Colab 托管 GPU 可用于公开、合成或用户确认可外发的样本评测
 - 禁止记录查询正文、帧内容、转写、提示词、路径和令牌。短期缓存优先内存，磁盘临时区加密并设过期清理。控制交换文件、崩溃转储和自动同步目录。审计仅记录不透明任务 ID、设备、数据类别、用量和时刻。
 - 家庭 GPU 的系统管理员、恶意插件和被入侵的主机仍可能看到明文。只有信任的设备才能配对。撤销可阻止后续读取，无法追回已传出的副本。
 
-### Colab 的限制
+### Colab CLI 与托管算力
+
+Google 官方的 [google-colab-cli](https://github.com/googlecolab/google-colab-cli/blob/8ba63ff1702dc15a7ac47bf68d187ca826f1d9b7/README.md) 提供临时运行时命令 `colab run`，支持申请 GPU、执行脚本、取回输出并释放虚拟机。文档标注支持 Linux 和 macOS。本次只核对仓库说明，未安装、登录或分配资源。
+
+可作为后续独立的实验适配器。由用户挑选可公开的测试集，清点将外发的文件和参数，设置运行预算，每次在独立目录提交一批任务。只回收汇总指标。异常退出后也需核对实例是否已经释放。CLI 的自动化能力不会改变远端明文处理边界，家庭设备队列永不自动切换到 Colab。
 
 普通托管 Notebook 必须在远端解码或接收可供推理的输入。传输加密和静态加密不能把运行时的明文对宿主隐藏。购买更大显存或付费方案也不会自动获得端到端保密。不要承诺云端零留存。
 
-首版只用托管 Colab 做交互式、可中断的公开样本基准。不要挂载整个个人 Drive，不给 Notebook NAS 密钥，不存储原始输出，不用公网隧道将 Notebook 当成家庭推理服务。若用户选择外发样本，先在本地剪裁、移除元数据和不必要音轨、复核各帧，再手工导入，清理输出与副本。仍有残余风险。即使只用本地运行时，也应避免将私人数据写进云端保存的笔记本输出。
+若做托管测试，首轮限于可中断的公开样本基准。不要挂载整个个人 Drive，不给 Notebook NAS 密钥，不存储原始输出，不用公网隧道将 Notebook 当成家庭推理服务。若用户选择外发样本，先在本地剪裁、移除元数据和不必要音轨、复核各帧，再手工导入，清理输出与副本。仍有残余风险。即使只用本地运行时，也应避免将私人数据写进云端保存的笔记本输出。
 
 政策核对入口为 [Google Colab FAQ](https://research.google.com/colaboratory/faq.html)、[活动限制](https://research.google.com/colaboratory/faq.html#disallowed-activities)和[本地运行时](https://research.google.com/colaboratory/local-runtimes.html)。本次通过 [Google 官方仓库](https://github.com/googlecolab/colabtools/blob/4a3dea601e06c4acff67efde6988e273e2ee8034/README.md)核对了产品和 FAQ 入口。研究环境允许访问 GitHub，未直接核验 Google 网站的最新条款、具体账号配额或留存政策。执行前按当时产品条款复核，不将会话时长、资源等级或后台服务权限写死。

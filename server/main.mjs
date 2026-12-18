@@ -1,0 +1,146 @@
+import { createServer } from 'node:http'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { readFile, mkdir } from 'node:fs/promises'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { join } from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import { library, byteRange } from './library.mjs'
+
+const dist = fileURLToPath(new URL('../dist/', import.meta.url))
+const hash = (s) => createHash('sha256').update(s).digest()
+
+export async function createApp({ directory, password, database }) {
+  if (directory && (!password || password.length < 12))
+    throw Error('Set ONEPIC_PASSWORD to at least 12 characters before opening a private directory.')
+  const index = await readFile(join(dist, 'index.html'), 'utf8')
+  const catalog = directory ? await library(directory, database) : null
+  const tokens = new Map()
+  const failed = []
+  const html = catalog ? index.replace('<head>', '<head><meta name="disk" content="on">') : index
+  async function serve(req, res) {
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; frame-ancestors 'none'; media-src 'self' blob:; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; base-uri 'none'",
+    )
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+    const send = (code, body = '', type = 'text/plain') => {
+      res.writeHead(code, { 'Content-Type': type })
+      res.end(body)
+    }
+    if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host ?? '')) return send(403)
+    if (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host) return send(403)
+    const path = req.url.split('?')[0]
+    const read = req.method === 'GET' || req.method === 'HEAD'
+    if (read && path === '/') return send(200, html, 'text/html; charset=utf-8')
+    const type = { js: 'text/javascript', css: 'text/css', webp: 'image/webp', mp4: 'video/mp4' }[
+      path.split('.').pop()
+    ]
+    if (
+      read &&
+      (/^\/assets\/[\w-]+\.(js|css)$/.test(path) || (!catalog && /^\/demo\/\d+\.(webp|mp4)$/.test(path)))
+    ) {
+      const bytes = await readFile(join(dist, path))
+      if (type !== 'video/mp4') return send(200, bytes, type)
+      res.setHeader('Accept-Ranges', 'bytes')
+      const range = req.headers.range
+      if (!range) return send(200, bytes, type)
+      const part = byteRange(range, bytes.length)
+      if (!part) {
+        res.setHeader('Content-Range', 'bytes */' + bytes.length)
+        return send(416)
+      }
+      res.setHeader('Content-Range', `bytes ${part.start}-${part.end}/${bytes.length}`)
+      return send(206, bytes.subarray(part.start, part.end + 1), type)
+    }
+    if (!catalog || !path.startsWith('/api/')) return send(404)
+    const now = Date.now()
+    for (const [token, end] of tokens) if (end <= now) tokens.delete(token)
+    const token = req.headers.cookie?.match(/(?:^|;\s*)onepic=([a-f0-9]{64})(?:;|$)/)?.[1]
+    if (req.method === 'POST' && path === '/api/login') {
+      while (failed.length && failed[0] < now - 60000) failed.shift()
+      if (failed.length >= 8) return send(429)
+      if (req.headers['content-type'] !== 'application/json') return send(415)
+      let body = ''
+      req.setEncoding('utf8')
+      for await (const chunk of req) {
+        body += chunk
+        if (body.length > 4096) return send(413)
+      }
+      let value
+      try {
+        value = JSON.parse(body)?.password
+      } catch {
+        return send(400)
+      }
+      if (typeof value !== 'string' || !timingSafeEqual(hash(value), hash(password))) {
+        failed.push(now)
+        return send(401)
+      }
+      const fresh = randomBytes(32).toString('hex')
+      tokens.set(fresh, now + 8 * 3600000)
+      res.setHeader('Set-Cookie', 'onepic=' + fresh + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800')
+      return send(204)
+    }
+    if (!token || !tokens.has(token)) return send(401)
+    if (req.method === 'POST' && path === '/api/logout') {
+      tokens.delete(token)
+      res.setHeader('Set-Cookie', 'onepic=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0')
+      return send(204)
+    }
+    if (!read) return send(405)
+    if (path === '/api/media') {
+      const rows = await catalog.scan()
+      return send(200, JSON.stringify(rows), 'application/json')
+    }
+    if (!/^\/api\/file\/[a-f0-9]{64}$/.test(path)) return send(404)
+    const file = await catalog.open(path.slice(10)).catch(() => null)
+    if (!file) return send(404)
+    const { handle, size } = file
+    try {
+      res.setHeader('Accept-Ranges', 'bytes')
+      const range = req.headers.range
+      const part = range ? byteRange(range, size) : undefined
+      if (range && !part) {
+        res.setHeader('Content-Range', 'bytes */' + size)
+        return send(416)
+      }
+      if (part) res.setHeader('Content-Range', `bytes ${part.start}-${part.end}/${size}`)
+      res.writeHead(part ? 206 : 200, {
+        'Content-Type': file.type,
+        'Content-Length': part ? part.end - part.start + 1 : size,
+      })
+      if (req.method === 'HEAD' || !size) {
+        res.end()
+        return
+      }
+      await pipeline(handle.createReadStream({ ...part, autoClose: false }), res)
+    } finally {
+      await handle.close()
+    }
+  }
+  const app = createServer((req, res) =>
+    serve(req, res).catch(() => {
+      if (!res.headersSent) res.writeHead(500)
+      res.end()
+    }),
+  )
+  app.once('close', () => catalog?.close())
+  return app
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const directory = process.env.ONEPIC_MEDIA
+  const state = process.env.ONEPIC_DATA || '.onepic'
+  if (directory) await mkdir(state, { recursive: true, mode: 0o700 })
+  const app = await createApp({
+    directory,
+    password: process.env.ONEPIC_PASSWORD,
+    database: join(state, 'library.sqlite'),
+  })
+  const port = Number(process.env.PORT || 4173)
+  app.listen(port, '127.0.0.1', () =>
+    console.log(`One Pic · ${directory ? '只读图库' : '示例模式'} · http://127.0.0.1:${port}`),
+  )
+}
