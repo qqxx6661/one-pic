@@ -1,0 +1,63 @@
+name: Public video model check
+on:
+  push:
+    branches: [feat/gallery-prototype]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  models:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test-models]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      score: ${{ steps.verify.outputs.score }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Install CPU libraries
+        run: |
+          python -m pip install --no-cache-dir torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install --no-cache-dir -r plugins/colab/requirements.txt
+      - name: Run the Colab pipeline with public fixtures on CPU
+        run: |
+          python plugins/colab/experiment.py --mode cpu --fixtures public/demo --output report.json
+      - name: Evaluate the public fixtures
+        id: verify
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          data = json.loads(Path("report.json").read_text())
+          m = data["metrics"]
+          score = f'OCR {m["ocrExact"]}/16, R@1 {m["top1"]}/4, R@3 {m["top3"]}/4, summaries {m["summaries"]}/4'
+          for key, value in data['errors'].items():
+              score += f', {key} {value}'
+          print(score)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("score=" + score, file=out)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              print(score, file=out)
+              for clip, summary in data.get('summaries', {}).items():
+                  print(clip, summary['text'], file=out)
+          assert not data["errors"] and m["queries"] == m["summaries"] == 4
+          assert m["ocrExact"] >= 14 and m["top3"] >= 3
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && steps.verify.outputs.score != ''
+        with:
+          name: public-video-report
+          path: report.json
+          retention-days: 7
+  metrics:
+    needs: models
+    if: always() && needs.models.outputs.score != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    name: ${{ needs.models.outputs.score }}
+    steps:
+      - run: echo 'See the model check summary for the sampled video descriptions.'

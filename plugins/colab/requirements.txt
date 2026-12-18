@@ -1,0 +1,5 @@
+rapidocr-onnxruntime==1.4.4
+transformers==4.57.6
+sentencepiece==0.2.1
+protobuf>=4.25,<7
+Pillow>=10
