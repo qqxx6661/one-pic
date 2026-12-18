@@ -49,7 +49,8 @@ import {
   type Mode,
 } from './library'
 import { Folders, useFolders } from './Folders'
-import { Tasks } from './Tasks'
+import { Tasks, type TaskFilter } from './Tasks'
+import { useCatalog, DiskAlbum } from './Catalog'
 import { Plugins, StorageNote, Switch } from './Tools'
 import { Poster, PreviewSettings } from './Previews'
 import { Viewer } from './Viewer'
@@ -208,6 +209,9 @@ function App() {
   const [sheet, setSheet] = useState<Sheet>(showcase && location.hash === '#folders' ? 'settings' : null)
   const [showDemo, setShowDemo] = useState(!disk && persisted('showDemo', true))
   const [personal, setPersonal] = useState<Media[]>([])
+  const [generation, setGeneration] = useState(0)
+  const [videoCount, setVideoCount] = useState(0)
+  const [taskFilter, setTaskFilter] = useState<TaskFilter>('全部')
   const [favs, setFavs] = useState<string[]>(() => persisted('likes', disk ? [] : defaultFav))
   const [albums, setAlbums] = useState<Album[]>(() => persisted('albums', []))
   const [album, setAlbum] = useState('')
@@ -263,6 +267,7 @@ function App() {
     setBusy(true)
     try {
       const res = await fetch('/api/media', {
+        method: 'HEAD',
         headers: refresh ? {} : { 'X-OnePic-Catalog': 'cached' },
       })
       if (res.status === 401) {
@@ -270,9 +275,9 @@ function App() {
         return
       }
       if (!res.ok) throw new Error()
-      const list: Media[] = await res.json()
       await store.refresh()
-      setPersonal(list)
+      setVideoCount(Number(res.headers.get('X-OnePic-Videos')))
+      setGeneration((n) => n + 1)
       setFocus(null)
       setAuth('ready')
       return true
@@ -313,23 +318,47 @@ function App() {
   const demoItems = showDemo ? store.samples(samples) : []
   const hasFolders = store.folders.some((f) => f.mode)
   const canWrite = store.folders.some((f) => f.mode === 'rw')
-  const all = [...personal, ...demoItems].sort((a, b) => a.date.localeCompare(b.date) * (reverse ? 1 : -1))
   const books = [...albums, ...(showDemo ? demoAlbums : [])]
   const current = books.find((x) => x.name === album)
-  const visible = all.filter((item) =>
-    page === '视频'
-      ? item.video
-      : page === '收藏'
-        ? favs.includes(item.id)
-        : current
-          ? current.ids.includes(item.id)
-          : true,
-  )
+  const tasks = page === '处理任务' && (import.meta.env.MODE !== 'nas' || !!ocr.status?.engine)
+  const names = page === '智能搜索' && !!q.trim() && (mode === '文件名' || mode === '全部')
+  const list = page === '图库' || page === '视频' || page === '收藏' || !!current
+  const filter =
+    disk && auth === 'ready' && !busy && (list || names || tasks)
+      ? {
+          oldest: reverse,
+          video: page === '视频' || tasks,
+          query: names ? q.trim() : '',
+          ids:
+            tasks && taskFilter !== '全部'
+              ? (ocr.status?.jobs.filter((job) => job.state === 'complete').map((job) => job.id) ?? [])
+              : page === '收藏'
+                ? favs
+                : current?.ids,
+          exclude: tasks && taskFilter === '未完成',
+        }
+      : null
+  const catalog = useCatalog(filter, generation, lock)
+  const all = disk
+    ? catalog.items
+    : [...personal, ...demoItems].sort((a, b) => a.date.localeCompare(b.date) * (reverse ? 1 : -1))
+  const visible = disk
+    ? all
+    : all.filter((item) =>
+        page === '视频'
+          ? item.video
+          : page === '收藏'
+            ? favs.includes(item.id)
+            : current
+              ? current.ids.includes(item.id)
+              : true,
+      )
   const hits = page === '智能搜索' ? search(all, q, mode, flags) : []
+  const nameHits = hits.length
   if (lookup && matches.hits.length) {
-    const byId = new Map(personal.map((item) => [item.id, item]))
+    const byId = new Map(all.map((item) => [item.id, item]))
     for (const hit of matches.hits) {
-      const item = byId.get(hit.mediaId)
+      const item = byId.get(hit.mediaId) ?? hit.item
       if (item)
         hits.push({
           item,
@@ -338,21 +367,17 @@ function App() {
         })
     }
   }
-  const [shown, setShown] = useState(120)
+  const hitOrder = [...new Map(hits.map((hit) => [hit.item.id, hit.item])).values()]
+  const totalVideo = disk ? catalog.videos : visible.filter((m) => m.video).length
+  const totalItems = disk ? catalog.total : visible.length
+  const reading = disk && (busy || (catalog.waiting && !all.length))
+  const totalHits = disk ? catalog.total + hits.length - nameHits : hits.length
   useEffect(() => {
-    setShown(120)
-  }, [page, album, reverse, q, mode, personal])
-  const more = (count: number) =>
-    disk &&
-    count > shown && (
-      <button className="soft showMore" onClick={() => setShown((n) => n + 120)}>
-        显示更多（还有 {count - shown} 项）
-      </button>
-    )
-  const hitOrder = [...new Set(hits.map((hit) => hit.item))]
-  const totalVideo = visible.filter((m) => m.video).length
+    if (catalog.restarted) setFocus(null)
+  }, [catalog.restarted])
   function go(next: Page) {
     setDrawer(false)
+    if (page !== next) setTaskFilter('全部')
     setPage(next)
     if (showcase)
       history.replaceState(
@@ -383,7 +408,20 @@ function App() {
   function step(dir: number) {
     if (!focus) return
     const { item, order } = focus
-    open(order[(order.indexOf(item) + dir + order.length) % order.length], 0, order)
+    const index = order.findIndex((candidate) => candidate.id === item.id)
+    if (dir > 0 && index === order.length - 1 && catalog.nextCursor) {
+      void catalog.load().then((next) => {
+        if (!next) return
+        const seen = new Set(order.map((m) => m.id))
+        const extra = next.filter((m) => !seen.has(m.id))
+        if (!extra.length) return
+        setFocus((current) =>
+          current === focus ? { item: extra[0], at: 0, order: [...order, ...extra] } : current,
+        )
+      })
+      return
+    }
+    open(order[(index + dir + order.length) % order.length], 0, order)
   }
   function like(item: Media) {
     const value = favs.includes(item.id) ? favs.filter((id) => id !== item.id) : [...favs, item.id]
@@ -528,6 +566,7 @@ function App() {
             ref={input}
             aria-label="搜索"
             value={q}
+            maxLength={disk ? 256 : undefined}
             placeholder="搜索照片、视频或画面中的文字"
             onChange={(e) => {
               setQ(e.target.value)
@@ -637,9 +676,11 @@ function App() {
               )}
               <h1>{album || page}</h1>
               <div className="subtle count">
-                {page === '视频'
-                  ? totalVideo + ' 个视频'
-                  : `${visible.length - totalVideo} 张照片 · ${totalVideo} 个视频`}
+                {reading
+                  ? '正在读取…'
+                  : page === '视频'
+                    ? totalVideo + ' 个视频'
+                    : `${totalItems - totalVideo} 张照片 · ${totalVideo} 个视频`}
               </div>
               <div className="controls">
                 <button
@@ -688,7 +729,7 @@ function App() {
                 </div>
               </div>
             </div>
-            {!visible.length && (
+            {!visible.length && !reading && !catalog.error && (
               <div className="empty">
                 <Images />
                 <h2>{page === '收藏' ? '还没有收藏' : album ? '相册里还没有内容' : '这里还是空的'}</h2>
@@ -725,7 +766,7 @@ function App() {
                 </button>
               </div>
             )}
-            {group(disk ? visible.slice(0, shown) : visible).map(([date, items]) => {
+            {group(visible).map(([date, items]) => {
               const p = parts(date),
                 where = items.every((m) => m.location === items[0].location) ? items[0].location : null
               return (
@@ -763,7 +804,7 @@ function App() {
                 </section>
               )
             })}
-            {more(visible.length)}
+            {catalog.more}
           </>
         )}
         {bookList && (
@@ -783,6 +824,17 @@ function App() {
             </div>
             <div className="albumGrid">
               {books.map((a) => {
+                if (disk)
+                  return (
+                    <DiskAlbum
+                      key={a.name}
+                      album={a}
+                      oldest={reverse}
+                      generation={generation}
+                      lock={lock}
+                      open={() => setAlbum(a.name)}
+                    />
+                  )
                 const contents = all.filter((m) => a.ids.includes(m.id))
                 return (
                   <button className="album" key={a.name} onClick={() => setAlbum(a.name)}>
@@ -802,7 +854,7 @@ function App() {
           <section className="tool">
             <div className="heading">
               <h1>智能搜索</h1>
-              {q && <span className="subtle">{hits.length} 个结果</span>}
+              {q && !reading && <span className="subtle">{totalHits} 个结果</span>}
             </div>
             <div className="filters">
               {modeList
@@ -827,7 +879,7 @@ function App() {
                   ? '可按文件名或视频里的文字搜索。已识别 ' +
                     ocr.status.jobs.filter((j) => j.state === 'complete').length +
                     ' / ' +
-                    personal.filter((m) => m.video).length +
+                    videoCount +
                     ' 个视频。短暂出现的文字可能漏掉。'
                   : disk
                     ? '当前仅支持文件名搜索。请在插件中心查看文字识别设置。'
@@ -858,15 +910,19 @@ function App() {
             )}
             {lookup && matches.error && <p className="intro">无法读取识别结果，请稍后重试。</p>}
             {lookup && matches.loading && !hits.length && <p className="intro">正在查询画面文字…</p>}
-            {q.trim() && !hits.length && !(lookup && (matches.loading || matches.error)) && (
-              <div className="empty">
-                <Search />
-                <h2>没有匹配结果</h2>
-                <p>试试更短的关键词，或切换搜索范围。</p>
-              </div>
-            )}
+            {q.trim() &&
+              !hits.length &&
+              !reading &&
+              !catalog.error &&
+              !(lookup && (matches.loading || matches.error)) && (
+                <div className="empty">
+                  <Search />
+                  <h2>没有匹配结果</h2>
+                  <p>试试更短的关键词，或切换搜索范围。</p>
+                </div>
+              )}
             <div className="results">
-              {(disk ? hits.slice(0, shown) : hits).map(({ item, scene, channel }) => (
+              {hits.map(({ item, scene, channel }) => (
                 <button
                   key={item.id + '-' + scene?.at}
                   className="result"
@@ -888,7 +944,7 @@ function App() {
                 </button>
               ))}
             </div>
-            {more(hits.length)}
+            {catalog.more}
             {lookup && matches.more}
           </section>
         )}
@@ -905,19 +961,24 @@ function App() {
           />
         )}
         {page === '处理任务' && (
-          <Tasks
-            ocr={disk ? ocr : undefined}
-            enabled={flags.ocr && (disk || flags.scenes)}
-            items={all.filter((m) => m.video && (disk || m.origin === 'sample'))}
-            plugins={() => go('插件中心')}
-            open={(m) =>
-              open(
-                m,
-                0,
-                all.filter((x) => x.video && (disk || x.origin === 'sample')),
-              )
-            }
-          />
+          <>
+            <Tasks
+              videoCount={disk ? videoCount : undefined}
+              onFilter={setTaskFilter}
+              ocr={disk ? ocr : undefined}
+              enabled={flags.ocr && (disk || flags.scenes)}
+              items={all.filter((m) => m.video && (disk || m.origin === 'sample'))}
+              plugins={() => go('插件中心')}
+              open={(m) =>
+                open(
+                  m,
+                  0,
+                  all.filter((x) => x.video && (disk || x.origin === 'sample')),
+                )
+              }
+            />
+            {catalog.more}
+          </>
         )}
       </main>
       {focus && (

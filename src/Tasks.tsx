@@ -10,19 +10,23 @@ type Props = {
   plugins: () => void
   enabled: boolean
   ocr?: Ocr
+  videoCount?: number
+  onFilter?: (filter: TaskFilter) => void
 }
 const filters = ['全部', '未完成', '已完成'] as const
 
-export function Tasks({ items, open, plugins, enabled, ocr }: Props) {
+export type TaskFilter = (typeof filters)[number]
+
+export function Tasks({ items, open, plugins, enabled, ocr, videoCount, onFilter }: Props) {
   const [filter, setFilter] = useState<(typeof filters)[number]>('全部')
   const [demo, setDemo] = useState(0)
   const [playing, setPlaying] = useState(false)
   const jobs = new Map(ocr?.status?.jobs.map((job) => [job.id, job]))
   const ready = enabled && (!ocr || !!ocr.status?.engine)
-  const total = items.length
-  const finished = items.filter((item, i) =>
-    ocr ? jobs.get(item.id)?.state === 'complete' : i < Math.floor(demo),
-  ).length
+  const total = videoCount ?? items.length
+  const finished = ocr
+    ? (ocr.status?.jobs.filter((job) => job.state === 'complete').length ?? 0)
+    : Math.floor(demo)
   const progress = ocr
     ? (ocr.status?.jobs.reduce((sum, job) => {
         if (job.state === 'complete') return sum + 1
@@ -110,7 +114,10 @@ export function Tasks({ items, open, plugins, enabled, ocr }: Props) {
             {filters.map((label) => (
               <button
                 key={label}
-                onClick={() => setFilter(label)}
+                onClick={() => {
+                  setFilter(label)
+                  onFilter?.(label)
+                }}
                 className={filter === label ? 'active' : ''}
                 aria-pressed={filter === label}
               >

@@ -1,0 +1,165 @@
+import { useEffect, useRef, useState } from 'react'
+import { Folder } from 'lucide-react'
+import { showcase, type Album, type Media } from './library'
+import { Poster } from './Previews'
+
+type Filter = {
+  video?: boolean
+  oldest?: boolean
+  query?: string
+  ids?: string[]
+  exclude?: boolean
+  limit?: number
+}
+type Result = { total: number; videos: number; items: Media[]; nextCursor: string | null }
+const empty: Result = { total: 0, videos: 0, items: [], nextCursor: null }
+
+// The query is sent in the request body so private filenames stay out of URLs.
+// The generation also invalidates an otherwise identical query after a rescan.
+export function useCatalog(filter: Filter | null, generation: number, lock: () => void) {
+  const key = filter && JSON.stringify([generation, filter])
+  const request = useRef<AbortController | null>(null)
+  const [result, setResult] = useState<{ key: string; data: Result }>()
+  const [failed, setFailed] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [restarted, setRestarted] = useState(false)
+  const current = result?.key === key ? result.data : empty
+
+  async function load() {
+    if (showcase || !key || request.current) return
+    const controller = new AbortController()
+    request.current = controller
+    const signal = controller.signal
+    setFailed('')
+    setRestarted(false)
+    setLoading(true)
+    try {
+      const query = (cursor?: string) =>
+        fetch('/api/v1/media/query', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...filter, cursor }),
+          signal,
+        })
+      let response = await query(current.nextCursor ?? undefined)
+      const stale = response.status === 409 && !!current.nextCursor
+      if (stale) {
+        if (signal.aborted) return
+        setResult(undefined)
+        setRestarted(true)
+        response = await query()
+      }
+      if (signal.aborted) return
+      if (response.status === 401) return lock()
+      if (!response.ok) throw Error()
+      const data: Result = await response.json()
+      if (signal.aborted) return
+      const items = stale ? data.items : [...current.items, ...data.items]
+      setResult({ key, data: { ...data, items } })
+      if (!stale) return data.items
+    } catch {
+      if (!signal.aborted) setFailed(key)
+    } finally {
+      if (request.current === controller) {
+        request.current = null
+        setLoading(false)
+      }
+    }
+  }
+
+  useEffect(() => {
+    setResult(undefined)
+    setFailed('')
+    setRestarted(false)
+    if (showcase || !key) return
+    // Wait for typing to settle before searching the index. A changed filter
+    // always starts with the first page, even after rapidly switching back.
+    const timer = window.setTimeout(() => void load(), filter?.query ? 180 : 0)
+    return () => {
+      clearTimeout(timer)
+      request.current?.abort()
+      request.current = null
+      setLoading(false)
+    }
+  }, [key])
+
+  const error = !!key && failed === key
+  const waiting = !!key && !error && (loading || result?.key !== key)
+  const remaining = current.total - current.items.length
+  const more = !showcase && key && (
+    <>
+      {restarted && (
+        <p role="status" className="intro">
+          图库已更新，已从头显示。
+        </p>
+      )}
+      {error ? (
+        <button className="soft showMore" onClick={load}>
+          读取失败，重试
+        </button>
+      ) : current.nextCursor ? (
+        <button className="soft showMore" disabled={waiting} onClick={load}>
+          {waiting ? '正在读取…' : '显示更多（还有 ' + remaining + ' 项）'}
+        </button>
+      ) : (
+        waiting && (
+          <p role="status" className="intro">
+            正在读取…
+          </p>
+        )
+      )}
+    </>
+  )
+  return { ...current, load, more, waiting, error, restarted }
+}
+
+// Only ask for the cover and count of a local album. Other album members
+// are paged normally when the album is opened.
+export function DiskAlbum({
+  album,
+  oldest,
+  generation,
+  lock,
+  open,
+}: {
+  album: Album
+  oldest: boolean
+  generation: number
+  lock: () => void
+  open: () => void
+}) {
+  const button = useRef<HTMLButtonElement>(null)
+  const [near, setNear] = useState(false)
+  useEffect(() => {
+    if (!('IntersectionObserver' in window)) {
+      setNear(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setNear(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '100px' },
+    )
+    observer.observe(button.current!)
+    return () => observer.disconnect()
+  }, [])
+  const result = useCatalog(
+    near && album.ids.length ? { ids: album.ids, limit: 1, oldest } : null,
+    generation,
+    lock,
+  )
+  const cover = result.items[0]
+  return (
+    <button className="album" ref={button} onClick={open}>
+      <span>{cover?.poster ? <Poster url={cover.poster} /> : <Folder size={42} />}</span>
+      <h3>{album.name}</h3>
+      <small>
+        {!near || result.waiting ? '正在读取…' : result.error ? '暂时无法读取' : result.total + ' 项'}
+      </small>
+    </button>
+  )
+}

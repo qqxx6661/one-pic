@@ -1,4 +1,4 @@
-"""Smoke test the local onepic:0.3-nas image. No NAS or private media required."""
+"""Smoke test the local onepic:0.4-nas image. No NAS or private media required."""
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 import json
@@ -32,7 +32,7 @@ def request(path, expected=200, *, cookie="", data=None, headers=None):
 
 def synthetic(size, *args):
     return subprocess.check_output([
-        "docker", "run", "--network", "none", "--rm", "--pull=never", "onepic:0.3-nas",
+        "docker", "run", "--network", "none", "--rm", "--pull=never", "onepic:0.4-nas",
         "ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=10",
         "-threads", "1", *args, "pipe:1",
     ])
@@ -96,7 +96,7 @@ def check(root):
         body = request("/api/media", cookie=cookie,
                        headers={"X-OnePic-Catalog": "cached"} if cached else {})[1]
         elapsed = round(time.monotonic() - start, 2)
-        return json.loads(body), elapsed
+        return json.loads(body), elapsed, len(body)
 
     try:
         compose("config", "--quiet")
@@ -114,7 +114,30 @@ def check(root):
         request("/", 403, headers={"Host": "other.invalid"})
         request("/api/login", 403, data={}, headers={"Origin": "https://other.invalid"})
         cookie = login()
-        rows, cold = catalog(True)
+        pages = "/api/v1/media/query"
+        request(pages, 401, data={})
+        # The new client never downloads the legacy list. Fetch the latter
+        # only as a reference for byte size and ordering on the same dataset.
+        start = time.monotonic()
+        first_body = request(pages, cookie=cookie, data={})[1]
+        cold = round(time.monotonic()-start, 2)
+        first = json.loads(first_body)
+        assert len(first["items"]) == 120 and first["total"] == COUNT and first["videos"] == 2
+        rows, _, full_size = catalog(True)
+        assert len(first_body) < full_size / 50
+        assert first["items"] == rows[:120]
+        assert json.loads(request(pages, cookie=cookie, data={"video": True})[1])["total"] == 2
+        last = json.loads(request(pages, cookie=cookie, data={"query": rows[-1]["title"]})[1])
+        assert last["items"] == [rows[-1]]
+        cursor = first["nextCursor"]
+        offset = 120
+        while cursor:
+            next_page = json.loads(request(pages, cookie=cookie, data={"cursor": cursor})[1])
+            items = next_page["items"]
+            assert items and items == rows[offset:offset+120]
+            offset += len(items)
+            cursor = next_page["nextCursor"]
+        assert offset == COUNT
         assert len(rows) == COUNT and all(not row["writable"] for row in rows)
         assert len({r["id"] for r in rows}) == len(rows)
         samples = {r["title"]: r for r in rows if r["title"] in targets}
@@ -154,9 +177,11 @@ def check(root):
         request("/api/v1/media/" + clip["id"] + "/trash", 403, cookie=cookie,
                 data={"version": clip["version"], "confirm": "trash"})
         (photos / "later.jpg").touch()
-        rows, warm = catalog(True)
-        assert len(rows) == COUNT
-        rows, refreshed = catalog(False)
+        start = time.monotonic()
+        assert request(pages, cookie=cookie, data={})[1] == first_body
+        warm = round(time.monotonic()-start, 4)
+        rows, refreshed, _ = catalog(False)
+        request(pages, 409, cookie=cookie, data={"cursor": first["nextCursor"]})
         assert len(rows) == COUNT + 1
         assert (photos / "sample.mp4").read_bytes() == SAMPLE.read_bytes()
         assert (data / "library.sqlite").exists()
@@ -168,7 +193,8 @@ def check(root):
         if os.getenv("ONEPIC_REQUIRE_LIMITS") == "1":
             assert limits, (memory_limit, cpu)
         report = {"files": COUNT, "idleMiB": idle["VmRSS"], "processPeakMiB": peak["VmHWM"],
-                  "firstSeconds": cold, "cachedSeconds": warm, "refreshSeconds": refreshed,
+                  "coldPageSeconds": cold, "cachedPageSeconds": warm, "refreshSeconds": refreshed,
+                  "fullListBytes": full_size, "firstPageBytes": len(first_body),
                   "limitsVerified": limits, "previewSeconds": generated, "previews": len(frames),
                   "inputBytes": sum(r["bytes"] for r in samples.values()),
                   "previewBytes": sum(len(img) for _, img in frames)}

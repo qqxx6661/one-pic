@@ -10,12 +10,12 @@ import { rapidOCR } from './rapidocr.mjs'
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
 const hash = (s) => createHash('sha256').update(s).digest()
 
-async function readJson(req) {
+async function readJson(req, limit = 4096) {
   let body = ''
   req.setEncoding('utf8')
   for await (const chunk of req) {
     body += chunk
-    if (body.length > 4096) return { error: 413 }
+    if (body.length > limit) return { error: 413 }
   }
   try {
     return { data: JSON.parse(body) }
@@ -134,6 +134,20 @@ export async function createApp({
     if (path.startsWith('/api/v1/')) {
       const { ocr, previews } = catalog
       const json = (data) => send(200, JSON.stringify(data), 'application/json')
+      if (path === '/api/v1/media/query') {
+        if (req.method !== 'POST') return send(405)
+        if (req.headers['content-type'] !== 'application/json') return send(415)
+        const { data, error } = await readJson(req, 1152 * 1024)
+        if (error) return send(error)
+        await catalog.prepare(true)
+        if (!(tokens.get(token) > Date.now())) return send(401)
+        try {
+          return json(catalog.page(data))
+        } catch (err) {
+          if (err.status === 400 || err.status === 409) return send(err.status)
+          throw err
+        }
+      }
       if (previews && path === '/api/v1/previews') {
         if (read) return json(previews.status())
         if (req.method !== 'POST') return send(405)
@@ -190,7 +204,12 @@ export async function createApp({
         const { data, error } = await readJson(req)
         if (error) return send(error)
         const result = await ocr.search(data ?? {})
-        return result ? json(result) : send(400)
+        if (!result) return send(400)
+        if (data.includeMedia === true) {
+          const ids = new Set(result.hits.map((hit) => hit.mediaId))
+          result.media = Array.from(ids, catalog.describe).filter(Boolean)
+        }
+        return json(result)
       }
       const preview = path.match(/^\/api\/v1\/ocr\/([a-f0-9]{64})\/(\d{1,8})\.jpg$/)
       if (read && preview) {
@@ -215,7 +234,10 @@ export async function createApp({
       const cached = req.headers['x-onepic-catalog'] === 'cached'
       await catalog.prepare(cached)
       res.setHeader('Content-Type', 'application/json')
-      if (req.method === 'HEAD') return res.end()
+      if (req.method === 'HEAD') {
+        res.setHeader('X-OnePic-Videos', String(catalog.totalVideos()))
+        return res.end()
+      }
       return pipeline(catalog.json(), res)
     }
     if (!/^\/api\/file\/[a-f0-9]{64}$/.test(path)) return send(404)

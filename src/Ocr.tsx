@@ -12,6 +12,7 @@ const states = {
 type Job = { id: string; state: keyof typeof states; done: number; durationMs: number | null }
 type Status = { suspended?: boolean; engine: string | null; stepMs?: number; jobs: Job[] }
 type Match = {
+  item?: Media
   mediaId: string
   atMs: number
   lastMs: number
@@ -126,11 +127,15 @@ export function useTextHits(ocr: Ocr | undefined, query: string, mediaId?: strin
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             signal,
-            body: JSON.stringify({ query, mediaId, offset }),
+            body: JSON.stringify({ query, mediaId, offset, includeMedia: !mediaId }),
           })
           if (res.status === 401) return lock?.()
           if (!res.ok) throw Error()
-          const data: Page = await res.json()
+          const data: Page & { media?: Media[] } = await res.json()
+          if (data.media) {
+            const items = new Map(data.media.map((m) => [m.id, m]))
+            for (const hit of data.hits) hit.item = items.get(hit.mediaId)
+          }
           if (!signal.aborted)
             setResult((prev) => ({
               key,

@@ -84,6 +84,11 @@ test('authenticated, paged, literal OCR search, thumbnail isolation and file rev
   assert.deepEqual(first.hits, [
     { mediaId: id, atMs: 0, lastMs: 2000, text: '单号 0042', confidence: 0.9, preview: task + '/0.jpg' },
   ])
+  const withMedia = await search({ query: '0042', includeMedia: true })
+  assert.deepEqual(
+    withMedia.media,
+    media.filter((item) => item.id === id),
+  )
   const second = await search({ query: '0042', offset: first.nextOffset, limit: 1 })
   assert.equal(second.hits[0].atMs, 6000)
   assert.equal(second.nextOffset, null)

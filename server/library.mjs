@@ -5,6 +5,7 @@ import { constants } from 'node:fs'
 import { open, opendir, realpath } from 'node:fs/promises'
 import { dirname, extname, join, relative } from 'node:path'
 import { taskRegistry } from './tasks.mjs'
+import { mediaPages } from './pages.mjs'
 import { createPreviews } from './previews.mjs'
 import { createTextIndex } from './ocr.mjs'
 
@@ -58,9 +59,10 @@ export async function library(directory, database, recognizer, scanDelayMs = 0, 
     CREATE UNIQUE INDEX temp.staging_ids ON staging(id)`)
   const put = db.prepare('INSERT INTO staging VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
   const get = db.prepare('SELECT * FROM media WHERE id=?')
+  const pages = mediaPages(db, present)
   const order = ' ORDER BY -modified,name,id LIMIT 128'
   const first = db.prepare('SELECT * FROM media' + order)
-  const next = db.prepare('SELECT * FROM media WHERE (-modified,name,id) > (?,?,?)' + order)
+  const next = db.prepare('SELECT * FROM media WHERE -modified>=? AND (-modified,name,id) > (?,?,?)' + order)
   let ready = false
   let revision = 0
   // Resolve each path again when serving a file. Never accept a user-supplied path.
@@ -179,7 +181,7 @@ export async function library(directory, database, recognizer, scanDelayMs = 0, 
       const page = cursor ? next.all(...cursor) : first.all()
       if (!page.length) return
       const last = page.at(-1)
-      cursor = [-last.modified, last.name, last.id]
+      cursor = [-last.modified, -last.modified, last.name, last.id]
       yield page.map(present)
     }
   }
@@ -236,6 +238,14 @@ export async function library(directory, database, recognizer, scanDelayMs = 0, 
     previews,
     open: openMedia,
     prepare,
+    page: (data) => pages.page(data, revision),
+    totalVideos: pages.totalVideos,
+    describe(id) {
+      const row = get.get(id)
+      if (!ready || !row) return null
+      const root = mounts.get(row.mount)
+      return root.mode ? present(row) : null
+    },
     json,
     scan: () =>
       exclusive(async () => {
