@@ -1,5 +1,6 @@
-import { ScanText, Images, Sparkles, Film, Cpu, ShieldCheck, Plug } from 'lucide-react'
-import { initialFeatures, showcase, type Feature, type Features } from './library'
+import { ScanText, Images, Sparkles, Film, ShieldCheck, Plug } from 'lucide-react'
+import { initialFeatures, showcase, type Feature, type Features, type Media } from './library'
+import { Colab } from './Colab'
 import type { Ocr } from './Ocr'
 
 const capabilities = [
@@ -46,7 +47,7 @@ export function Switch({ on, set, label }: { on: boolean; set: () => void; label
     </button>
   )
 }
-function ProcessingPlugins({ ocr }: { ocr?: Ocr }) {
+function ProcessingPlugins({ ocr, items }: { ocr?: Ocr; items?: Media[] }) {
   return (
     <>
       <h2>处理服务</h2>
@@ -79,17 +80,7 @@ function ProcessingPlugins({ ocr }: { ocr?: Ocr }) {
             )}
           </details>
         )}
-        <details>
-          <summary>
-            <span className="symbol blue">
-              <Cpu size={21} />
-            </span>
-            <strong>GPU 加速</strong>
-            <small>计划中</small>
-          </summary>
-          <p>将提供统一的加速插件接口，供照片和视频处理使用。可用设备上线后继续未完成的任务。</p>
-          <p>计划在插件里设置连接地址、访问权限和可处理的内容。当前没有连接设备或传输媒体。</p>
-        </details>
+        <Colab items={items} />
       </div>
     </>
   )
@@ -97,10 +88,12 @@ function ProcessingPlugins({ ocr }: { ocr?: Ocr }) {
 
 export function Plugins({
   flags,
+  items,
   toggle,
   ocr,
 }: {
   flags: Features
+  items: Media[]
   toggle: (key: Feature) => void
   ocr?: Ocr
 }) {
@@ -164,7 +157,7 @@ export function Plugins({
           </article>
         ))}
       </div>
-      <ProcessingPlugins />
+      <ProcessingPlugins items={items} />
       <h2>媒体来源</h2>
       <div className="panel lineRow">
         <div className="symbol">

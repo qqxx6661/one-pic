@@ -57,9 +57,9 @@ Colab 托管 GPU 可用于公开、合成或用户确认可外发的样本评测
 
 ### Colab CLI 与托管算力
 
-Google 官方的 [google-colab-cli](https://github.com/googlecolab/google-colab-cli/blob/8ba63ff1702dc15a7ac47bf68d187ca826f1d9b7/README.md) 提供临时运行时命令 `colab run`，支持申请 GPU、执行脚本、取回输出并释放虚拟机。文档标注支持 Linux 和 macOS。本次只核对仓库说明，未安装、登录或分配资源。
+Google 官方的 [google-colab-cli](https://github.com/googlecolab/google-colab-cli/blob/8ba63ff1702dc15a7ac47bf68d187ca826f1d9b7/README.md) 提供临时运行时命令 `colab run`，支持申请 GPU、执行脚本、取回输出并释放虚拟机。文档标注支持 Linux 和 macOS。当前已安装 CLI 0.8.1 做离线参数和脚本封装测试，未登录 Google 或分配资源。
 
-可作为后续独立的实验适配器。由用户挑选可公开的测试集，清点将外发的文件和参数，设置运行预算，每次在独立目录提交一批任务。只回收汇总指标。异常退出后也需核对实例是否已经释放。CLI 的自动化能力不会改变远端明文处理边界，家庭设备队列永不自动切换到 Colab。
+[Colab 实验适配器](colab.md)仅用四条固定的合成短片，命令行默认只预览。实验将代码送入临时环境，运行时下载公开样本，取回报告中的指标、描述、原文和时间点。异常退出后也需核对实例是否已经释放。CLI 的自动化能力不会改变远端明文处理边界，家庭设备队列永不自动切换到 Colab。
 
 普通托管 Notebook 必须在远端解码或接收可供推理的输入。传输加密和静态加密不能把运行时的明文对宿主隐藏。购买更大显存或付费方案也不会自动获得端到端保密。不要承诺云端零留存。
 

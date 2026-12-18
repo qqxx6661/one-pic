@@ -172,7 +172,7 @@ function Modal({ title, close, children }: { title: string; close: () => void; c
 }
 function demoPage(): Page {
   if (showcase && location.hash === '#tasks') return '处理任务'
-  if (showcase && location.hash === '#plugins') return '插件中心'
+  if (showcase && ['#plugins', '#colab'].includes(location.hash)) return '插件中心'
   return '图库'
 }
 function App() {
@@ -318,7 +318,14 @@ function App() {
       history.replaceState(
         null,
         '',
-        location.pathname + (next === '处理任务' ? '#tasks' : next === '插件中心' ? '#plugins' : ''),
+        location.pathname +
+          (next === '处理任务'
+            ? '#tasks'
+            : next === '插件中心'
+              ? location.hash === '#colab'
+                ? '#colab'
+                : '#plugins'
+              : ''),
       )
     setAlbum('')
     setSortOpen(false)
@@ -847,6 +854,7 @@ function App() {
         )}
         {page === '插件中心' && (
           <Plugins
+            items={demoItems}
             ocr={disk ? ocr : undefined}
             flags={flags}
             toggle={(k) => {
