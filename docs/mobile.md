@@ -5,16 +5,18 @@
 ## 实现顺序
 
 1. **私网访问与认证**。先实现可信 HTTPS 入口、一次性配对、按设备发放凭据与单独撤销。维持本机默认值。NAS 路径、插件密钥、GPU 凭据不交给手机。公网 Pages 不作为私人图库入口。
-2. **只读客户端**。优先复用 TypeScript 数据类型和客户端逻辑，评估 React Native。Android 用 Media3，iOS 用 AVPlayer 验证 Range 播放、横竖屏、耳机中断和按毫秒定位。仅在 NAS 上保存 OCR、语义向量和摘要，手机按需请求命中与小图。NAS 0.3 已提供小图接口。服务端目录分页仍待完成。
+2. **只读客户端**。优先复用 TypeScript 数据类型和客户端逻辑，评估 React Native。Android 用 Media3，iOS 用 AVPlayer 验证 Range 播放、横竖屏、耳机中断和按毫秒定位。仅在 NAS 上保存 OCR、语义向量和摘要，手机按需请求命中与小图。NAS 0.4 已提供小图与分页接口。还需真机验证长列表的内存回收和弱网重试。
 3. **用户选择的照片与视频**。先使用系统选择器进行前台上传，校验后去重，保留原件。后续再单独开启备份，处理系统权限收缩、断网与断点续传。Android 用 WorkManager，iOS 用后台 URLSession 配合系统允许的调度机会。iOS 不承诺常驻或即时备份。仅 Wi-Fi、仅充电与暂停均应可选。
 4. **设备安全**。Android 用 Keystore 保护加密密钥，iOS 用 Keychain 保存凭据。设备锁定、退出或被撤销时清除本机派生缓存。将搜索原文和媒体地址排除在诊断日志外。
 
 ## 当前可复用的接口
 
-以下为本机原型的接口约定。当前单用户通过 `POST /api/login` 的 JSON 密码建立会话，随后访问 `GET /api/media` 完成目录扫描。普通打开页面带 `X-OnePic-Catalog: cached` 请求头复用已有清单。手动刷新省略该请求头，重新核对磁盘。需要登录，失效返回 401。写操作与文字查询要求 `Content-Type: application/json`。客户端只使用服务返回的媒体 ID 和相对 URL。
+以下为本机原型的接口约定。当前单用户通过 `POST /api/login` 的 JSON 密码建立会话，网页随后用 `HEAD /api/media` 确认目录就绪，再调用分页接口。旧版 `GET /api/media` 保留全量清单兼容能力。普通打开页面带 `X-OnePic-Catalog: cached` 请求头复用已有清单。手动刷新省略该请求头，重新核对磁盘。需要登录，失效返回 401。写操作与文字查询要求 `Content-Type: application/json`。客户端只使用服务返回的媒体 ID 和相对 URL。
 
 | 方法和路径 | 返回值或效果 |
 | --- | --- |
+| HEAD /api/media | 验证清单或重新扫描，不返回清单正文，响应头 X-OnePic-Videos 提供视频总数 |
+| POST /api/v1/media/query | 读取筛选后的一页媒体。返回 items、total、videos 和 nextCursor |
 | GET /api/v1/folders | 已授权的目录名称、权限上限、已选模式与回收项 |
 | POST /api/v1/folders/{id} | 用 previous 和 mode 设置 ro 或 rw，开启读写需显式 confirmWrite |
 | POST /api/v1/media/{id}/trash | 提交媒体 version 和 confirm 值 trash，移入回收站 |
@@ -31,7 +33,9 @@
 | POST /api/v1/previews | action 取 pause、resume 或 clear。清空另需布尔值 confirm 为 true |
 | GET /api/file/{id} | 按需读取原件，支持单个 HTTP 字节范围 |
 
-查找可传 `{"query":"海边","limit":30,"offset":0}`。指定 `mediaId` 后可用空 query 获取单个视频的文字列表。limit 上限 100。用 nextOffset 读取下一页，为 null 时结束。任务运行期间结果可能增加，刷新应从第一页重新查询。
+**目录翻页**　首次发送 `{}` 获取最近 120 项。可选参数包括 `limit`（1–120）、`video`（只看视频）、`oldest`（最早在前）和 `query`（不超过 256 个字符的文件名关键词）。`ids` 限定收藏或相册中的媒体 ID，单次最多 16,384 个，设 `exclude: true` 可排除这批 ID。下次保持筛选条件并将响应的 nextCursor 作为 `cursor` 提交。nextCursor 为 null 表示结束。409 表示原游标已失效，应丢弃已加载列表并重查。查询条件不放进网址。
+
+**视频文字**　全库查询可传 `includeMedia: true` 随命中一起获取去重后的 media 数组，按 mediaId 关联。查找可传 `{"query":"海边","limit":30,"offset":0}`。指定 `mediaId` 后可用空 query 获取单个视频的文字列表。limit 上限 100。用 nextOffset 读取下一页，为 null 时结束。任务运行期间结果可能增加，刷新应从第一页重新查询。
 
 每条命中包含 mediaId、atMs、lastMs、text、confidence 和 preview。atMs 是第一次观察到这段文字的采样时刻，lastMs 是最后一次连续观察到它的采样时刻。两者单位均为毫秒。播放器定位使用 atMs。任务状态有 queued、running、paused、failed、complete，done 是成功处理的采样帧数。完成采样不保证识别了每一帧。
 
