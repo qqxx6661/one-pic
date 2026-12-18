@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Folder } from 'lucide-react'
 import { showcase, type Album, type Media } from './library'
+import type { Selection } from './GalleryFilters'
 import { Poster } from './Previews'
 
-type Filter = {
+type Filter = Selection & {
+  collection?: string
   video?: boolean
   oldest?: boolean
   query?: string
@@ -16,7 +18,7 @@ const empty: Result = { total: 0, videos: 0, items: [], nextCursor: null }
 
 // The query is sent in the request body so private filenames stay out of URLs.
 // The generation also invalidates an otherwise identical query after a rescan.
-export function useCatalog(filter: Filter | null, generation: number, lock: () => void) {
+export function useCatalog(filter: Filter | null, generation: number | string, lock: () => void) {
   const key = filter && JSON.stringify([generation, filter])
   const request = useRef<AbortController | null>(null)
   const [result, setResult] = useState<{ key: string; data: Result }>()
@@ -124,7 +126,7 @@ export function DiskAlbum({
 }: {
   album: Album
   oldest: boolean
-  generation: number
+  generation: number | string
   lock: () => void
   open: () => void
 }) {
@@ -148,7 +150,7 @@ export function DiskAlbum({
     return () => observer.disconnect()
   }, [])
   const result = useCatalog(
-    near && album.ids.length ? { ids: album.ids, limit: 1, oldest } : null,
+    near && album.id ? { collection: album.id, limit: 1, oldest } : null,
     generation,
     lock,
   )

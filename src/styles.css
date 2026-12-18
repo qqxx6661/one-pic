@@ -1921,3 +1921,133 @@ main {
 .previewActions {
   flex-wrap: wrap;
 }
+
+.filterBtn {
+  gap: 7px;
+  font-size: 14px;
+  min-height: 32px;
+}
+.filterBtn[aria-pressed='true'], .activeFilters button {
+  color: var(--blue);
+}
+.activeFilters, .choices, .dialogButtons, .mergeNote h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.activeFilters {
+  margin: 16px 0 8px;
+  color: #405372;
+  font-size: 13px;
+}
+.activeFilters span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: #eff4fe;
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}
+.activeFilters button {
+  margin-left: 4px;
+  padding: 5px;
+}
+.modal form.filterForm {
+  flex-direction: column;
+  gap: 20px;
+}
+.filterForm fieldset {
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+.filterForm legend, .filterForm > label {
+  font-weight: 600;
+  padding: 0;
+}
+.filterForm legend {
+  margin-bottom: 10px;
+}
+.choices button {
+  padding: 7px 12px;
+  font-size: 14px;
+  border-radius: 9px;
+  background: var(--pale);
+  color: #455571;
+}
+.choices button[aria-pressed='true'] {
+  color: white;
+  background: var(--blue);
+  transition: none;
+  font-weight: 600;
+}
+.filterForm .field {
+  background: white;
+  display: block;
+  margin-top: 7px;
+  font-size: 14px;
+  min-height: 42px;
+}
+.filterForm select.field {
+  font-family: inherit;
+  font-weight: 400;
+  font-size: 14px;
+}
+.dateFields {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  margin-top: 14px;
+  gap: 12px;
+  font-size: 14px;
+}
+.dateFields input {
+  padding: 8px;
+}
+.filterForm p, .mergeNote p {
+  font-size: 13px;
+  margin-top: 6px;
+}
+.dialogButtons {
+  margin-top: 6px;
+  justify-content: flex-end;
+}
+.removeBook {
+  background: #b72d3b;
+  color: white;
+  padding: 10px 16px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.removeBook:hover {
+  background: #982735;
+  color: white;
+}
+.mergeNote {
+  margin: 14px 0;
+  padding: 16px;
+  border-radius: 12px;
+  background: #f3f6fb;
+  max-width: 520px;
+}
+.mergeNote h3 {
+  font-size: 15px;
+}
+.mergeNote .textBtn {margin-top: 8px}
+.albumTitle {
+  overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 45%;
+}
+@media (max-width: 640px) {
+  .filterBtn span {display: none}
+  .filterBtn {width: 30px}
+  .controls {gap: 5px}
+  .choices {gap: 6px}
+  .choices button {padding: 7px 9px}
+}
+@media (max-width: 390px) {
+  .dateFields {grid-template-columns: minmax(0,1fr)}
+}

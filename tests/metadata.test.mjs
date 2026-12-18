@@ -129,6 +129,25 @@ test('only unambiguous Live Photos pair, both originals remain protected, and re
   assert.equal(lib.totalVideos(), 0)
   assert.deepEqual(lib.page({ query: 'b.mov' }).items, rows)
   assert.deepEqual(lib.page({ ids: [clip] }).items, rows)
+  assert.deepEqual(lib.page({ kind: 'live' }).items, rows)
+  assert.deepEqual(lib.page({ kind: 'photo' }).items, rows)
+  assert.equal(lib.page({ kind: 'video' }).total, 0)
+  const merged = lib.collections.update({
+    action: 'merge',
+    confirm: 'merge',
+    favorites: [clip, item.id],
+    albums: [],
+  })
+  assert.equal(merged.stats.added, 1)
+  assert.equal(lib.page({ collection: 'favorites', kind: 'live' }).items[0].id, item.id)
+  lib.collections.update({
+    action: 'set',
+    album: 'favorites',
+    media: item.id,
+    version: item.version,
+    selected: false,
+  })
+  assert.equal(lib.page({ collection: 'favorites' }).total, 0)
   for (const key of [item.id, clip])
     await assert.rejects(lib.modify(key, 'trash', { confirm: 'trash', version: lib.describe(key).version }), {
       status: 409,

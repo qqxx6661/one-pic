@@ -1,12 +1,33 @@
 import { createHmac, randomBytes } from 'node:crypto'
 
+import { collectionId } from './collections.mjs'
+
 const idPattern = /^[a-f0-9]{64}$/
 const cursorPattern = /^[a-f0-9]{64}\.[a-f0-9]{64}$/
-const allowed = new Set(['limit', 'cursor', 'query', 'video', 'oldest', 'ids', 'exclude'])
+const allowed = new Set([
+  'limit',
+  'cursor',
+  'query',
+  'video',
+  'oldest',
+  'ids',
+  'exclude',
+  'collection',
+  'from',
+  'to',
+  'kind',
+  'mount',
+])
 const videos = "type GLOB 'video/*'"
 
 function fail(status = 400) {
   throw Object.assign(Error('Invalid media page'), { status })
+}
+
+function validDay(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const ms = Date.parse(value + 'T00:00:00Z')
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value
 }
 
 // Filename searches stay literal, including % and _. SQLite's built-in lower()
@@ -30,7 +51,20 @@ export function mediaPages(db, present) {
       Object.keys(data).some((k) => !allowed.has(k))
     )
       fail()
-    const { limit = 120, cursor, query = '', video = false, oldest = false, ids, exclude = false } = data
+    const {
+      limit = 120,
+      cursor,
+      query = '',
+      video = false,
+      oldest = false,
+      ids,
+      exclude = false,
+      collection,
+      from,
+      to,
+      kind,
+      mount,
+    } = data
     if (
       !Number.isInteger(limit) ||
       limit < 1 ||
@@ -42,6 +76,13 @@ export function mediaPages(db, present) {
       query.length > 256 ||
       query.includes('\0') ||
       (cursor !== undefined && (typeof cursor !== 'string' || !cursorPattern.test(cursor))) ||
+      (collection !== undefined &&
+        (typeof collection !== 'string' || !collectionId.test(collection) || ids !== undefined)) ||
+      (mount !== undefined && (typeof mount !== 'string' || !idPattern.test(mount))) ||
+      (from !== undefined && !validDay(from)) ||
+      (to !== undefined && !validDay(to)) ||
+      (from && to && from > to) ||
+      (kind !== undefined && (video || !['photo', 'video', 'live'].includes(kind))) ||
       (exclude && !ids) ||
       (ids !== undefined &&
         (!Array.isArray(ids) ||
@@ -51,7 +92,9 @@ export function mediaPages(db, present) {
       fail()
     const terms = [...new Set(query.trim().toLowerCase().split(/\s+/).filter(Boolean))]
     const digest = createHmac('sha256', secret)
-      .update(JSON.stringify([revision, terms, video, oldest, ids, exclude]))
+      .update(
+        JSON.stringify([revision, terms, video, oldest, ids, exclude, collection, from, to, kind, mount]),
+      )
       .digest('hex')
     const token = (id) =>
       id +
@@ -61,7 +104,27 @@ export function mediaPages(db, present) {
         .digest('hex')
     const filters = ['parent IS NULL']
     const args = []
-    if (video) filters.push(videos)
+    if (video || kind === 'video') filters.push(videos)
+    if (kind === 'photo') filters.push("type GLOB 'image/*'")
+    if (kind === 'live') filters.push('motion IS NOT NULL')
+    if (mount) {
+      filters.push('mount=?')
+      args.push(mount)
+    }
+    // sortTime is the local calendar timestamp, stored as a UTC-shaped number.
+    if (from) {
+      filters.push('-sortTime<=?')
+      args.push(-Date.parse(from + 'T00:00:00Z'))
+    }
+    if (to) {
+      filters.push('-sortTime>?')
+      args.push(-Date.parse(to + 'T00:00:00Z') - 86400000)
+    }
+    if (collection) {
+      filters.push(`id IN (SELECT coalesce(m.parent,m.id) FROM collection_items c
+        JOIN media m ON m.id=c.media AND m.mount=c.root WHERE c.album=?)`)
+      args.push(collection)
+    }
     for (const term of terms) {
       filters.push(`instr(onepic_lower(name || CASE WHEN motion IS NULL THEN '' ELSE
         char(10) || (SELECT clip.name FROM media clip WHERE clip.id=media.motion) END), ?) > 0`)
@@ -86,7 +149,7 @@ export function mediaPages(db, present) {
     const where = () => (filters.length ? ' WHERE ' + filters.join(' AND ') : '')
     let summary = counts.get(digest)
     if (!summary) {
-      if (!terms.length && !ids) {
+      if (!terms.length && !ids && !collection && !mount && !from && !to && !kind) {
         const all = totals.get()
         summary = video ? { total: all.videos, videos: all.videos } : all
       } else {

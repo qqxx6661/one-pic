@@ -2,7 +2,7 @@
 # instances of the LAN address (or set variables with Docker Compose on a PC).
 services:
   onepic:
-    image: onepic:0.5-nas
+    image: onepic:0.6-nas
     user: "${ONEPIC_UID:-1000}:${ONEPIC_GID:-1000}"
     restart: "on-failure:3"
     read_only: true

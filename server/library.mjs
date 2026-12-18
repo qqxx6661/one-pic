@@ -5,6 +5,7 @@ import { constants } from 'node:fs'
 import { lstat, open, opendir, realpath } from 'node:fs/promises'
 import { dirname, extname, join, relative } from 'node:path'
 import { taskRegistry } from './tasks.mjs'
+import { collectionStore } from './collections.mjs'
 import { mediaPages } from './pages.mjs'
 import { readMetadata } from './metadata.mjs'
 import { createPreviews } from './previews.mjs'
@@ -78,6 +79,7 @@ export async function library(
   const keep = db.prepare('INSERT INTO seen VALUES(?)')
   const previous = db.prepare('SELECT rowid AS rid,version,mount,sortTime FROM media WHERE id=?')
   const get = db.prepare('SELECT * FROM media WHERE id=?')
+  const collections = collectionStore(db)
   const pages = mediaPages(db, present)
   const order = ' ORDER BY -sortTime,name,id LIMIT 128'
   const first = db.prepare('SELECT * FROM media WHERE parent IS NULL' + order)
@@ -236,6 +238,7 @@ export async function library(
     const url = '/api/file/' + id
     const video = type.startsWith('video/')
     const clip = motion && get.get(motion)
+    const tags = collections.memberships(id, motion, mount)
     const display = isHeif(type) && previews ? '/api/v1/display/' + id + '/' + version + '.jpg' : undefined
     return {
       id,
@@ -246,6 +249,7 @@ export async function library(
       video,
       url,
       poster: previews ? '/api/v1/previews/' + id + '/' + version + '.jpg' : video ? undefined : url,
+      ...(tags.length > 0 && { collections: tags }),
       ...(details && { camera: JSON.parse(details) }),
       ...(display && { display }),
       ...(clip && {
@@ -330,7 +334,8 @@ export async function library(
     previews,
     open: openMedia,
     prepare,
-    page: (data) => pages.page(data, revision),
+    collections,
+    page: (data) => pages.page(data, [revision, data?.collection ? collections.current() : 0]),
     totalVideos: pages.totalVideos,
     scanStats: () => lastScan,
     describe(id) {

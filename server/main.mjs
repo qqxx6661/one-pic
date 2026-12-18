@@ -135,6 +135,20 @@ export async function createApp({
     if (path.startsWith('/api/v1/')) {
       const { ocr, previews } = catalog
       const json = (data) => send(200, JSON.stringify(data), 'application/json')
+      if (path === '/api/v1/collections') {
+        if (!read && req.method !== 'POST') return send(405)
+        if (!read && req.headers['content-type'] !== 'application/json') return send(415)
+        const body = read ? null : await readJson(req, 1152 * 1024)
+        if (body?.error) return send(body.error)
+        await catalog.prepare(true)
+        if (!(tokens.get(token) > Date.now())) return send(401)
+        try {
+          return json(read ? catalog.collections.list() : catalog.collections.update(body.data))
+        } catch (err) {
+          if ([400, 404, 409, 413].includes(err.status)) return send(err.status)
+          throw err
+        }
+      }
       if (path === '/api/v1/media/query') {
         if (req.method !== 'POST') return send(405)
         if (req.headers['content-type'] !== 'application/json') return send(415)

@@ -30,6 +30,8 @@ import {
   ChevronRight,
   RefreshCw,
   CircleDot,
+  SlidersHorizontal,
+  Ellipsis,
 } from 'lucide-react'
 import {
   containsMedia,
@@ -52,6 +54,8 @@ import {
   type Media,
   type Mode,
 } from './library'
+import { useCollections, LegacyCollections, AlbumSettings } from './Collections'
+import { ActiveFilters, GalleryFilters, type Selection } from './GalleryFilters'
 import { Folders, useFolders } from './Folders'
 import { Tasks, type TaskFilter } from './Tasks'
 import { useCatalog, DiskAlbum } from './Catalog'
@@ -71,7 +75,7 @@ const nav = [
   ['插件中心', Puzzle],
 ] as const
 type Page = (typeof nav)[number][0]
-type Sheet = 'settings' | 'import' | 'album' | 'delete' | null
+type Sheet = 'settings' | 'import' | 'album' | 'delete' | 'manage' | 'filter' | null
 const disk = !showcase && !!document.querySelector('meta[name="disk"]')
 const hasPreviews = disk && !!document.querySelector('meta[name="disk"][content="previews"]')
 const scope = disk ? 'disk-' : 'demo-'
@@ -111,11 +115,13 @@ function Brand() {
 function Tile({
   item,
   liked,
+  saving,
   open,
   like,
 }: {
   item: Media
   liked: boolean
+  saving: boolean
   open: () => void
   like: () => void
 }) {
@@ -178,6 +184,7 @@ function Tile({
       </button>
       <button
         title={liked ? '取消收藏' : '收藏'}
+        disabled={saving}
         aria-pressed={liked}
         className={'like ' + (liked ? 'liked' : '')}
         onClick={like}
@@ -222,8 +229,10 @@ function App() {
   const [generation, setGeneration] = useState(0)
   const [videoCount, setVideoCount] = useState(0)
   const [taskFilter, setTaskFilter] = useState<TaskFilter>('全部')
-  const [favs, setFavs] = useState<string[]>(() => persisted('likes', disk ? [] : defaultFav))
-  const [albums, setAlbums] = useState<Album[]>(() => persisted('albums', []))
+  const [favs, setFavs] = useState<string[]>(() => (disk ? [] : persisted('likes', defaultFav)))
+  const [localAlbums, setAlbums] = useState<Album[]>(() => (disk ? [] : persisted('albums', [])))
+  const [selection, setSelection] = useState<Selection>({})
+  const filtered = Object.keys(selection).length > 0
   const [album, setAlbum] = useState('')
   const [draft, setDraft] = useState('')
   const [q, setQ] = useState('')
@@ -243,9 +252,16 @@ function App() {
     setFocus(null)
     setSheet(null)
     setQ('')
+    setAlbum('')
+    setSelection({})
     setAuth('login')
   }, [])
   const store = useFolders(lock, toast)
+  const shared = useCollections(disk && auth === 'ready', lock, toast, () => setGeneration((n) => n + 1))
+  const albums: Album[] = disk ? shared.albums : localAlbums
+  function liked(item: Media) {
+    return disk ? shared.contains(item) : containsMedia(favs, item)
+  }
   const ocr = useOcr(disk && auth === 'ready' && !busy, lock)
   const lookup = disk && page === '智能搜索' && flags.ocr && (mode === '全部' || mode === '文字')
   const matches = useTextHits(lookup ? ocr : undefined, q)
@@ -286,6 +302,7 @@ function App() {
       }
       if (!res.ok) throw new Error()
       await store.refresh()
+      if (disk && auth === 'ready') shared.rescan()
       setVideoCount(Number(res.headers.get('X-OnePic-Videos')))
       const changes = res.headers.get('X-OnePic-Scan')
       if (refresh && changes) {
@@ -336,27 +353,40 @@ function App() {
   const demoItems = showDemo ? store.samples(samples) : []
   const hasFolders = store.folders.some((f) => f.mode)
   const canWrite = store.folders.some((f) => f.mode === 'rw')
-  const books = [...albums, ...(showDemo ? demoAlbums : [])]
-  const current = books.find((x) => x.name === album)
+  const books: Album[] = [...albums, ...(showDemo ? demoAlbums : [])]
+  const current = books.find((x) => (disk ? x.id : x.name) === album)
+  useEffect(() => {
+    if (disk && album && !current) {
+      setAlbum('')
+      setSelection({})
+      setFocus(null)
+      setSheet(null)
+      toast('这本相册已被删除')
+    }
+  }, [current?.id, album])
   const tasks = page === '处理任务' && (import.meta.env.MODE !== 'nas' || !!ocr.status?.engine)
   const names = page === '智能搜索' && !!q.trim() && (mode === '文件名' || mode === '全部')
   const list = page === '图库' || page === '视频' || page === '收藏' || !!current
   const filter =
     disk && auth === 'ready' && !busy && (list || names || tasks)
       ? {
+          ...(list ? selection : {}),
+          collection: page === '收藏' ? 'favorites' : current?.id,
           oldest: reverse,
           video: page === '视频' || tasks,
           query: names ? q.trim() : '',
           ids:
             tasks && taskFilter !== '全部'
               ? (ocr.status?.jobs.filter((job) => job.state === 'complete').map((job) => job.id) ?? [])
-              : page === '收藏'
-                ? favs
-                : current?.ids,
+              : undefined,
           exclude: tasks && taskFilter === '未完成',
         }
       : null
-  const catalog = useCatalog(filter, generation, lock)
+  const catalog = useCatalog(
+    filter,
+    filter?.collection ? generation + '-' + shared.revision : generation,
+    lock,
+  )
   const all = disk
     ? catalog.items
     : [...personal, ...demoItems].sort((a, b) => a.date.localeCompare(b.date) * (reverse ? 1 : -1))
@@ -401,6 +431,8 @@ function App() {
   }, [catalog.restarted])
   function go(next: Page) {
     setDrawer(false)
+    if (disk && (next === '相册' || next === '收藏')) shared.sync()
+    setSelection({})
     if (page !== next) setTaskFilter('全部')
     setPage(next)
     if (showcase)
@@ -447,7 +479,12 @@ function App() {
     }
     open(order[(index + dir + order.length) % order.length], 0, order)
   }
-  function like(item: Media) {
+  async function like(item: Media) {
+    if (disk) {
+      const result = await shared.select(item)
+      if (result && page === '收藏') setFocus(null)
+      return
+    }
     const value = toggleMedia(favs, item)
     setFavs(value)
     persist('likes', value)
@@ -457,7 +494,22 @@ function App() {
     persist('showDemo', !showDemo)
     setAlbum('')
   }
-  function putAlbum(name: string) {
+  async function putAlbum(name: string) {
+    if (disk) {
+      const book = albums.find((a) => a.name === name)
+      const item = focus?.item
+      const result =
+        book?.id && item
+          ? await shared.select(item, book.id)
+          : await shared.write({ action: 'create', name, media: item?.id, version: item?.version })
+      if (!result) return
+      if (current && current.id === book?.id) setFocus(null)
+      const removed = book?.id && !result.item?.collections.includes(book.id)
+      setSheet(null)
+      setDraft('')
+      toast(!item ? '已创建相册' : removed ? '已从相册移除' : '已添加到 ' + name)
+      return
+    }
     const existing = albums.find((a) => a.name === name)
     const id = focus?.item.id
     const ids = existing?.ids ?? []
@@ -694,11 +746,23 @@ function App() {
           <>
             <div className="heading">
               {album && (
-                <button className="icon" title="返回相册" onClick={() => setAlbum('')}>
+                <button
+                  className="icon"
+                  title="返回相册"
+                  onClick={() => {
+                    setAlbum('')
+                    setSelection({})
+                  }}
+                >
                   <ArrowLeft size={21} />
                 </button>
               )}
-              <h1>{album || page}</h1>
+              <h1 className={album ? 'albumTitle' : undefined}>{current?.name || page}</h1>
+              {disk && current && (
+                <button className="icon" title="管理相册" onClick={() => setSheet('manage')}>
+                  <Ellipsis size={20} />
+                </button>
+              )}
               <div className="subtle count">
                 {reading
                   ? '正在读取…'
@@ -707,6 +771,18 @@ function App() {
                     : `${totalItems - totalVideo} 张照片 · ${totalVideo} 个视频`}
               </div>
               <div className="controls">
+                {disk && (
+                  <button
+                    className="filterBtn"
+                    title="筛选"
+                    aria-label="筛选"
+                    aria-pressed={filtered}
+                    onClick={() => setSheet('filter')}
+                  >
+                    <SlidersHorizontal size={17} />
+                    <span>筛选</span>
+                  </button>
+                )}
                 <button
                   className="sort"
                   aria-expanded={sortOpen}
@@ -753,7 +829,20 @@ function App() {
                 </div>
               </div>
             </div>
-            {!visible.length && !reading && !catalog.error && (
+            {disk && filtered && (
+              <ActiveFilters value={selection} folders={store.folders} reset={() => setSelection({})} />
+            )}
+            {disk && filtered && !visible.length && !reading && !catalog.error && (
+              <div className="empty">
+                <Images />
+                <h2>没有符合条件的内容</h2>
+                <p>试试扩大日期范围，或清除筛选。</p>
+                <button className="soft" onClick={() => setSheet('filter')}>
+                  调整筛选
+                </button>
+              </div>
+            )}
+            {!filtered && !visible.length && !reading && !catalog.error && (
               <div className="empty">
                 <Images />
                 <h2>{page === '收藏' ? '还没有收藏' : album ? '相册里还没有内容' : '这里还是空的'}</h2>
@@ -819,7 +908,8 @@ function App() {
                       <Tile
                         key={m.id + (m.version ?? '')}
                         item={m}
-                        liked={containsMedia(favs, m)}
+                        saving={shared.saving}
+                        liked={liked(m)}
                         like={() => like(m)}
                         open={() => open(m)}
                       />
@@ -846,17 +936,18 @@ function App() {
                 新建相册
               </button>
             </div>
+            {disk && <LegacyCollections store={shared} compact />}
             <div className="albumGrid">
               {books.map((a) => {
                 if (disk)
                   return (
                     <DiskAlbum
-                      key={a.name}
+                      key={a.id}
                       album={a}
                       oldest={reverse}
-                      generation={generation}
+                      generation={generation + '-' + shared.revision}
                       lock={lock}
-                      open={() => setAlbum(a.name)}
+                      open={() => setAlbum(a.id!)}
                     />
                   )
                 const contents = all.filter((m) => a.ids.includes(m.id))
@@ -1012,7 +1103,8 @@ function App() {
           item={focus.item}
           at={focus.at}
           flags={flags}
-          liked={containsMedia(favs, focus.item)}
+          saving={shared.saving}
+          liked={liked(focus.item)}
           like={() => like(focus.item)}
           album={() => {
             setDraft('')
@@ -1029,6 +1121,8 @@ function App() {
           title={
             {
               settings: '图库设置',
+              filter: '筛选图库',
+              manage: '管理相册',
               import: '导入到浏览器',
               album: focus ? '添加到相册' : '新建相册',
               delete: focus?.item.writable ? '移入回收站？' : '移除导入副本',
@@ -1036,6 +1130,32 @@ function App() {
           }
           close={() => setSheet(null)}
         >
+          {sheet === 'filter' && disk && (
+            <GalleryFilters
+              value={selection}
+              videos={page === '视频'}
+              folders={store.folders}
+              apply={(value) => {
+                setSelection(value)
+                setSheet(null)
+                window.scrollTo(0, 0)
+              }}
+            />
+          )}
+          {sheet === 'manage' && disk && current && (
+            <AlbumSettings
+              store={shared}
+              album={current}
+              done={(text, removed) => {
+                setSheet(null)
+                if (removed) {
+                  setAlbum('')
+                  setSelection({})
+                }
+                toast(text)
+              }}
+            />
+          )}
           {sheet === 'settings' && showcase && (
             <div className="note">
               <ShieldCheck size={19} />
@@ -1047,6 +1167,18 @@ function App() {
           {sheet === 'settings' && (showcase || disk) && <Folders store={store} changed={changed} />}
           {sheet === 'settings' && !showcase && (
             <>
+              {disk && (
+                <>
+                  <div className="lineRow">
+                    <Albums size={20} />
+                    <div>
+                      <h3>收藏和相册</h3>
+                      <p>保存在私人图库，其他登录设备刷新后可见。整理相册不会改动原件。</p>
+                    </div>
+                  </div>
+                  <LegacyCollections store={shared} />
+                </>
+              )}
               {hasPreviews && <PreviewSettings />}
               {!disk && <StorageNote disk={false} />}
               {!disk && (
@@ -1113,10 +1245,17 @@ function App() {
             <>
               {focus &&
                 albums.map((a) => (
-                  <button key={a.name} className="lineRow full" onClick={() => putAlbum(a.name)}>
+                  <button
+                    key={a.name}
+                    className="lineRow full"
+                    disabled={shared.saving}
+                    onClick={() => putAlbum(a.name)}
+                  >
                     <Folder size={19} />
                     {a.name}
-                    {containsMedia(a.ids, focus.item) && <Check size={18} />}
+                    {(disk ? shared.contains(focus.item, a.id) : containsMedia(a.ids, focus.item)) && (
+                      <Check size={18} />
+                    )}
                   </button>
                 ))}
               <form
@@ -1124,7 +1263,7 @@ function App() {
                   e.preventDefault()
                   const name = draft.trim()
                   if (!name) return
-                  if ([...albums, ...demoAlbums].some((a) => a.name === name)) {
+                  if ((disk ? albums : [...albums, ...demoAlbums]).some((a) => a.name === name)) {
                     toast('相册已存在')
                     return
                   }
@@ -1140,7 +1279,7 @@ function App() {
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                 />
-                <button className="primary" disabled={!draft.trim()}>
+                <button className="primary" disabled={!draft.trim() || shared.saving}>
                   {focus ? '新建并添加' : '创建'}
                 </button>
               </form>

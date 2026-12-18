@@ -86,6 +86,7 @@ type Props = {
   item: Media
   at: number
   flags: Features
+  saving: boolean
   liked: boolean
   like: () => void
   close: () => void
@@ -94,7 +95,20 @@ type Props = {
   album: () => void
   remove: () => void
 }
-export function Viewer({ item, at, flags, liked, like, close, step, canStep, album, remove, ocr }: Props) {
+export function Viewer({
+  item,
+  at,
+  flags,
+  liked,
+  saving,
+  like,
+  close,
+  step,
+  canStep,
+  album,
+  remove,
+  ocr,
+}: Props) {
   const player = useRef<HTMLVideoElement>(null)
   const [pos, setPos] = useState(at)
   const [info, setInfo] = useState(item.video)
@@ -129,7 +143,7 @@ export function Viewer({ item, at, flags, liked, like, close, step, canStep, alb
         </button>
         <strong>{item.title}</strong>
         <div className="viewActions">
-          <button title={liked ? '取消收藏' : '收藏'} onClick={like}>
+          <button disabled={saving} aria-pressed={liked} title={liked ? '取消收藏' : '收藏'} onClick={like}>
             <Heart size={21} fill={liked ? '#ff647c' : 'none'} color={liked ? '#ff647c' : 'currentColor'} />
           </button>
           <button title="添加到相册" onClick={album}>

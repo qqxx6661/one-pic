@@ -1,4 +1,4 @@
-"""Smoke test the local onepic:0.5-nas image. No NAS or private media required."""
+"""Smoke test the local onepic:0.6-nas image. No NAS or private media required."""
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 import json
@@ -32,7 +32,7 @@ def request(path, expected=200, *, cookie="", data=None, headers=None):
 
 def synthetic(size, *args):
     return subprocess.check_output([
-        "docker", "run", "--network", "none", "--rm", "--pull=never", "onepic:0.5-nas",
+        "docker", "run", "--network", "none", "--rm", "--pull=never", "onepic:0.6-nas",
         "ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=10",
         "-threads", "1", *args, "pipe:1",
     ])
@@ -210,6 +210,22 @@ def check(root):
         assert (photos / "sample.mp4").read_bytes() == SAMPLE.read_bytes()
         assert (data / "library.sqlite").exists()
         assert not json.loads(request("/api/v1/ocr", cookie=cookie)[1])["engine"]
+        # A second session should see one Live Photo after merging the old
+        # MOV selection and the photo. No originals are written, even on delete.
+        collections = "/api/v1/collections"
+        request(collections, 401)
+        session = login()
+        merge = {"action": "merge", "confirm": "merge", "favorites": [phone["live"]["id"], phone["id"]],
+                 "albums": [{"name": "Live", "ids": [phone["id"], clip["id"]]}]}
+        imported = json.loads(request(collections, cookie=cookie, data=merge)[1])
+        assert imported["stats"] == {"added": 3, "skipped": 0, "created": 1}
+        assert json.loads(request(collections, cookie=session, data=merge)[1])["revision"] == imported["revision"]
+        album = imported["albums"][0]["id"]
+        selected = {"kind": "live", "collection": album, "from": "2024-02-29", "to": "2024-02-29"}
+        visible = json.loads(request(pages, cookie=session, data=selected)[1])
+        assert visible["total"] == 1 and visible["items"][0]["id"] == phone["id"]
+        assert sorted(visible["items"][0]["collections"]) == sorted([album, "favorites"])
+        assert json.loads(request(pages, cookie=session, data={"collection": album})[1])["total"] == 2
         peak = memory()
         memory_limit = inside("cat", "/sys/fs/cgroup/memory.max")
         cpu = inside("cat", "/sys/fs/cgroup/cpu.max")
@@ -234,6 +250,12 @@ def check(root):
         _, _, _, stats = catalog(True)
         assert stats["reused"] == COUNT + 2 and stats["live"] == 1
         assert preview(clip)[0] == "hit" and preview(phone)[0] == "hit"
+        assert json.loads(request(pages, cookie=cookie, data=selected)[1]) == visible
+        request(collections, cookie=cookie, data={"action": "delete", "album": album,
+                                                 "revision": imported["revision"], "confirm": "delete"})
+        assert json.loads(request(pages, cookie=cookie, data={"collection": "favorites"})[1])["total"] == 1
+        assert (photos / "phone.HEIC").read_bytes() == source.read_bytes()
+        assert (photos / "clip.MOV").read_bytes() == movie
         request(api, cookie=cookie, data={"action": "clear", "confirm": True})
         assert status()["count"] == 0 and (photos / "sample.mp4").read_bytes() == SAMPLE.read_bytes()
         print("One Pic NAS", json.dumps(report))

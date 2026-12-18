@@ -32,6 +32,7 @@ export type Media = {
   writable?: boolean
   relativeName?: string
   version?: string
+  collections?: string[]
 }
 // Albums from before pairing may refer to either or both original IDs.
 export function containsMedia(ids: string[], item: Media) {
@@ -42,7 +43,7 @@ export function toggleMedia(ids: string[], item: Media) {
     ? ids.filter((id) => id !== item.id && id !== item.live?.id)
     : [...ids, item.id]
 }
-export type Album = { name: string; ids: string[] }
+export type Album = { id?: string; name: string; ids: string[] }
 export type Mode = '全部' | '画面' | '文字' | '文件名'
 export type Feature = 'scenes' | 'vision' | 'ocr' | 'summary'
 export type Features = Record<Feature, boolean>
