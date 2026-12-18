@@ -6,6 +6,21 @@ export type Media = {
   date: string
   video: boolean
   poster?: string
+  display?: string
+  camera?: {
+    takenAt?: string
+    offset?: string
+    make?: string
+    model?: string
+    lens?: string
+    iso?: number
+    aperture?: number
+    exposure?: number
+    focalLength?: number
+    width?: number
+    height?: number
+  }
+  live?: { id: string; title: string; bytes: number; url: string; fallback?: string }
   location?: string
   tags?: string
   summary?: string
@@ -17,6 +32,15 @@ export type Media = {
   writable?: boolean
   relativeName?: string
   version?: string
+}
+// Albums from before pairing may refer to either or both original IDs.
+export function containsMedia(ids: string[], item: Media) {
+  return ids.includes(item.id) || (!!item.live && ids.includes(item.live.id))
+}
+export function toggleMedia(ids: string[], item: Media) {
+  return containsMedia(ids, item)
+    ? ids.filter((id) => id !== item.id && id !== item.live?.id)
+    : [...ids, item.id]
 }
 export type Album = { name: string; ids: string[] }
 export type Mode = '全部' | '画面' | '文字' | '文件名'

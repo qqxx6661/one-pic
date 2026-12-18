@@ -2,10 +2,11 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { key, mountStore, version, inside, prepareState } from './mounts.mjs'
 import { constants } from 'node:fs'
-import { open, opendir, realpath } from 'node:fs/promises'
+import { lstat, open, opendir, realpath } from 'node:fs/promises'
 import { dirname, extname, join, relative } from 'node:path'
 import { taskRegistry } from './tasks.mjs'
 import { mediaPages } from './pages.mjs'
+import { readMetadata } from './metadata.mjs'
 import { createPreviews } from './previews.mjs'
 import { createTextIndex } from './ocr.mjs'
 
@@ -13,6 +14,8 @@ const types = new Map(
   Object.entries({
     '.jpg': 'image/jpeg',
     '.jpeg': 'image/jpeg',
+    '.heic': 'image/heic',
+    '.heif': 'image/heif',
     '.png': 'image/png',
     '.webp': 'image/webp',
     '.gif': 'image/gif',
@@ -22,9 +25,16 @@ const types = new Map(
     '.mov': 'video/quicktime',
   }),
 )
-const localDate = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+const isHeif = (type) => type === 'image/heic' || type === 'image/heif'
 
-export async function library(directory, database, recognizer, scanDelayMs = 0, previewOptions) {
+export async function library(
+  directory,
+  database,
+  recognizer,
+  scanDelayMs = 0,
+  previewOptions,
+  livePhotos = true,
+) {
   if (!Number.isInteger(scanDelayMs) || scanDelayMs < 0 || scanDelayMs > 5000)
     throw Error('Expected ONEPIC_SCAN_DELAY_MS between 0 and 5000')
   const configs = typeof directory === 'string' ? [{ path: directory, legacy: true }] : directory
@@ -41,9 +51,9 @@ export async function library(directory, database, recognizer, scanDelayMs = 0, 
       bytes INTEGER NOT NULL, modified REAL NOT NULL, date TEXT NOT NULL
     )`)
   const fields = db.prepare('PRAGMA table_info(media)').all()
-  for (const name of ['mount', 'version'])
+  for (const name of ['mount', 'version', 'details', 'cid', 'motion', 'parent', 'sortTime'])
     if (!fields.some((field) => field.name === name))
-      db.exec('ALTER TABLE media ADD COLUMN ' + name + ' TEXT')
+      db.exec('ALTER TABLE media ADD COLUMN ' + name + (name === 'sortTime' ? ' REAL' : ' TEXT'))
   let mounts, previews
   try {
     mounts = mountStore(db, configs, database)
@@ -52,19 +62,31 @@ export async function library(directory, database, recognizer, scanDelayMs = 0, 
     db.close()
     throw error
   }
-  // Stage the walk separately. A failed scan must not replace a good catalog,
-  // and asynchronous filesystem calls must not hold a transaction over OCR writes.
-  db.exec(`CREATE INDEX IF NOT EXISTS media_order ON media(-modified,name,id);
+  // Stage only new and changed metadata. A failed walk never replaces a
+  // good catalog. Unchanged entries cost a single integer in the temporary set.
+  db.exec(`DROP INDEX IF EXISTS media_order;
+    DROP INDEX IF EXISTS media_video_order;
+    CREATE INDEX IF NOT EXISTS timeline ON media(-sortTime,name,id) WHERE parent IS NULL;
+    CREATE INDEX IF NOT EXISTS live_assets ON media(mount,cid) WHERE cid IS NOT NULL;
     CREATE TEMP TABLE staging AS SELECT * FROM media WHERE 0;
-    CREATE UNIQUE INDEX temp.staging_ids ON staging(id)`)
-  const put = db.prepare('INSERT INTO staging VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    CREATE UNIQUE INDEX temp.staging_ids ON staging(id);
+    CREATE TEMP TABLE seen(rid INTEGER PRIMARY KEY);
+    CREATE TEMP TABLE pairs(photo TEXT PRIMARY KEY,video TEXT UNIQUE)`)
+  const put = db.prepare(`INSERT INTO staging
+    (id,path,name,type,bytes,modified,date,mount,version,sortTime,details,cid)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+  const keep = db.prepare('INSERT INTO seen VALUES(?)')
+  const previous = db.prepare('SELECT rowid AS rid,version,mount,sortTime FROM media WHERE id=?')
   const get = db.prepare('SELECT * FROM media WHERE id=?')
   const pages = mediaPages(db, present)
-  const order = ' ORDER BY -modified,name,id LIMIT 128'
-  const first = db.prepare('SELECT * FROM media' + order)
-  const next = db.prepare('SELECT * FROM media WHERE -modified>=? AND (-modified,name,id) > (?,?,?)' + order)
+  const order = ' ORDER BY -sortTime,name,id LIMIT 128'
+  const first = db.prepare('SELECT * FROM media WHERE parent IS NULL' + order)
+  const next = db.prepare(
+    'SELECT * FROM media WHERE parent IS NULL AND -sortTime>=? AND (-sortTime,name,id) > (?,?,?)' + order,
+  )
   let ready = false
   let revision = 0
+  let lastScan
   // Resolve each path again when serving a file. Never accept a user-supplied path.
   async function access(root, path) {
     if ((await realpath(path)) !== path || !inside(root.path, path)) throw Error('Outside library')
@@ -80,11 +102,15 @@ export async function library(directory, database, recognizer, scanDelayMs = 0, 
   }
   async function scan() {
     const entries = []
-    let walked = 0
+    const stats = { added: 0, updated: 0, removed: 0, reused: 0, live: 0 }
+    let walked = 0,
+      opened = 0
     function flush() {
       db.exec('BEGIN')
       try {
-        for (const row of entries) put.run(...row)
+        for (const row of entries)
+          if (typeof row === 'number') keep.run(row)
+          else put.run(...row)
         db.exec('COMMIT')
         entries.length = 0
       } catch (error) {
@@ -95,7 +121,7 @@ export async function library(directory, database, recognizer, scanDelayMs = 0, 
     async function visit(root, folder) {
       if ((await realpath(folder)) !== folder) throw Error('Directory changed')
       for await (const dirent of await opendir(folder)) {
-        if (scanDelayMs && ++walked % 64 === 0) await sleep(scanDelayMs)
+        if (scanDelayMs && ++walked % 512 === 0) await sleep(scanDelayMs)
         if (dirent.isSymbolicLink() || dirent.name.startsWith('.')) continue
         // QTS can expose recycle bins and snapshots inside a shared folder.
         if (dirent.isDirectory() && ['@Recycle', '@Recently-Snapshot'].includes(dirent.name)) continue
@@ -106,23 +132,53 @@ export async function library(directory, database, recognizer, scanDelayMs = 0, 
         }
         const type = types.get(extname(path).toLowerCase())
         if (!dirent.isFile() || !type) continue
-        const { handle, stat, stamp } = await access(root, path)
-        await handle.close()
-        entries.push([
-          key(path),
-          path,
-          dirent.name,
-          type,
-          stat.size,
-          stat.mtimeMs,
-          localDate(stat.mtime),
-          root.id,
-          stamp,
-        ])
+        const id = key(path)
+        const prev = previous.get(id)
+        const info = prev && (await lstat(path, { bigint: true }))
+        if (
+          prev &&
+          prev.mount === root.id &&
+          prev.sortTime !== null &&
+          info.isFile() &&
+          version(info) === prev.version
+        ) {
+          entries.push(prev.rid)
+          stats.reused++
+        } else {
+          if (scanDelayMs && ++opened % 64 === 0) await sleep(scanDelayMs)
+          const { handle, stat, stamp } = await access(root, path)
+          try {
+            const { contentId, ...metadata } = await readMetadata(handle, stat.size, type)
+            if (version(await handle.stat({ bigint: true })) !== stamp)
+              throw Error('File changed during scan')
+            const time = metadata.takenAt
+              ? Date.parse(metadata.takenAt + 'Z')
+              : stat.mtimeMs - stat.mtime.getTimezoneOffset() * 60000
+            const details = JSON.stringify(metadata)
+            entries.push([
+              id,
+              path,
+              dirent.name,
+              type,
+              stat.size,
+              stat.mtimeMs,
+              new Date(time).toISOString().slice(0, 10),
+              root.id,
+              stamp,
+              time,
+              details === '{}' ? null : details,
+              contentId ? key(contentId) : null,
+            ])
+            if (prev) stats.updated++
+            else stats.added++
+          } finally {
+            await handle.close()
+          }
+        }
         if (entries.length >= 128) flush()
       }
     }
-    db.exec('DELETE FROM staging')
+    db.exec('DELETE FROM staging; DELETE FROM seen; DELETE FROM pairs')
     for (const root of mounts.roots) {
       if (!root.mode) continue
       mounts.verify(root)
@@ -133,15 +189,38 @@ export async function library(directory, database, recognizer, scanDelayMs = 0, 
     mounts.reconcile()
     db.exec('BEGIN IMMEDIATE')
     try {
-      db.exec(`
-        DELETE FROM ocr_jobs WHERE id IN (
-          SELECT m.id FROM media m JOIN staging s ON m.id=s.id WHERE m.version IS NOT s.version
+      stats.removed = db
+        .prepare(
+          `DELETE FROM media WHERE rowid NOT IN (SELECT rid FROM seen)
+        AND id NOT IN (SELECT id FROM staging)`,
+        )
+        .run().changes
+      db.exec(`DELETE FROM ocr_jobs WHERE id IN (
+          SELECT m.id FROM staging s JOIN media m ON m.id=s.id WHERE m.version IS NOT s.version
         );
-        DELETE FROM media WHERE id NOT IN (SELECT id FROM staging);
-        INSERT OR REPLACE INTO media SELECT s.* FROM staging s LEFT JOIN media m ON m.id=s.id
-          WHERE m.id IS NULL OR m.version IS NOT s.version OR m.mount IS NOT s.mount OR m.date IS NOT s.date;
+        INSERT OR REPLACE INTO media SELECT * FROM staging;
         DELETE FROM staging;
-        COMMIT`)
+        DELETE FROM seen`)
+      // A shared identifier is sufficient across folders of one mount, but
+      // never across mounts or for ambiguous copies of a pair.
+      if (livePhotos) {
+        stats.live = db
+          .prepare(
+            `INSERT INTO pairs
+          SELECT max(CASE WHEN type IN ('image/jpeg','image/heic','image/heif') THEN id END) AS photoId,
+                 max(CASE WHEN type IN ('video/quicktime','video/mp4') THEN id END) AS videoId
+          FROM media WHERE cid IS NOT NULL GROUP BY mount,cid
+          HAVING count(*)=2 AND photoId IS NOT NULL AND videoId IS NOT NULL`,
+          )
+          .run().changes
+      }
+      db.exec(`UPDATE media SET motion=(SELECT video FROM pairs WHERE photo=media.id),
+            parent=(SELECT photo FROM pairs WHERE video=media.id)
+          WHERE cid IS NOT NULL AND (motion IS NOT (SELECT video FROM pairs WHERE photo=media.id)
+            OR parent IS NOT (SELECT photo FROM pairs WHERE video=media.id));
+          DELETE FROM pairs;
+          COMMIT`)
+      lastScan = stats
     } catch (error) {
       db.exec('ROLLBACK')
       throw error
@@ -152,10 +231,12 @@ export async function library(directory, database, recognizer, scanDelayMs = 0, 
     ready = true
   }
 
-  function present({ id, name, type, date, bytes, path, mount, version }) {
+  function present({ id, name, type, date, bytes, path, mount, version, details, motion, parent }) {
     const root = mounts.roots.find((r) => r.id === mount)
     const url = '/api/file/' + id
     const video = type.startsWith('video/')
+    const clip = motion && get.get(motion)
+    const display = isHeif(type) && previews ? '/api/v1/display/' + id + '/' + version + '.jpg' : undefined
     return {
       id,
       title: name,
@@ -165,10 +246,21 @@ export async function library(directory, database, recognizer, scanDelayMs = 0, 
       video,
       url,
       poster: previews ? '/api/v1/previews/' + id + '/' + version + '.jpg' : video ? undefined : url,
+      ...(details && { camera: JSON.parse(details) }),
+      ...(display && { display }),
+      ...(clip && {
+        live: {
+          id: clip.id,
+          title: clip.name,
+          bytes: clip.bytes,
+          url: '/api/file/' + clip.id,
+          fallback: previews ? '/api/v1/motion/' + clip.id + '/' + clip.version + '.mp4' : undefined,
+        },
+      }),
       folder: root.name,
       relativeName: relative(root.path, path),
       version,
-      writable: root.mode === 'rw',
+      writable: root.mode === 'rw' && !motion && !parent,
     }
   }
   // Use a stable cursor and release each SQLite statement before yielding to a
@@ -181,7 +273,7 @@ export async function library(directory, database, recognizer, scanDelayMs = 0, 
       const page = cursor ? next.all(...cursor) : first.all()
       if (!page.length) return
       const last = page.at(-1)
-      cursor = [-last.modified, -last.modified, last.name, last.id]
+      cursor = [-last.sortTime, -last.sortTime, last.name, last.id]
       yield page.map(present)
     }
   }
@@ -204,7 +296,7 @@ export async function library(directory, database, recognizer, scanDelayMs = 0, 
       await handle.close()
       return null
     }
-    return { handle, size: stat.size, type: row.type }
+    return { handle, size: stat.size, type: row.type, paired: !!row.parent }
   }
   const registry = taskRegistry(db)
   const ocr = createTextIndex(db, openMedia, recognizer, registry)
@@ -240,6 +332,7 @@ export async function library(directory, database, recognizer, scanDelayMs = 0, 
     prepare,
     page: (data) => pages.page(data, revision),
     totalVideos: pages.totalVideos,
+    scanStats: () => lastScan,
     describe(id) {
       const row = get.get(id)
       if (!ready || !row) return null
@@ -272,6 +365,8 @@ export async function library(directory, database, recognizer, scanDelayMs = 0, 
         if (!['trash', 'restore', 'purge'].includes(action)) throw Error('Unknown action')
         const trashing = action === 'trash'
         const row = trashing ? get.get(id) : db.prepare('SELECT * FROM trash WHERE id=?').get(id)
+        if (trashing && (row?.motion || row?.parent))
+          throw Object.assign(Error('Live Photo pairs are protected'), { status: 409 })
         mounts.modify(row, action, data)
         revision++
         if (action === 'restore') ready = false

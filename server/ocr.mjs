@@ -146,7 +146,7 @@ export function createTextIndex(db, open, engine, registry) {
         const added = db
           .prepare(
             `INSERT INTO ocr_jobs(id,bytes,modified,engine,stepMs)
-          SELECT id,bytes,modified,?,? FROM media WHERE id=? AND type LIKE 'video/%'`,
+          SELECT id,bytes,modified,?,? FROM media WHERE id=? AND parent IS NULL AND type LIKE 'video/%'`,
           )
           .run(engine.id, engine.stepMs, id)
         if (!added.changes) return false

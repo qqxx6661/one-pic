@@ -29,8 +29,11 @@ import {
   Album as Albums,
   ChevronRight,
   RefreshCw,
+  CircleDot,
 } from 'lucide-react'
 import {
+  containsMedia,
+  toggleMedia,
   files,
   formats,
   initialFeatures,
@@ -45,6 +48,7 @@ import {
   time,
   type Album,
   type Features,
+  type Hit,
   type Media,
   type Mode,
 } from './library'
@@ -158,6 +162,12 @@ function Tile({
             onError={() => setBroken(true)}
             onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
           />
+        )}
+        {item.live && (
+          <span className="duration">
+            <CircleDot size={13} />
+            实况
+          </span>
         )}
         {item.video && (
           <span className="duration">
@@ -277,6 +287,14 @@ function App() {
       if (!res.ok) throw new Error()
       await store.refresh()
       setVideoCount(Number(res.headers.get('X-OnePic-Videos')))
+      const changes = res.headers.get('X-OnePic-Scan')
+      if (refresh && changes) {
+        const { added, updated, removed, reused, live } = JSON.parse(changes)
+        toast(
+          `新增 ${added} · 更新 ${updated} · 移出索引 ${removed} · 复用 ${reused}` +
+            (live ? ` · 实况 ${live} 组` : ''),
+        )
+      }
       setGeneration((n) => n + 1)
       setFocus(null)
       setAuth('ready')
@@ -353,7 +371,13 @@ function App() {
               ? current.ids.includes(item.id)
               : true,
       )
-  const hits = page === '智能搜索' ? search(all, q, mode, flags) : []
+  // Disk results already match both the photo and its companion filename.
+  const hits: Hit[] =
+    page === '智能搜索'
+      ? disk
+        ? all.map((item) => ({ item, channel: '文件名' }))
+        : search(all, q, mode, flags)
+      : []
   const nameHits = hits.length
   if (lookup && matches.hits.length) {
     const byId = new Map(all.map((item) => [item.id, item]))
@@ -424,7 +448,7 @@ function App() {
     open(order[(index + dir + order.length) % order.length], 0, order)
   }
   function like(item: Media) {
-    const value = favs.includes(item.id) ? favs.filter((id) => id !== item.id) : [...favs, item.id]
+    const value = toggleMedia(favs, item)
     setFavs(value)
     persist('likes', value)
   }
@@ -437,7 +461,7 @@ function App() {
     const existing = albums.find((a) => a.name === name)
     const id = focus?.item.id
     const ids = existing?.ids ?? []
-    const next = id ? (ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id]) : []
+    const next = focus ? toggleMedia(ids, focus.item) : []
     const updated = [...albums.filter((a) => a.name !== name), { name, ids: next }]
     setAlbums(updated)
     persist('albums', updated)
@@ -795,7 +819,7 @@ function App() {
                       <Tile
                         key={m.id + (m.version ?? '')}
                         item={m}
-                        liked={favs.includes(m.id)}
+                        liked={containsMedia(favs, m)}
                         like={() => like(m)}
                         open={() => open(m)}
                       />
@@ -988,7 +1012,7 @@ function App() {
           item={focus.item}
           at={focus.at}
           flags={flags}
-          liked={favs.includes(focus.item.id)}
+          liked={containsMedia(favs, focus.item)}
           like={() => like(focus.item)}
           album={() => {
             setDraft('')
@@ -1092,7 +1116,7 @@ function App() {
                   <button key={a.name} className="lineRow full" onClick={() => putAlbum(a.name)}>
                     <Folder size={19} />
                     {a.name}
-                    {a.ids.includes(focus.item.id) && <Check size={18} />}
+                    {containsMedia(a.ids, focus.item) && <Check size={18} />}
                   </button>
                 ))}
               <form

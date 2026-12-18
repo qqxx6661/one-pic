@@ -811,6 +811,36 @@ main {
   position: relative;
   overflow: auto;
 }
+.liveToggle {
+  position: absolute;
+  z-index: 1;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 24px;
+  padding: 9px 16px;
+  background: #141928d6;
+  color: white;
+  font-size: 14px;
+  gap: 6px;
+  white-space: nowrap;
+}
+.liveToggle[aria-pressed='true'] svg {color: #ffda64}
+.liveDetails {
+  margin: 16px 0;
+  border-block: 1px solid #e5e7eb;
+  padding: 12px 0;
+}
+.details .liveDetails h3 {margin: 0 0 8px}
+.liveDetails a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0;
+  font-size: 14px;
+  color: #3756b6;
+}
+.cameraDetails, .liveDetails {overflow-wrap: anywhere}
 .stage > video,
 .stage > img {
   width: 100%;

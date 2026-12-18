@@ -1,4 +1,4 @@
-"""Smoke test the local onepic:0.4-nas image. No NAS or private media required."""
+"""Smoke test the local onepic:0.5-nas image. No NAS or private media required."""
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 import json
@@ -32,7 +32,7 @@ def request(path, expected=200, *, cookie="", data=None, headers=None):
 
 def synthetic(size, *args):
     return subprocess.check_output([
-        "docker", "run", "--network", "none", "--rm", "--pull=never", "onepic:0.4-nas",
+        "docker", "run", "--network", "none", "--rm", "--pull=never", "onepic:0.5-nas",
         "ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=10",
         "-threads", "1", *args, "pipe:1",
     ])
@@ -59,7 +59,14 @@ def check(root):
         "3840x2160", "-frames:v", "8", "-c:v", "libx264", "-preset", "veryfast",
         "-movflags", "frag_keyframe+empty_moov", "-f", "mp4"))
     shutil.copyfile(ROOT / "public/demo/1.webp", photos / "small.webp")
+    # Synthetic HEIF test pattern, with a matching (differently named) video.
+    source = ROOT / "tests/fixtures/phone.heic"
+    shutil.copyfile(source, photos / "phone.HEIC")
     targets = {f.name for f in photos.iterdir()}
+    movie = synthetic("960x720", "-frames:v", "12", "-c:v", "libx264", "-preset", "veryfast",
+                      "-metadata", "com.apple.quicktime.content.identifier=12121212-3434-4567-89ab-cdef01234567",
+                      "-movflags", "frag_keyframe+empty_moov+use_metadata_tags", "-f", "mov")
+    (photos / "clip.MOV").write_bytes(movie)
     for index in range(COUNT - len(targets)):
         (photos / f"sample-{index:05d}.jpg").touch()
     env = dict(os.environ, ONEPIC_IP="127.0.0.1", ONEPIC_UID="1000", ONEPIC_GID="1000",
@@ -93,10 +100,10 @@ def check(root):
 
     def catalog(cached):
         start = time.monotonic()
-        body = request("/api/media", cookie=cookie,
-                       headers={"X-OnePic-Catalog": "cached"} if cached else {})[1]
+        headers, body = request("/api/media", cookie=cookie,
+                       headers={"X-OnePic-Catalog": "cached"} if cached else {})
         elapsed = round(time.monotonic() - start, 2)
-        return json.loads(body), elapsed, len(body)
+        return json.loads(body), elapsed, len(body), json.loads(headers["X-OnePic-Scan"])
 
     try:
         compose("config", "--quiet")
@@ -123,7 +130,8 @@ def check(root):
         cold = round(time.monotonic()-start, 2)
         first = json.loads(first_body)
         assert len(first["items"]) == 120 and first["total"] == COUNT and first["videos"] == 2
-        rows, _, full_size = catalog(True)
+        rows, _, full_size, initial = catalog(True)
+        assert initial["live"] == 1 and initial["added"] == COUNT + 1, initial
         assert len(first_body) < full_size / 50
         assert first["items"] == rows[:120]
         assert json.loads(request(pages, cookie=cookie, data={"video": True})[1])["total"] == 2
@@ -166,11 +174,26 @@ def check(root):
             frames = list(pool.map(preview, samples.values()))
         generated = round(time.monotonic() - started, 2)
         assert all(flag == "miss" for flag, _ in frames)
-        assert status()["count"] == len(targets) == 4
+        assert status()["count"] == len(targets) == 5
+        phone = samples["phone.HEIC"]
+        assert phone["date"] == "2024-02-29" and phone["camera"]["iso"] == 125
+        assert phone["live"]["title"] == "clip.MOV"
+        for route in [phone["display"], phone["live"]["fallback"], phone["live"]["url"]]:
+            request(route, 401)
+        assert request(phone["url"], cookie=cookie)[1] == source.read_bytes()
+        assert request(phone["live"]["url"], cookie=cookie)[1] == movie
+        headers, image = request(phone["display"], cookie=cookie)
+        assert headers["X-OnePic-Cache"] == "transient" and b"Exif" not in image
+        offset = image.index(bytes.fromhex("ffc0")) + 5
+        assert image[offset:offset+4] == bytes.fromhex("05a00780")  # 1920 x 1440
+        headers, playback = request(phone["live"]["fallback"], cookie=cookie)
+        assert headers["Content-Type"] == "video/mp4" and playback[4:8] == b"ftyp" and b"mdat" in playback
+        assert b"content.identifier" not in playback
+        assert status()["count"] == 5
         for item, (_, image) in zip(samples.values(), frames):
             assert preview(item) == ("hit", image)
         assert (data / "previews.sqlite").is_file()
-        assert len(list(photos.iterdir())) == COUNT
+        assert len(list(photos.iterdir())) == COUNT + 1
         request(next(r for r in rows if r["title"].startswith("sample-"))["poster"], 422, cookie=cookie)
         part = request(clip["url"], 206, cookie=cookie, headers={"Range": "bytes=120-289"})[1]
         assert part == SAMPLE.read_bytes()[120:290]
@@ -180,7 +203,8 @@ def check(root):
         start = time.monotonic()
         assert request(pages, cookie=cookie, data={})[1] == first_body
         warm = round(time.monotonic()-start, 4)
-        rows, refreshed, _ = catalog(False)
+        rows, refreshed, _, stats = catalog(False)
+        assert stats == {"added": 1, "updated": 0, "removed": 0, "reused": COUNT + 1, "live": 1}, stats
         request(pages, 409, cookie=cookie, data={"cursor": first["nextCursor"]})
         assert len(rows) == COUNT + 1
         assert (photos / "sample.mp4").read_bytes() == SAMPLE.read_bytes()
@@ -192,7 +216,7 @@ def check(root):
         limits = memory_limit == str(256 * 1024**2) and cpu.split() == ["50000", "100000"]
         if os.getenv("ONEPIC_REQUIRE_LIMITS") == "1":
             assert limits, (memory_limit, cpu)
-        report = {"files": COUNT, "idleMiB": idle["VmRSS"], "processPeakMiB": peak["VmHWM"],
+        report = {"files": COUNT + 1, "items": COUNT, "reused": stats["reused"], "idleMiB": idle["VmRSS"], "processPeakMiB": peak["VmHWM"],
                   "coldPageSeconds": cold, "cachedPageSeconds": warm, "refreshSeconds": refreshed,
                   "fullListBytes": full_size, "firstPageBytes": len(first_body),
                   "limitsVerified": limits, "previewSeconds": generated, "previews": len(frames),
@@ -207,7 +231,9 @@ def check(root):
         request("/api/media", 401, cookie=cookie)
         cookie = login()
         assert json.loads(request("/api/v1/folders", cookie=cookie)[1])["folders"][0]["mode"] == "ro"
-        assert preview(clip)[0] == "hit"
+        _, _, _, stats = catalog(True)
+        assert stats["reused"] == COUNT + 2 and stats["live"] == 1
+        assert preview(clip)[0] == "hit" and preview(phone)[0] == "hit"
         request(api, cookie=cookie, data={"action": "clear", "confirm": True})
         assert status()["count"] == 0 and (photos / "sample.mp4").read_bytes() == SAMPLE.read_bytes()
         print("One Pic NAS", json.dumps(report))

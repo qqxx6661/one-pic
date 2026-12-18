@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: docker build -t onepic:0.4-nas .
+      - run: docker build -t onepic:0.5-nas .
       - name: Verify read-only library and enforced NAS limits
         run: python3 scripts/test-nas.py
         env:

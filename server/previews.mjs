@@ -65,6 +65,11 @@ export function createPreviews(db, path, open, { limitMiB = 256, delayMs = 120, 
 
   // A cache hit still needs the current mount, path, inode and version.
   const source = (id, version) => open(id, version).catch(() => null)
+  function accepts(file, kind) {
+    if (kind === 'motion') return file.paired && file.type.startsWith('video/')
+    if (kind === 'display') return file.type === 'image/heic' || file.type === 'image/heif'
+    return kind === 'thumb'
+  }
   async function generate(job) {
     const {
       id,
@@ -77,7 +82,8 @@ export function createPreviews(db, path, open, { limitMiB = 256, delayMs = 120, 
     let frame
     try {
       if (signal.aborted) return { status: 204 }
-      frame = await render(file, signal).catch(() => null)
+      if (!accepts(file, job.kind)) return { status: 404 }
+      frame = await render(file, signal, job.kind).catch(() => null)
     } finally {
       await file.handle.close()
     }
@@ -91,6 +97,8 @@ export function createPreviews(db, path, open, { limitMiB = 256, delayMs = 120, 
     const current = await source(id, version)
     if (!current) return { status: 404 }
     await current.handle.close()
+    if (!accepts(current, job.kind)) return { status: 404 }
+    if (job.kind !== 'thumb') return { ...frame, cache: 'transient' }
     if (signal.aborted) return { status: 204 }
     try {
       reserve(frame.jpeg.length + 6 * pageSize)
@@ -103,8 +111,10 @@ export function createPreviews(db, path, open, { limitMiB = 256, delayMs = 120, 
   }
 
   function pump() {
-    if (closed || paused || running || cooldown || !jobs.size) return
-    const job = jobs.values().next().value
+    if (closed || running || cooldown || !jobs.size) return
+    // Detail views share the sole worker and take priority over speculative covers.
+    const job = [...jobs.values()].find((j) => j.kind !== 'thumb') ?? (!paused && jobs.values().next().value)
+    if (!job) return
     running = job
     generate(job)
       .catch(() => ({ status: 503 }))
@@ -127,12 +137,13 @@ export function createPreviews(db, path, open, { limitMiB = 256, delayMs = 120, 
     job.resolve({ status: 204 })
   }
 
-  async function read(id, version, signal) {
+  async function read(id, version, signal, kind = 'thumb') {
     const file = await source(id, version)
     if (!file) return { status: 404 }
     await file.handle.close()
     if (closed || signal.aborted) return { status: 204 }
-    const hit = lookup.get(id, version)
+    if (!accepts(file, kind)) return { status: 404 }
+    const hit = kind === 'thumb' && lookup.get(id, version)
     if (hit) {
       // Avoid a database write on every view.
       if (Date.now() - hit.touched > 3600_000) {
@@ -144,14 +155,22 @@ export function createPreviews(db, path, open, { limitMiB = 256, delayMs = 120, 
       }
       return { ...hit, cache: 'hit' }
     }
-    if (paused) return { status: 204 }
-    const key = id + version
+    if (paused && kind === 'thumb') return { status: 204 }
+    const key = kind + id + version
     if (failed.get(key) > Date.now()) return { status: 422 }
     failed.delete(key)
     let job = jobs.get(key)
     if (!job) {
-      if (jobs.size >= maxJobs) return { status: 503 }
-      job = { key, id, version, users: 0, controller: new AbortController(), ...Promise.withResolvers() }
+      if (jobs.size >= maxJobs + (kind === 'thumb' ? 0 : 1)) return { status: 503 }
+      job = {
+        key,
+        id,
+        version,
+        kind,
+        users: 0,
+        controller: new AbortController(),
+        ...Promise.withResolvers(),
+      }
       jobs.set(key, job)
     }
     job.users++
@@ -177,7 +196,7 @@ export function createPreviews(db, path, open, { limitMiB = 256, delayMs = 120, 
         paused = value
       } else if (action !== 'clear') return null
       if (paused || action === 'clear') {
-        for (const job of jobs.values()) cancel(job)
+        for (const job of jobs.values()) if (job.kind === 'thumb') cancel(job)
       }
       if (action === 'clear') {
         failed.clear()

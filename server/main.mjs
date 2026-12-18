@@ -46,6 +46,7 @@ export async function createApp({
   origin,
   scanDelayMs,
   previewOptions,
+  livePhotos,
 }) {
   const external = origin === undefined ? null : parseOrigin(origin)
   const cookieFlags =
@@ -59,7 +60,7 @@ export async function createApp({
     throw Error('Set ONEPIC_PASSWORD to at least 12 characters before opening a private directory.')
   const index = await readFile(join(dist, 'index.html'), 'utf8')
   const catalog = directory
-    ? await library(directory, database, recognizer, scanDelayMs, previewOptions)
+    ? await library(directory, database, recognizer, scanDelayMs, previewOptions, livePhotos)
     : null
   const tokens = new Map()
   const failed = []
@@ -158,19 +159,27 @@ export async function createApp({
         const state = previews.control(data?.action)
         return state ? json(state) : send(400)
       }
-      const cover = path.match(/^\/api\/v1\/previews\/([a-f0-9]{64})\/([a-f0-9]{64})\.jpg$/)
+      const cover = path.match(
+        /^\/api\/v1\/(previews|display|motion)\/([a-f0-9]{64})\/([a-f0-9]{64})\.(jpg|mp4)$/,
+      )
       if (previews && cover) {
+        if ((cover[1] === 'motion') !== (cover[4] === 'mp4')) return send(404)
         if (req.method !== 'GET') return send(405)
         const controller = new AbortController()
         res.once('close', () => controller.abort())
-        const frame = await previews.read(cover[1], cover[2], controller.signal)
+        const frame = await previews.read(
+          cover[2],
+          cover[3],
+          controller.signal,
+          cover[1] === 'previews' ? 'thumb' : cover[1],
+        )
         if (res.destroyed) return
         if (!(tokens.get(token) > Date.now())) return send(401)
         if (frame.status === 503) res.setHeader('Retry-After', '2')
         if (frame.status) return send(frame.status)
         res.setHeader('X-OnePic-Cache', frame.cache)
         if (frame.seconds) res.setHeader('X-OnePic-Duration', String(frame.seconds))
-        return send(200, frame.jpeg, 'image/jpeg')
+        return frame.mp4 ? send(200, frame.mp4, 'video/mp4') : send(200, frame.jpeg, 'image/jpeg')
       }
       if (read && path === '/api/v1/folders') return json(catalog.folders())
       const folder = path.match(/^\/api\/v1\/folders\/([a-f0-9]{64})$/)
@@ -233,6 +242,7 @@ export async function createApp({
     if (path === '/api/media') {
       const cached = req.headers['x-onepic-catalog'] === 'cached'
       await catalog.prepare(cached)
+      res.setHeader('X-OnePic-Scan', JSON.stringify(catalog.scanStats()))
       res.setHeader('Content-Type', 'application/json')
       if (req.method === 'HEAD') {
         res.setHeader('X-OnePic-Videos', String(catalog.totalVideos()))
@@ -299,6 +309,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
             delayMs: Number(process.env.ONEPIC_PREVIEW_DELAY_MS ?? 120),
           }
         : undefined,
+    livePhotos: process.env.ONEPIC_LIVE_PHOTOS !== '0',
     scanDelayMs: Number(process.env.ONEPIC_SCAN_DELAY_MS ?? 0),
     mounts,
     password,

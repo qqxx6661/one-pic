@@ -13,12 +13,12 @@ function fail(status = 400) {
 // only handles ASCII, so mirror the browser's Unicode case conversion.
 export function mediaPages(db, present) {
   db.exec(
-    "CREATE INDEX IF NOT EXISTS media_video_order ON media(-modified,name,id) WHERE type GLOB 'video/*'",
+    "CREATE INDEX IF NOT EXISTS timeline_video ON media(-sortTime,name,id) WHERE parent IS NULL AND type GLOB 'video/*'",
   )
   db.function('onepic_lower', { deterministic: true }, (s) => s.toLowerCase())
-  const anchor = db.prepare('SELECT modified,name,id FROM media WHERE id=?')
-  const totals = db.prepare(`SELECT (SELECT count(*) FROM media) AS total,
-    (SELECT count(*) FROM media WHERE ${videos}) AS videos`)
+  const anchor = db.prepare('SELECT sortTime,name,id FROM media WHERE id=?')
+  const totals = db.prepare(`SELECT (SELECT count(*) FROM media WHERE parent IS NULL) AS total,
+    (SELECT count(*) FROM media WHERE parent IS NULL AND ${videos}) AS videos`)
   const secret = randomBytes(32)
   const counts = new Map()
 
@@ -59,15 +59,20 @@ export function mediaPages(db, present) {
       createHmac('sha256', secret)
         .update(digest + id)
         .digest('hex')
-    const filters = []
+    const filters = ['parent IS NULL']
     const args = []
     if (video) filters.push(videos)
     for (const term of terms) {
-      filters.push('instr(onepic_lower(name), ?) > 0')
+      filters.push(`instr(onepic_lower(name || CASE WHEN motion IS NULL THEN '' ELSE
+        char(10) || (SELECT clip.name FROM media clip WHERE clip.id=media.motion) END), ?) > 0`)
       args.push(term)
     }
     if (ids) {
-      filters.push('id ' + (exclude ? 'NOT ' : '') + 'IN (SELECT value FROM json_each(?))')
+      filters.push(
+        'id ' +
+          (exclude ? 'NOT ' : '') +
+          'IN (SELECT coalesce(m.parent,m.id) FROM json_each(?) j JOIN media m ON m.id=j.value)',
+      )
       args.push(JSON.stringify(ids))
     }
     let after
@@ -99,10 +104,10 @@ export function mediaPages(db, present) {
       // The tuple alone causes a scan of the expression index in SQLite.
       // Give the planner an explicit starting timestamp, including ties.
       const direction = oldest ? '<' : '>'
-      filters.push('-modified ' + direction + '= ? AND (-modified,name,id) ' + direction + ' (?,?,?)')
-      args.push(-after.modified, -after.modified, after.name, after.id)
+      filters.push('-sortTime ' + direction + '= ? AND (-sortTime,name,id) ' + direction + ' (?,?,?)')
+      args.push(-after.sortTime, -after.sortTime, after.name, after.id)
     }
-    const order = oldest ? '-modified DESC,name DESC,id DESC' : '-modified,name,id'
+    const order = oldest ? '-sortTime DESC,name DESC,id DESC' : '-sortTime,name,id'
     const rows = db
       .prepare('SELECT * FROM media' + where() + ' ORDER BY ' + order + ' LIMIT ?')
       .all(...args, limit + 1)

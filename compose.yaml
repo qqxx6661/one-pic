@@ -2,7 +2,7 @@
 # instances of the LAN address (or set variables with Docker Compose on a PC).
 services:
   onepic:
-    image: onepic:0.4-nas
+    image: onepic:0.5-nas
     user: "${ONEPIC_UID:-1000}:${ONEPIC_GID:-1000}"
     restart: "on-failure:3"
     read_only: true
@@ -17,6 +17,7 @@ services:
     environment:
       ONEPIC_ORIGIN: "http://${ONEPIC_IP:-127.0.0.1}:4183"
       ONEPIC_MEDIA: /photos
+      ONEPIC_LIVE_PHOTOS: "1"
       ONEPIC_SCAN_DELAY_MS: "50"
       ONEPIC_PREVIEW_CACHE_MB: "256"
       ONEPIC_PREVIEW_DELAY_MS: "120"
