@@ -27,3 +27,5 @@ def show(report, exact="海边"):
         print("\n按时间采样的视觉概述 · 请人工核对有无遗漏或编造")
         for clip, row in report["summaries"].items():
             print(f'{clip}.mp4  {row["text"]}')
+            for ms, caption in zip(row["evidenceMs"], row.get("captions", [])):
+                print(f'  {ms // 1000} 秒  {caption}')
