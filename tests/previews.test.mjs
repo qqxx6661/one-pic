@@ -1,0 +1,218 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { library } from '../server/library.mjs'
+import { createApp } from '../server/main.mjs'
+
+const bytes = Buffer.from([255, 216, 1, 2, 3, 255, 217])
+const fake = async () => ({ jpeg: bytes, seconds: 16 })
+const signal = () => new AbortController().signal
+const read = (store, row, token = signal()) => store.read(row.id, row.version, token)
+
+async function setup(t, count = 1) {
+  const root = await mkdtemp(join(tmpdir(), 'onepic-preview-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const directory = join(root, 'photos')
+  await mkdir(directory)
+  for (let i = 0; i < count; i++) await writeFile(join(directory, i + '.jpg'), 'sample')
+  const database = join(root, 'library.sqlite')
+  const cache = join(root, 'previews.sqlite')
+  const open = (render = fake, extra) =>
+    library(directory, database, null, 0, { render, delayMs: 0, ...extra })
+  return { directory, database, open, cache, file: join(directory, '0.jpg') }
+}
+
+test('preview endpoints require a session, check stale paths even on hits, and explicitly confirm clearing', async (t) => {
+  const { directory, database, file } = await setup(t)
+  const password = randomUUID()
+  const app = await createApp({ directory, database, password, previewOptions: { render: fake } })
+  await new Promise((r) => app.listen(0, '127.0.0.1', r))
+  t.after(() => app.close())
+  const api = '/api/v1/previews'
+  let cookie = ''
+  const call = (url, data, headers) =>
+    fetch('http://127.0.0.1:' + app.address().port + url, {
+      method: data ? 'POST' : 'GET',
+      headers: { cookie, 'Content-Type': 'application/json', ...headers },
+      body: data ? JSON.stringify(data) : undefined,
+    })
+  assert.equal((await call(api)).status, 401)
+  const login = await call('/api/login', { password })
+  cookie = login.headers.get('set-cookie').split(';')[0]
+  const [row] = await (await call('/api/media')).json()
+  assert.ok(row.poster.includes(row.version))
+  assert.equal((await (await call(api)).json()).count, 0)
+  assert.equal((await call(row.poster, null, { cookie: '' })).status, 401)
+  assert.equal((await call(row.poster.replace(row.version, '0'.repeat(64)))).status, 404)
+  assert.equal((await call(api, { action: 'pause' }, { origin: 'https://bad.invalid' })).status, 403)
+  assert.equal((await call(api, { action: 'pause' }, { 'Content-Type': 'text/plain' })).status, 415)
+  assert.equal((await call(api, { action: 'pause' })).status, 200)
+  assert.equal((await call(row.poster)).status, 204)
+  await call(api, { action: 'resume' })
+  for (const result of ['miss', 'hit']) {
+    const cover = await call(row.poster)
+    assert.equal(cover.status, 200)
+    assert.equal(cover.headers.get('X-OnePic-Cache'), result)
+    assert.equal(cover.headers.get('X-OnePic-Duration'), '16')
+    assert.equal(cover.headers.get('Cache-Control'), 'no-store')
+    assert.equal(cover.headers.get('Content-Type'), 'image/jpeg')
+    assert.deepEqual(Buffer.from(await cover.arrayBuffer()), bytes)
+  }
+  assert.equal((await call(api, { action: 'clear' })).status, 400)
+  assert.equal((await call(api, { action: 'other' })).status, 400)
+  assert.equal((await (await call(api)).json()).count, 1)
+  await writeFile(file, 'changed')
+  assert.equal((await call(row.poster)).status, 404)
+  const [next] = await (await call('/api/media')).json()
+  assert.notEqual(row.poster, next.poster)
+  assert.equal((await (await call(api)).json()).count, 0)
+  assert.equal((await call(next.poster)).status, 200)
+  await unlink(file)
+  await symlink(database, file)
+  assert.equal((await call(next.poster)).status, 404)
+  assert.equal((await (await call(api, { action: 'clear', confirm: true })).json()).count, 0)
+  await call('/api/logout', {})
+  assert.equal((await call(next.poster)).status, 401)
+})
+
+test('concurrent callers share work, cancellations drop queued work and no second decoder starts', async (t) => {
+  const { open } = await setup(t, 4)
+  let active = 0,
+    peak = 0,
+    calls = 0
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const lib = await open(async () => {
+    calls++
+    peak = Math.max(++active, peak)
+    started.resolve()
+    await release.promise
+    active--
+    return fake()
+  })
+  t.after(() => lib.close())
+  const items = await lib.scan()
+  const store = lib.previews
+  assert.equal(calls, 0)
+  const a = new AbortController()
+  const b = new AbortController()
+  const first = read(store, items[0], a.signal)
+  await started.promise
+  const pending = [first, read(store, items[0]), read(store, items[1], b.signal), read(store, items[2])]
+  for (let i = 0; store.status().queued < 2 && i < 100; i++) await sleep(5)
+  assert.equal(store.status().queued, 2)
+  a.abort()
+  b.abort()
+  assert.equal(store.status().queued, 1)
+  release.resolve()
+  const results = await Promise.all(pending)
+  assert.equal(results[1].cache, 'miss')
+  assert.equal(results[2].status, 204)
+  assert.equal(results[3].cache, 'miss')
+  assert.equal(calls, 2)
+  assert.equal(peak, 1)
+  assert.equal(store.status().count, 2)
+})
+
+test('a stale decoder cannot repopulate the cache after clearing or changing an original', async (t) => {
+  const { open, file } = await setup(t)
+  let started = Promise.withResolvers()
+  let release = Promise.withResolvers()
+  const lib = await open(async () => {
+    started.resolve()
+    await release.promise
+    return fake()
+  })
+  t.after(() => lib.close())
+  const [row] = await lib.scan()
+  const store = lib.previews
+  const pending = read(store, row)
+  await started.promise
+  store.control('clear')
+  release.resolve()
+  assert.equal((await pending).status, 204)
+  started = Promise.withResolvers()
+  release = Promise.withResolvers()
+  const next = read(store, row)
+  await started.promise
+  await writeFile(file, 'different')
+  release.resolve()
+  assert.equal((await next).status, 404)
+  assert.equal(store.status().count, 0)
+})
+
+test('pause and hits survive restart, cache evicts under pressure, clearing releases space', async (t) => {
+  const { open, cache, file, directory } = await setup(t, 12)
+  const big = async () => ({ jpeg: Buffer.alloc(160 * 1024), seconds: null })
+  let lib = await open(big, { limitMiB: 1 })
+  const rows = await lib.scan()
+  const empty = (await stat(cache)).size
+  for (const row of rows) {
+    assert.equal((await read(lib.previews, row)).cache, 'miss')
+    assert.ok((await stat(cache)).size <= 1048576)
+  }
+  assert.ok(lib.previews.status().count < 12)
+  lib.previews.control('pause')
+  lib.close()
+  lib = await open(big, { limitMiB: 1 })
+  t.after(() => lib.close())
+  await lib.scan()
+  assert.equal(lib.previews.status().paused, true)
+  assert.equal((await read(lib.previews, rows.at(-1))).cache, 'hit')
+  assert.equal((await read(lib.previews, rows[0])).status, 204)
+  lib.previews.control('clear')
+  assert.equal((await stat(cache)).size, empty)
+  assert.equal((await readdir(directory)).length, 12)
+  assert.equal(await readFile(file, 'utf8'), 'sample')
+})
+
+test('invalid settings and unsafe cache links are rejected, damaged inputs have a retry cooldown', async (t) => {
+  const { open, file, cache } = await setup(t)
+  await assert.rejects(open(fake, { limitMiB: 0 }), /CACHE_MB/)
+  await assert.rejects(open(fake, { delayMs: -1 }), /DELAY_MS/)
+  await symlink(file, cache)
+  await assert.rejects(open(), /private state/)
+  await unlink(cache)
+  let calls = 0
+  const lib = await open(async () => {
+    calls++
+    return null
+  })
+  t.after(() => lib.close())
+  const [row] = await lib.scan()
+  for (let i = 0; i < 3; i++) assert.equal((await read(lib.previews, row)).status, 422)
+  assert.equal(calls, 1)
+  assert.equal(lib.previews.status().count, 0)
+})
+
+test(
+  'trashing a file and removing a configured directory revoke previously cached previews',
+  { skip: process.platform !== 'linux' },
+  async (t) => {
+    const { directory, database } = await setup(t, 2)
+    const second = join(directory, '..', 'more')
+    await mkdir(second)
+    await writeFile(join(second, 'video.mp4'), 'example')
+    const config = [{ path: directory, allowWrite: true }, { path: second }]
+    let lib = await library(config, database, null, 0, { render: fake, delayMs: 0 })
+    const [a, b] = lib.folders().folders
+    await lib.mount(a.id, { previous: null, mode: 'rw', confirmWrite: true })
+    const rows = await lib.mount(b.id, { previous: null, mode: 'ro' })
+    const photo = rows.find((r) => r.writable)
+    const clip = rows.find((r) => r.video)
+    for (const row of [photo, clip]) assert.equal((await read(lib.previews, row)).cache, 'miss')
+    await lib.modify(photo.id, 'trash', { version: photo.version, confirm: 'trash' })
+    assert.equal((await read(lib.previews, photo)).status, 404)
+    assert.equal(lib.previews.status().count, 1)
+    lib.close()
+    lib = await library(config.slice(0, 1), database, null, 0, { render: fake })
+    t.after(() => lib.close())
+    assert.equal((await read(lib.previews, clip)).status, 404)
+    await lib.scan()
+    assert.equal(lib.previews.status().count, 0)
+  },
+)

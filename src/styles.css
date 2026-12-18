@@ -1853,3 +1853,41 @@ main {
   display: flex;
   margin: 24px auto;
 }
+
+.previewImage:not([src]) {
+  visibility: hidden;
+}
+.previewLabel {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  color: #66758d;
+}
+.taskMedia .previewLabel {
+  display: none;
+}
+.previewSettings {
+  margin-top: 16px;
+  padding-block: 16px;
+  border-block: 1px solid var(--line);
+}
+.previewSettings h3,
+.previewActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.previewSettings progress {
+  display: block;
+  height: 6px;
+  width: 100%;
+  margin: 12px 0 8px;
+  accent-color: var(--blue);
+}
+.previewSettings p {
+  margin: 10px 0 14px;
+}
+.previewActions {
+  flex-wrap: wrap;
+}

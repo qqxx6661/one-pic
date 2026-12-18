@@ -51,6 +51,7 @@ import {
 import { Folders, useFolders } from './Folders'
 import { Tasks } from './Tasks'
 import { Plugins, StorageNote, Switch } from './Tools'
+import { Poster, PreviewSettings } from './Previews'
 import { Viewer } from './Viewer'
 import { useOcr, useTextHits } from './Ocr'
 import './styles.css'
@@ -67,6 +68,7 @@ const nav = [
 type Page = (typeof nav)[number][0]
 type Sheet = 'settings' | 'import' | 'album' | 'delete' | null
 const disk = !showcase && !!document.querySelector('meta[name="disk"]')
+const hasPreviews = disk && !!document.querySelector('meta[name="disk"][content="previews"]')
 const scope = disk ? 'disk-' : 'demo-'
 const defaultFav = ['s4', 's6', 's11', 's16']
 const demoAlbums = [
@@ -140,7 +142,12 @@ function Tile({
         {broken ? (
           <span className="broken">{item.title}</span>
         ) : item.poster ? (
-          <img loading="lazy" alt={item.title} src={item.poster} onError={() => setBroken(true)} />
+          <Poster
+            alt={item.title}
+            url={item.poster}
+            onError={() => setBroken(true)}
+            onDuration={setDuration}
+          />
         ) : (
           <video
             preload="metadata"
@@ -745,7 +752,7 @@ function App() {
                   >
                     {items.map((m) => (
                       <Tile
-                        key={m.id}
+                        key={m.id + (m.version ?? '')}
                         item={m}
                         liked={favs.includes(m.id)}
                         like={() => like(m)}
@@ -780,7 +787,7 @@ function App() {
                 return (
                   <button className="album" key={a.name} onClick={() => setAlbum(a.name)}>
                     <span>
-                      {contents[0]?.poster ? <img src={contents[0].poster} alt="" /> : <Folder size={42} />}
+                      {contents[0]?.poster ? <Poster url={contents[0].poster} /> : <Folder size={42} />}
                     </span>
                     <h3>{a.name}</h3>
                     <small>{contents.length} 项</small>
@@ -866,15 +873,11 @@ function App() {
                   onClick={() => open(item, scene?.at, hitOrder)}
                 >
                   <div className="resultPic">
-                    {scene || item.poster ? (
-                      <img loading="lazy" src={scene?.image ?? item.poster} alt="" />
-                    ) : (
-                      <Film />
-                    )}
+                    {scene || item.poster ? <Poster url={scene?.image ?? item.poster!} /> : <Film />}
                     {item.video && (
                       <span className="duration">
                         <Play fill="white" size={12} />
-                        {time(scene?.at ?? 0)}
+                        {scene ? time(scene.at) : item.seconds ? time(item.seconds) : '视频'}
                       </span>
                     )}
                   </div>
@@ -959,6 +962,7 @@ function App() {
           {sheet === 'settings' && (showcase || disk) && <Folders store={store} changed={changed} />}
           {sheet === 'settings' && !showcase && (
             <>
+              {hasPreviews && <PreviewSettings />}
               {!disk && <StorageNote disk={false} />}
               {!disk && (
                 <div className="lineRow">
@@ -974,7 +978,11 @@ function App() {
                 <div>
                   <h3>{disk ? '私人图库' : '仅本机处理'}</h3>
                   <p>
-                    {disk ? '浏览时从图库读取原件。识别任务不会发送到云端。' : '照片和视频不会发送到其他设备'}
+                    {hasPreviews
+                      ? '小图单独保存在应用数据目录，不写入原片文件夹。'
+                      : disk
+                        ? '浏览时从图库读取原件。识别任务不会发送到云端。'
+                        : '照片和视频不会发送到其他设备'}
                   </p>
                 </div>
               </div>

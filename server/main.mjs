@@ -37,7 +37,16 @@ function parseOrigin(value) {
   return url
 }
 
-export async function createApp({ directory, mounts, password, database, recognizer, origin, scanDelayMs }) {
+export async function createApp({
+  directory,
+  mounts,
+  password,
+  database,
+  recognizer,
+  origin,
+  scanDelayMs,
+  previewOptions,
+}) {
   const external = origin === undefined ? null : parseOrigin(origin)
   const cookieFlags =
     '; Path=/; HttpOnly; SameSite=Strict' + (external?.protocol === 'https:' ? '; Secure' : '')
@@ -49,10 +58,13 @@ export async function createApp({ directory, mounts, password, database, recogni
   if (directory && (!password || password.length < 12))
     throw Error('Set ONEPIC_PASSWORD to at least 12 characters before opening a private directory.')
   const index = await readFile(join(dist, 'index.html'), 'utf8')
-  const catalog = directory ? await library(directory, database, recognizer, scanDelayMs) : null
+  const catalog = directory
+    ? await library(directory, database, recognizer, scanDelayMs, previewOptions)
+    : null
   const tokens = new Map()
   const failed = []
-  const html = catalog ? index.replace('<head>', '<head><meta name="disk" content="on">') : index
+  const mode = catalog?.previews ? 'previews' : 'on'
+  const html = catalog ? index.replace('<head>', '<head><meta name="disk" content="' + mode + '">') : index
   async function serve(req, res) {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -120,8 +132,32 @@ export async function createApp({ directory, mounts, password, database, recogni
       return send(204)
     }
     if (path.startsWith('/api/v1/')) {
-      const { ocr } = catalog
+      const { ocr, previews } = catalog
       const json = (data) => send(200, JSON.stringify(data), 'application/json')
+      if (previews && path === '/api/v1/previews') {
+        if (read) return json(previews.status())
+        if (req.method !== 'POST') return send(405)
+        if (req.headers['content-type'] !== 'application/json') return send(415)
+        const { data, error } = await readJson(req)
+        if (error) return send(error)
+        if (data?.action === 'clear' && data.confirm !== true) return send(400)
+        const state = previews.control(data?.action)
+        return state ? json(state) : send(400)
+      }
+      const cover = path.match(/^\/api\/v1\/previews\/([a-f0-9]{64})\/([a-f0-9]{64})\.jpg$/)
+      if (previews && cover) {
+        if (req.method !== 'GET') return send(405)
+        const controller = new AbortController()
+        res.once('close', () => controller.abort())
+        const frame = await previews.read(cover[1], cover[2], controller.signal)
+        if (res.destroyed) return
+        if (!(tokens.get(token) > Date.now())) return send(401)
+        if (frame.status === 503) res.setHeader('Retry-After', '2')
+        if (frame.status) return send(frame.status)
+        res.setHeader('X-OnePic-Cache', frame.cache)
+        if (frame.seconds) res.setHeader('X-OnePic-Duration', String(frame.seconds))
+        return send(200, frame.jpeg, 'image/jpeg')
+      }
       if (read && path === '/api/v1/folders') return json(catalog.folders())
       const folder = path.match(/^\/api\/v1\/folders\/([a-f0-9]{64})$/)
       const trash = path.match(/^\/api\/v1\/media\/([a-f0-9]{64})\/trash$/)
@@ -234,6 +270,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const app = await createApp({
     directory,
     origin,
+    previewOptions:
+      process.argv.includes('--nas') || process.env.ONEPIC_PREVIEWS === '1'
+        ? {
+            limitMiB: Number(process.env.ONEPIC_PREVIEW_CACHE_MB ?? 256),
+            delayMs: Number(process.env.ONEPIC_PREVIEW_DELAY_MS ?? 120),
+          }
+        : undefined,
     scanDelayMs: Number(process.env.ONEPIC_SCAN_DELAY_MS ?? 0),
     mounts,
     password,

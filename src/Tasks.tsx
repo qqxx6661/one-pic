@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { CheckCircle2, ChevronRight, Film, Pause, Play, ScanText } from 'lucide-react'
+import { Poster } from './Previews'
 import { OcrActions, type Ocr } from './Ocr'
 import { time, type Media } from './library'
 
@@ -123,7 +124,7 @@ export function Tasks({ items, open, plugins, enabled, ocr }: Props) {
               <div key={item.id} className="taskRow">
                 <button className="taskMedia" onClick={() => open(item)}>
                   {item.poster ? (
-                    <img src={item.poster} alt="" loading="lazy" />
+                    <Poster url={item.poster} />
                   ) : (
                     <span className="symbol">
                       <Film size={21} />

@@ -3,8 +3,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { key, mountStore, version, inside, prepareState } from './mounts.mjs'
 import { constants } from 'node:fs'
 import { open, opendir, realpath } from 'node:fs/promises'
-import { extname, join, relative } from 'node:path'
+import { dirname, extname, join, relative } from 'node:path'
 import { taskRegistry } from './tasks.mjs'
+import { createPreviews } from './previews.mjs'
 import { createTextIndex } from './ocr.mjs'
 
 const types = new Map(
@@ -22,11 +23,13 @@ const types = new Map(
 )
 const localDate = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
 
-export async function library(directory, database, recognizer, scanDelayMs = 0) {
+export async function library(directory, database, recognizer, scanDelayMs = 0, previewOptions) {
   if (!Number.isInteger(scanDelayMs) || scanDelayMs < 0 || scanDelayMs > 5000)
     throw Error('Expected ONEPIC_SCAN_DELAY_MS between 0 and 5000')
   const configs = typeof directory === 'string' ? [{ path: directory, legacy: true }] : directory
   prepareState(configs, database)
+  const cache = database === ':memory:' ? database : join(dirname(database), 'previews.sqlite')
+  if (previewOptions) prepareState(configs, cache)
   const db = new DatabaseSync(database)
   db.exec(`PRAGMA journal_mode=WAL;
     PRAGMA cache_size=-4096;
@@ -36,17 +39,18 @@ export async function library(directory, database, recognizer, scanDelayMs = 0) 
       id TEXT PRIMARY KEY, path TEXT NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL,
       bytes INTEGER NOT NULL, modified REAL NOT NULL, date TEXT NOT NULL
     )`)
-  let mounts
-  try {
-    mounts = mountStore(db, configs, database)
-  } catch (error) {
-    db.close()
-    throw error
-  }
   const fields = db.prepare('PRAGMA table_info(media)').all()
   for (const name of ['mount', 'version'])
     if (!fields.some((field) => field.name === name))
       db.exec('ALTER TABLE media ADD COLUMN ' + name + ' TEXT')
+  let mounts, previews
+  try {
+    mounts = mountStore(db, configs, database)
+    if (previewOptions) previews = createPreviews(db, cache, openMedia, previewOptions)
+  } catch (error) {
+    db.close()
+    throw error
+  }
   // Stage the walk separately. A failed scan must not replace a good catalog,
   // and asynchronous filesystem calls must not hold a transaction over OCR writes.
   db.exec(`CREATE INDEX IF NOT EXISTS media_order ON media(-modified,name,id);
@@ -141,6 +145,7 @@ export async function library(directory, database, recognizer, scanDelayMs = 0) 
       throw error
     }
     revision++
+    previews?.reconcile()
     ocr.reconcile()
     ready = true
   }
@@ -157,7 +162,7 @@ export async function library(directory, database, recognizer, scanDelayMs = 0) 
       bytes,
       video,
       url,
-      poster: video ? undefined : url,
+      poster: previews ? '/api/v1/previews/' + id + '/' + version + '.jpg' : video ? undefined : url,
       folder: root.name,
       relativeName: relative(root.path, path),
       version,
@@ -187,9 +192,9 @@ export async function library(directory, database, recognizer, scanDelayMs = 0) 
     yield prefix === '[' ? '[]' : ']'
   }
   const list = () => Array.from(batches()).flat()
-  async function openMedia(id) {
+  async function openMedia(id, expectedVersion) {
     const row = get.get(id)
-    if (!row) return null
+    if (!row || (expectedVersion && row.version !== expectedVersion)) return null
     const root = mounts.get(row.mount)
     if (!root.mode) return null
     const { handle, stat, stamp } = await access(root, row.path)
@@ -228,6 +233,7 @@ export async function library(directory, database, recognizer, scanDelayMs = 0) 
   }
   return {
     ocr,
+    previews,
     open: openMedia,
     prepare,
     json,
@@ -261,11 +267,13 @@ export async function library(directory, database, recognizer, scanDelayMs = 0) 
         if (action === 'restore') ready = false
         if (trashing) {
           db.prepare('DELETE FROM media WHERE id=?').run(id)
+          previews?.remove(id)
           ocr.reconcile()
         }
       }),
     close() {
       closed = true
+      previews?.close()
       ocr.close()
       registry.close()
       db.close()

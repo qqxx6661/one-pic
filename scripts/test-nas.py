@@ -1,4 +1,5 @@
-"""Smoke test the local onepic:0.2-nas image. No NAS or private media required."""
+"""Smoke test the local onepic:0.3-nas image. No NAS or private media required."""
+from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 import json
 import os
@@ -12,7 +13,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "127.0.0.1:4183"
 SAMPLE = ROOT / "public/demo/2.mp4"
-COUNT = 10000
+COUNT = 10001
 
 
 def request(path, expected=200, *, cookie="", data=None, headers=None):
@@ -27,6 +28,14 @@ def request(path, expected=200, *, cookie="", data=None, headers=None):
         return res.headers, body
     finally:
         conn.close()
+
+
+def synthetic(size, *args):
+    return subprocess.check_output([
+        "docker", "run", "--network", "none", "--rm", "--pull=never", "onepic:0.3-nas",
+        "ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=10",
+        "-threads", "1", *args, "pipe:1",
+    ])
 
 
 def check(root):
@@ -44,7 +53,14 @@ def check(root):
     photos.chmod(0o755)
     shutil.copyfile(SAMPLE, photos / "sample.mp4")
     (photos / "sample.mp4").chmod(0o444)
-    for index in range(COUNT):
+    # Generate fixtures outside the measured container, without a network or mounts.
+    (photos / "large.jpg").write_bytes(synthetic("8000x6000", "-frames:v", "1", "-c:v", "mjpeg", "-f", "image2pipe"))
+    (photos / "4k.mp4").write_bytes(synthetic(
+        "3840x2160", "-frames:v", "8", "-c:v", "libx264", "-preset", "veryfast",
+        "-movflags", "frag_keyframe+empty_moov", "-f", "mp4"))
+    shutil.copyfile(ROOT / "public/demo/1.webp", photos / "small.webp")
+    targets = {f.name for f in photos.iterdir()}
+    for index in range(COUNT - len(targets)):
         (photos / f"sample-{index:05d}.jpg").touch()
     env = dict(os.environ, ONEPIC_IP="127.0.0.1", ONEPIC_UID="1000", ONEPIC_GID="1000",
                ONEPIC_SECRET=str(secret), ONEPIC_PHOTOS=str(photos), ONEPIC_STATE=str(data))
@@ -99,18 +115,49 @@ def check(root):
         request("/api/login", 403, data={}, headers={"Origin": "https://other.invalid"})
         cookie = login()
         rows, cold = catalog(True)
-        assert len(rows) == COUNT + 1 and all(not row["writable"] for row in rows)
+        assert len(rows) == COUNT and all(not row["writable"] for row in rows)
         assert len({r["id"] for r in rows}) == len(rows)
-        clip = next(r for r in rows if r["video"])
+        samples = {r["title"]: r for r in rows if r["title"] in targets}
+        clip = samples["sample.mp4"]
+        api = "/api/v1/previews"
+
+        def status():
+            return json.loads(request(api, cookie=cookie)[1])
+
+        def preview(row):
+            headers, image = request(row["poster"], cookie=cookie)
+            assert headers["Content-Type"] == "image/jpeg"
+            assert image[:2] == bytes.fromhex("ffd8") and image[-2:] == bytes.fromhex("ffd9")
+            start = image.index(bytes.fromhex("ffc0")) + 5
+            width, height = int.from_bytes(image[start+2:start+4], "big"), int.from_bytes(image[start:start+2], "big")
+            assert 1 <= max(width, height) <= 480, (width, height)
+            if row["title"] == "sample.mp4":
+                assert float(headers["X-OnePic-Duration"]) == 16
+            return headers["X-OnePic-Cache"], image
+
+        assert all(row["poster"].startswith(api + "/") for row in rows)
+        assert not status()["count"] and not status()["running"] and not status()["queued"]
+        request(clip["poster"], 401)
+        started = time.monotonic()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            frames = list(pool.map(preview, samples.values()))
+        generated = round(time.monotonic() - started, 2)
+        assert all(flag == "miss" for flag, _ in frames)
+        assert status()["count"] == len(targets) == 4
+        for item, (_, image) in zip(samples.values(), frames):
+            assert preview(item) == ("hit", image)
+        assert (data / "previews.sqlite").is_file()
+        assert len(list(photos.iterdir())) == COUNT
+        request(next(r for r in rows if r["title"].startswith("sample-"))["poster"], 422, cookie=cookie)
         part = request(clip["url"], 206, cookie=cookie, headers={"Range": "bytes=120-289"})[1]
         assert part == SAMPLE.read_bytes()[120:290]
         request("/api/v1/media/" + clip["id"] + "/trash", 403, cookie=cookie,
                 data={"version": clip["version"], "confirm": "trash"})
         (photos / "later.jpg").touch()
         rows, warm = catalog(True)
-        assert len(rows) == COUNT + 1
+        assert len(rows) == COUNT
         rows, refreshed = catalog(False)
-        assert len(rows) == COUNT + 2
+        assert len(rows) == COUNT + 1
         assert (photos / "sample.mp4").read_bytes() == SAMPLE.read_bytes()
         assert (data / "library.sqlite").exists()
         assert not json.loads(request("/api/v1/ocr", cookie=cookie)[1])["engine"]
@@ -120,15 +167,23 @@ def check(root):
         limits = memory_limit == str(256 * 1024**2) and cpu.split() == ["50000", "100000"]
         if os.getenv("ONEPIC_REQUIRE_LIMITS") == "1":
             assert limits, (memory_limit, cpu)
-        report = {"files": COUNT + 1, "idleMiB": idle["VmRSS"], "processPeakMiB": peak["VmHWM"],
+        report = {"files": COUNT, "idleMiB": idle["VmRSS"], "processPeakMiB": peak["VmHWM"],
                   "firstSeconds": cold, "cachedSeconds": warm, "refreshSeconds": refreshed,
-                  "limitsVerified": limits}
+                  "limitsVerified": limits, "previewSeconds": generated, "previews": len(frames),
+                  "inputBytes": sum(r["bytes"] for r in samples.values()),
+                  "previewBytes": sum(len(img) for _, img in frames)}
         if limits:
             report["cgroupPeakMiB"] = round(int(inside("cat", "/sys/fs/cgroup/memory.peak"))/1024**2, 1)
+            events = dict(line.split() for line in inside("cat", "/sys/fs/cgroup/memory.events").splitlines())
+            assert events["oom_kill"] == "0", events
         compose("restart", "onepic")
         wait_ready()
         request("/api/media", 401, cookie=cookie)
-        assert json.loads(request("/api/v1/folders", cookie=login())[1])["folders"][0]["mode"] == "ro"
+        cookie = login()
+        assert json.loads(request("/api/v1/folders", cookie=cookie)[1])["folders"][0]["mode"] == "ro"
+        assert preview(clip)[0] == "hit"
+        request(api, cookie=cookie, data={"action": "clear", "confirm": True})
+        assert status()["count"] == 0 and (photos / "sample.mp4").read_bytes() == SAMPLE.read_bytes()
         print("One Pic NAS", json.dumps(report))
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print("::notice title=One Pic NAS::" + json.dumps(report))
