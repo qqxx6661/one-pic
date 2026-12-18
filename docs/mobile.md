@@ -5,7 +5,7 @@
 ## 实现顺序
 
 1. **私网访问与认证**。先实现可信 HTTPS 入口、一次性配对、按设备发放凭据与单独撤销。维持本机默认值。NAS 路径、插件密钥、GPU 凭据不交给手机。公网 Pages 不作为私人图库入口。
-2. **只读客户端**。优先复用 TypeScript 数据类型和客户端逻辑，评估 React Native。Android 用 Media3，iOS 用 AVPlayer 验证 Range 播放、横竖屏、耳机中断和按毫秒定位。仅在 NAS 上保存 OCR、语义向量和摘要，手机按需请求命中与小图。服务端分页媒体目录和缩略图接口应先于大图库真机测试。
+2. **只读客户端**。优先复用 TypeScript 数据类型和客户端逻辑，评估 React Native。Android 用 Media3，iOS 用 AVPlayer 验证 Range 播放、横竖屏、耳机中断和按毫秒定位。仅在 NAS 上保存 OCR、语义向量和摘要，手机按需请求命中与小图。NAS 0.3 已提供小图接口。服务端目录分页仍待完成。
 3. **用户选择的照片与视频**。先使用系统选择器进行前台上传，校验后去重，保留原件。后续再单独开启备份，处理系统权限收缩、断网与断点续传。Android 用 WorkManager，iOS 用后台 URLSession 配合系统允许的调度机会。iOS 不承诺常驻或即时备份。仅 Wi-Fi、仅充电与暂停均应可选。
 4. **设备安全**。Android 用 Keystore 保护加密密钥，iOS 用 Keychain 保存凭据。设备锁定、退出或被撤销时清除本机派生缓存。将搜索原文和媒体地址排除在诊断日志外。
 
@@ -26,6 +26,9 @@
 | DELETE /api/v1/ocr/{id} | 清除任务和该视频的文字、预览图，保留原件 |
 | POST /api/v1/search/ocr | 按原文子串查找，响应包含 hits 和 nextOffset |
 | GET /api/v1/ocr/{id}/{atMs}.jpg | 读取受会话保护的命中缩略图 |
+| GET /api/v1/previews/{id}/{version}.jpg | 按目录返回的 poster 取小图。视频可从 X-OnePic-Duration 读取秒数。暂停且未缓存时为 204，解码失败为 422，队列繁忙为 503。列表不得自动改读原片 |
+| GET /api/v1/previews | 读取预览数、缓存文件字节数、磁盘上限、暂停状态与队列长度 |
+| POST /api/v1/previews | action 取 pause、resume 或 clear。清空另需布尔值 confirm 为 true |
 | GET /api/file/{id} | 按需读取原件，支持单个 HTTP 字节范围 |
 
 查找可传 `{"query":"海边","limit":30,"offset":0}`。指定 `mediaId` 后可用空 query 获取单个视频的文字列表。limit 上限 100。用 nextOffset 读取下一页，为 null 时结束。任务运行期间结果可能增加，刷新应从第一页重新查询。

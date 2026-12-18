@@ -27,7 +27,7 @@ type Props = {
 }
 
 export function Poster(props: Props) {
-  return props.url.startsWith(api + '/') ? (
+  return import.meta.env.MODE !== 'showcase' && props.url.startsWith(api + '/') ? (
     <PrivatePoster key={props.url} {...props} />
   ) : (
     <img loading="lazy" src={props.url} alt={props.alt ?? ''} onError={props.onError} />
