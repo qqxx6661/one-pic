@@ -19,3 +19,4 @@ onepic-report*.json
 /data/
 /photos/
 /compose.override.yaml
+/onepic-*.tar.gz
