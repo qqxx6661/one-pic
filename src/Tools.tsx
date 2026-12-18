@@ -61,6 +61,19 @@ function ProcessingPlugins({ ocr }: { ocr?: Ocr }) {
               <small>{ocr.status?.engine ? '已配置' : '未配置'}</small>
             </summary>
             <p>由图库所在设备的 CPU 识别中英文。每 2 秒抽取一帧，原文件留在该设备。</p>
+            {ocr.status?.engine && (
+              <div className="lineRow">
+                <div>
+                  <h3>后台识别</h3>
+                  <p>关闭后保留进度和搜索结果。重新开启时，等待中的任务会继续。</p>
+                </div>
+                <Switch
+                  label="后台识别"
+                  on={!ocr.status.suspended}
+                  set={() => void ocr.suspend(!ocr.status?.suspended)}
+                />
+              </div>
+            )}
             {!ocr.status?.engine && (
               <p>安装 FFmpeg 和 RapidOCR 后，设置 ONEPIC_OCR_PYTHON 并重启图库服务。</p>
             )}

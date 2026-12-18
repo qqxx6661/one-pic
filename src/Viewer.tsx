@@ -139,8 +139,10 @@ export function Viewer({ item, at, flags, liked, like, close, step, canStep, alb
           {item.origin === 'sample' && <span className="chip">示例内容</span>}
           {item.origin !== 'sample' && (
             <p>
-              {item.origin === 'disk' ? '只读目录' : '浏览器本地副本'} ·{' '}
-              {((item.bytes ?? 0) / 1048576).toFixed(2)} MB
+              {item.origin === 'disk'
+                ? item.folder + (item.writable ? ' · 读写' : ' · 只读')
+                : '浏览器本地副本'}{' '}
+              · {((item.bytes ?? 0) / 1048576).toFixed(2)} MB
               {item.origin === 'browser' && ' · 未分析'}
             </p>
           )}
@@ -186,6 +188,12 @@ export function Viewer({ item, at, flags, liked, like, close, step, canStep, alb
                 ))}
               </div>
             </>
+          )}
+          {item.writable && (
+            <button className="danger textBtn" onClick={remove}>
+              <Trash2 size={16} />
+              移入回收站
+            </button>
           )}
           {item.origin === 'browser' && (
             <button className="danger textBtn" onClick={remove}>

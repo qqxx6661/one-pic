@@ -15,6 +15,11 @@
 
 | 方法和路径 | 返回值或效果 |
 | --- | --- |
+| GET /api/v1/folders | 已授权的目录名称、权限上限、已选模式与回收项 |
+| POST /api/v1/folders/{id} | 用 previous 和 mode 设置 ro 或 rw，开启读写需显式 confirmWrite |
+| POST /api/v1/media/{id}/trash | 提交媒体 version 和 confirm 值 trash，移入回收站 |
+| POST /api/v1/trash/{id}/restore 或 purge | 提交与动作一致的 confirm，恢复或永久删除 |
+| POST /api/v1/plugins/ocr | 用布尔值 suspended 暂停或恢复图库后台识别 |
 | GET /api/v1/ocr | 引擎标识、采样间隔 stepMs、任务列表，未配置时 engine 为空 |
 | POST /api/v1/ocr/{id} | 识别一个视频，或从断点继续。重复启动不创建第二份任务 |
 | POST /api/v1/ocr/{id}/pause | 暂停运行或等待中的任务 |

@@ -4,7 +4,7 @@
 
 ![桌面图库按日期展示两组旅行素材，点击视频可查看摘要和章节](preview/gallery.webp)
 
-[打开交互演示](https://qqxx6661.github.io/one-pic/) · [体验处理任务](https://qqxx6661.github.io/one-pic/#tasks) · [本机识别实测](video-ocr.md)
+[设置目录与回收站](folders.md) · [打开交互演示](https://qqxx6661.github.io/one-pic/) · [体验处理任务](https://qqxx6661.github.io/one-pic/#tasks) · [本机识别实测](video-ocr.md)
 
 这里是静态截图。交互版本中，搜索“海边”后切换到“文字”，点击“江之电经过海边”可定位至视频第 8 秒。点击章节“落日下的渔船”可跳到第 12 秒。
 

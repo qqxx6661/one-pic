@@ -1,9 +1,9 @@
-// SQLite is owned by the service. One trusted adapter runs at a time, per private library.
-export function createTextIndex(db, open, engine) {
+// The adapter validates video-specific events. Scheduling is shared across plugins.
+export function createTextIndex(db, open, engine, registry) {
   db.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS ocr_jobs(
       id TEXT PRIMARY KEY, bytes INTEGER NOT NULL, modified REAL NOT NULL, engine TEXT NOT NULL,
-      stepMs INTEGER NOT NULL, state TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0,
+      stepMs INTEGER NOT NULL,
       durationMs INTEGER
     );
     CREATE TABLE IF NOT EXISTS ocr_hits(
@@ -12,21 +12,36 @@ export function createTextIndex(db, open, engine) {
       confidence REAL NOT NULL, preview BLOB NOT NULL, PRIMARY KEY(mediaId,atMs)
     );
     CREATE INDEX IF NOT EXISTS ocr_adjacent ON ocr_hits(mediaId,lastMs);
-    UPDATE ocr_jobs SET state='queued' WHERE state='running';`)
-  const next = db.prepare("SELECT * FROM ocr_jobs WHERE state='queued' ORDER BY rowid LIMIT 1")
+    CREATE TRIGGER IF NOT EXISTS drop_ocr_task AFTER DELETE ON ocr_jobs BEGIN
+      DELETE FROM tasks WHERE plugin='onepic.ocr' AND id=OLD.id;
+    END;`)
+  // Preserve checkpoints and manual pauses when opening a 0.1 library.
+  if (
+    db
+      .prepare('PRAGMA table_info(ocr_jobs)')
+      .all()
+      .some((c) => c.name === 'state')
+  ) {
+    db.exec(`BEGIN IMMEDIATE;
+      INSERT INTO tasks(plugin,id,state,done)
+        SELECT 'onepic.ocr',id,CASE state WHEN 'running' THEN 'queued' ELSE state END,done FROM ocr_jobs;
+      ALTER TABLE ocr_jobs DROP COLUMN state;
+      ALTER TABLE ocr_jobs DROP COLUMN done;
+      COMMIT;`)
+  }
+  const queue = registry.register({ id: 'onepic.ocr', apiVersion: 1, provides: 'text.span.v1' })
+  if (engine) queue.connect('local', run)
   const job = db.prepare('SELECT * FROM ocr_jobs WHERE id=?')
-  const state = db.prepare('UPDATE ocr_jobs SET state=? WHERE id=?')
   const erase = db.prepare('DELETE FROM ocr_jobs WHERE id=?')
-  const list = db.prepare('SELECT id,state,done,durationMs FROM ocr_jobs ORDER BY rowid')
+  const list = db.prepare(`SELECT j.id,t.state,t.done,j.durationMs FROM ocr_jobs j JOIN tasks t
+    ON t.plugin='onepic.ocr' AND t.id=j.id ORDER BY j.rowid`)
   const merge = db.prepare('UPDATE ocr_hits SET lastMs=? WHERE mediaId=? AND lastMs=? AND text=?')
   const add = db.prepare('INSERT INTO ocr_hits VALUES (?,?,?,?,?,?)')
-  const checkpoint = db.prepare('UPDATE ocr_jobs SET done=done+1 WHERE id=?')
   const hits = db.prepare(`SELECT mediaId,atMs,lastMs,text,confidence FROM ocr_hits
     WHERE (? IS NULL OR mediaId=?) AND instr(text,?)>0
     ORDER BY mediaId,atMs LIMIT ? OFFSET ?`)
   const image = db.prepare('SELECT preview FROM ocr_hits WHERE mediaId=? AND atMs=?')
   let ready = false,
-    active,
     closed = false
 
   function record(id, frame) {
@@ -46,40 +61,25 @@ export function createTextIndex(db, open, engine) {
       if (jpeg[0] !== 255 || jpeg[1] !== 216 || jpeg.at(-2) !== 255 || jpeg.at(-1) !== 217)
         throw Error('Invalid JPEG')
     }
-    db.exec('BEGIN IMMEDIATE')
-    try {
-      if (text && !merge.run(atMs, id, atMs - engine.stepMs, text).changes)
-        add.run(id, atMs, atMs, text, confidence, jpeg)
-      checkpoint.run(id)
-      db.exec('COMMIT')
-    } catch (error) {
-      db.exec('ROLLBACK')
-      throw error
-    }
+    if (text && !merge.run(atMs, id, atMs - engine.stepMs, text).changes)
+      add.run(id, atMs, atMs, text, confidence, jpeg)
   }
 
   function remove(id) {
-    if (active?.id === id) active.controller.abort()
     erase.run(id)
+    queue.reconcile()
   }
-  async function pump() {
-    if (closed || !engine || !ready || active) return
-    const row = next.get()
-    if (!row) return
-    const { id, stepMs } = row
-    const controller = new AbortController()
-    const { signal } = controller
-    active = { id, controller }
-    state.run('running', id)
-    let file
+  async function run(lease) {
+    const { id, signal } = lease
+    const row = job.get(id)
+    const file = await open(id)
     try {
-      file = await open(id)
-      if (signal.aborted) return
+      if (!lease.valid()) return
       if (!file) return remove(id)
-      let done = row.done,
+      let done = lease.done,
         total
       for await (const event of engine.run(file.handle.fd, done, signal)) {
-        if (signal.aborted) return
+        if (!lease.valid()) return
         if (total === undefined) {
           const duration = event.durationMs
           if (
@@ -89,24 +89,20 @@ export function createTextIndex(db, open, engine) {
             (row.durationMs !== null && row.durationMs !== duration)
           )
             throw Error('Invalid duration')
-          total = Math.ceil(duration / stepMs)
+          total = Math.ceil(duration / row.stepMs)
           db.prepare('UPDATE ocr_jobs SET durationMs=? WHERE id=?').run(duration, id)
           continue
         }
-        if (done >= total || event.atMs !== done * stepMs) throw Error('Unexpected frame')
+        if (done >= total || event.atMs !== done * row.stepMs) throw Error('Unexpected frame')
         const stat = await file.handle.stat()
-        if (signal.aborted) return
+        if (!lease.valid()) return
         if (stat.size !== row.bytes || stat.mtimeMs !== row.modified) return remove(id)
-        record(id, event)
+        if (!lease.checkpoint(done, () => record(id, event))) throw Error('Rejected progress')
         done++
       }
-      if (!signal.aborted) state.run(done === total ? 'complete' : 'failed', id)
-    } catch {
-      if (!signal.aborted) state.run('failed', id)
+      if (done !== total) throw Error('Incomplete video')
     } finally {
       await file?.handle.close()
-      active = undefined
-      if (!closed) setImmediate(pump)
     }
   }
   // A stale text or thumbnail URL must not bypass the same file checks as video playback.
@@ -131,13 +127,13 @@ export function createTextIndex(db, open, engine) {
         (SELECT 1 FROM media m WHERE m.id=ocr_jobs.id AND m.bytes=ocr_jobs.bytes AND m.modified=ocr_jobs.modified)`)
       if (engine)
         db.prepare('DELETE FROM ocr_jobs WHERE engine<>? OR stepMs<>?').run(engine.id, engine.stepMs)
-      if (active && !job.get(active.id)) active.controller.abort()
       ready = true
-      void pump()
+      if (engine) queue.enable()
     },
+    suspend: queue.suspend,
     status() {
       if (!engine || !ready) return { engine: null, jobs: [] }
-      return { engine: engine.id, stepMs: engine.stepMs, jobs: list.all() }
+      return { engine: engine.id, stepMs: engine.stepMs, suspended: queue.suspended, jobs: list.all() }
     },
     change(id, action) {
       if (!engine || !ready) return false
@@ -145,21 +141,17 @@ export function createTextIndex(db, open, engine) {
         remove(id)
         return true
       }
-      const row = job.get(id)
-      if (action === 'pause') {
-        if (!row || !['running', 'queued'].includes(row.state)) return false
-        if (active?.id === id) active.controller.abort()
-        state.run('paused', id)
-      } else if (!row) {
+      if (action === 'pause') return queue.pause(id)
+      if (!job.get(id)) {
         const added = db
           .prepare(
-            `INSERT INTO ocr_jobs(id,bytes,modified,engine,stepMs,state)
-          SELECT id,bytes,modified,?,?,'queued' FROM media WHERE id=? AND type LIKE 'video/%'`,
+            `INSERT INTO ocr_jobs(id,bytes,modified,engine,stepMs)
+          SELECT id,bytes,modified,?,? FROM media WHERE id=? AND type LIKE 'video/%'`,
           )
           .run(engine.id, engine.stepMs, id)
         if (!added.changes) return false
-      } else if (['paused', 'failed'].includes(row.state)) state.run('queued', id)
-      void pump()
+      }
+      queue.enqueue(id)
       return true
     },
     async search({ query, mediaId = null, offset = 0, limit = 30 }) {
@@ -195,7 +187,7 @@ export function createTextIndex(db, open, engine) {
     },
     close() {
       closed = true
-      active?.controller.abort()
+      queue.disable()
     },
   }
 }

@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { readFile, mkdir } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -24,7 +24,11 @@ async function readJson(req) {
   }
 }
 
-export async function createApp({ directory, password, database, recognizer }) {
+export async function createApp({ directory, mounts, password, database, recognizer }) {
+  if (mounts !== undefined) {
+    if (directory || !Array.isArray(mounts)) throw Error('Configure one media source list')
+    directory = mounts.map(({ path, name, allowWrite }) => ({ path, name, allowWrite }))
+  }
   if (directory && (!password || password.length < 12))
     throw Error('Set ONEPIC_PASSWORD to at least 12 characters before opening a private directory.')
   const index = await readFile(join(dist, 'index.html'), 'utf8')
@@ -98,9 +102,34 @@ export async function createApp({ directory, password, database, recognizer }) {
     if (path.startsWith('/api/v1/')) {
       const { ocr } = catalog
       const json = (data) => send(200, JSON.stringify(data), 'application/json')
+      if (read && path === '/api/v1/folders') return json(catalog.folders())
+      const folder = path.match(/^\/api\/v1\/folders\/([a-f0-9]{64})$/)
+      const trash = path.match(/^\/api\/v1\/media\/([a-f0-9]{64})\/trash$/)
+      const bin = path.match(/^\/api\/v1\/trash\/([a-f0-9-]{36})\/(restore|purge)$/)
+      if (folder || trash || bin) {
+        if (req.method !== 'POST') return send(405)
+        if (req.headers['content-type'] !== 'application/json') return send(415)
+        const { data, error } = await readJson(req)
+        if (error) return send(error)
+        try {
+          if (folder) await catalog.mount(folder[1], data)
+          else if (trash) await catalog.modify(trash[1], 'trash', data)
+          else await catalog.modify(bin[1], bin[2], data)
+          return send(204)
+        } catch (err) {
+          if (['EACCES', 'EPERM', 'EROFS'].includes(err.code)) return send(403)
+          return send(err.status || 409)
+        }
+      }
       if (read && path === '/api/v1/ocr') return json(ocr.status())
       if (!ocr.enabled) return send(404)
       if (!read && req.headers['content-type'] !== 'application/json') return send(415)
+      if (req.method === 'POST' && path === '/api/v1/plugins/ocr') {
+        const { data, error } = await readJson(req)
+        if (error || typeof data?.suspended !== 'boolean') return send(error || 400)
+        ocr.suspend(data.suspended)
+        return json(ocr.status())
+      }
       if (req.method === 'POST' && path === '/api/v1/search/ocr') {
         const { data, error } = await readJson(req)
         if (error) return send(error)
@@ -168,16 +197,17 @@ export async function createApp({ directory, password, database, recognizer }) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const directory = process.env.ONEPIC_MEDIA
+  const mounts = process.env.ONEPIC_MOUNTS ? JSON.parse(process.env.ONEPIC_MOUNTS) : undefined
   const state = process.env.ONEPIC_DATA || '.onepic'
-  if (directory) await mkdir(state, { recursive: true, mode: 0o700 })
   const app = await createApp({
     directory,
+    mounts,
     password: process.env.ONEPIC_PASSWORD,
     database: join(state, 'library.sqlite'),
     recognizer: process.env.ONEPIC_OCR_PYTHON ? rapidOCR(process.env.ONEPIC_OCR_PYTHON) : undefined,
   })
   const port = Number(process.env.PORT || 4173)
   app.listen(port, '127.0.0.1', () =>
-    console.log(`One Pic · ${directory ? '只读图库' : '示例模式'} · http://127.0.0.1:${port}`),
+    console.log(`One Pic · ${directory || mounts ? '私人图库' : '示例模式'} · http://127.0.0.1:${port}`),
   )
 }

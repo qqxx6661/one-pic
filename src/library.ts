@@ -14,6 +14,9 @@ export type Media = {
   origin: 'sample' | 'browser' | 'disk'
   bytes?: number
   folder?: string
+  writable?: boolean
+  relativeName?: string
+  version?: string
 }
 export type Album = { name: string; ids: string[] }
 export type Mode = '全部' | '画面' | '文字' | '文件名'

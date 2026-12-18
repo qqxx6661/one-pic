@@ -10,7 +10,7 @@ const states = {
   complete: '已完成',
 }
 type Job = { id: string; state: keyof typeof states; done: number; durationMs: number | null }
-type Status = { engine: string | null; stepMs?: number; jobs: Job[] }
+type Status = { suspended?: boolean; engine: string | null; stepMs?: number; jobs: Job[] }
 type Match = {
   mediaId: string
   atMs: number
@@ -44,7 +44,8 @@ export function useOcr(enabled: boolean, lock: () => void) {
         if (abort.signal.aborted) return
         setStatus(next)
         setProblem('')
-        if (next.engine) timer = window.setTimeout(update, next.jobs.some(active) ? 1000 : 10000)
+        if (next.engine)
+          timer = window.setTimeout(update, !next.suspended && next.jobs.some(active) ? 1000 : 10000)
       } catch {
         if (!abort.signal.aborted) {
           setProblem('无法读取识别进度，正在重试')
@@ -63,9 +64,17 @@ export function useOcr(enabled: boolean, lock: () => void) {
     if (showcase || !enabled || !status?.engine) return
     if (action === 'delete' && !window.confirm('清除此视频的识别文字、缩略图和任务进度？原视频将保留。'))
       return
+    return updateTask(
+      'ocr/' + id + (action === 'pause' ? '/pause' : ''),
+      action === 'delete' ? 'DELETE' : 'POST',
+    )
+  }
+  async function updateTask(path: string, method: string, body?: object) {
+    if (showcase || !enabled || !status?.engine) return
     try {
-      const res = await fetch(base + 'ocr/' + id + (action === 'pause' ? '/pause' : ''), {
-        method: action === 'delete' ? 'DELETE' : 'POST',
+      const res = await fetch(base + path, {
+        method,
+        body: body ? JSON.stringify(body) : undefined,
         headers: { 'Content-Type': 'application/json' },
       })
       if (res.status === 401) return lock()
@@ -76,7 +85,10 @@ export function useOcr(enabled: boolean, lock: () => void) {
       setProblem('操作失败，请重新扫描图库后重试')
     }
   }
-  return { status, problem, change, lock }
+  function suspend(suspended: boolean) {
+    return updateTask('plugins/ocr', 'POST', { suspended })
+  }
+  return { status, problem, change, lock, suspend }
 }
 export type Ocr = ReturnType<typeof useOcr>
 
@@ -160,7 +172,7 @@ export function OcrActions({ ocr, item, job, enabled }: ActionProps) {
     <div className="ocrControls">
       <div>
         <small>
-          {job ? states[job.state] : '未识别'}
+          {job ? (status?.suspended && job.state === 'queued' ? '等待恢复' : states[job.state]) : '未识别'}
           {job && total && ['running', 'paused'].includes(job.state)
             ? ' · ' + Math.floor((job.done / total) * 100) + '%'
             : ''}
@@ -175,7 +187,13 @@ export function OcrActions({ ocr, item, job, enabled }: ActionProps) {
         enabled &&
         job?.state !== 'complete' && (
           <button className="soft" onClick={() => change(item.id, 'start')}>
-            {job?.state === 'failed' ? '重试' : job ? '继续识别' : '识别文字'}
+            {status?.suspended
+              ? '加入队列'
+              : job?.state === 'failed'
+                ? '重试'
+                : job
+                  ? '继续识别'
+                  : '识别文字'}
           </button>
         )
       )}

@@ -68,7 +68,12 @@ test('authenticated, paged, literal OCR search, thumbnail isolation and file rev
   assert.equal((await fetch(url + query, { method: 'POST' })).status, 401)
   assert.equal((await call(base + '/' + media.find((m) => !m.video).id, 'POST')).status, 404)
   assert.equal((await fetch(url + task, { method: 'POST', headers: { cookie } })).status, 415)
+  const toggle = '/api/v1/plugins/ocr'
+  assert.equal((await call(toggle, 'POST', { suspended: 'false' })).status, 400)
+  assert.equal((await call(toggle, 'POST', { suspended: true })).status, 200)
   assert.equal((await call(task, 'POST')).status, 200)
+  assert.equal((await (await call(base)).json()).jobs[0].state, 'queued')
+  assert.equal((await call(toggle, 'POST', { suspended: false })).status, 200)
   await until(async () => (await (await call(base)).json()).jobs[0].state === 'complete')
   assert.equal((await call(task, 'POST')).status, 200)
   assert.equal((await call(query, 'POST', { query: '' })).status, 400)

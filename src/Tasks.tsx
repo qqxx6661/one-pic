@@ -32,11 +32,9 @@ export function Tasks({ items, open, plugins, enabled, ocr }: Props) {
   const running = playing && demo < total && !ocr && ready
   function instructions() {
     if (ocr?.problem) return ocr.problem
+    if (ocr?.status?.suspended) return '后台识别已暂停。已有结果仍可搜索，恢复后会继续处理。'
     if (ocr && !ocr.status) return '正在读取进度…'
-    if (!ready)
-      return ocr
-        ? '启用画面文字后，就能搜索视频里的文字。'
-        : '请在插件中心开启视频分段和画面文字。'
+    if (!ready) return ocr ? '启用画面文字后，就能搜索视频里的文字。' : '请在插件中心开启视频分段和画面文字。'
     return ocr
       ? '选择视频开始识别，完成后可以按原文找到对应画面。'
       : '用示例视频体验暂停和继续，不会处理你的文件。'
@@ -83,7 +81,7 @@ export function Tasks({ items, open, plugins, enabled, ocr }: Props) {
               {running ? '暂停' : demo >= total ? '重新演示' : demo > 0 ? '继续处理' : '开始演示'}
             </button>
           )}
-          {!ready && (!ocr || ocr.status) && (
+          {(!ready || ocr?.status?.suspended) && (!ocr || ocr.status) && (
             <button className="soft" onClick={plugins}>
               查看插件
             </button>

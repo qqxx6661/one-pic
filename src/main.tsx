@@ -48,6 +48,7 @@ import {
   type Media,
   type Mode,
 } from './library'
+import { Folders, useFolders } from './Folders'
 import { Tasks } from './Tasks'
 import { Plugins, StorageNote, Switch } from './Tools'
 import { Viewer } from './Viewer'
@@ -177,7 +178,7 @@ function demoPage(): Page {
 function App() {
   const [page, setPage] = useState<Page>(demoPage)
   const [drawer, setDrawer] = useState(false)
-  const [sheet, setSheet] = useState<Sheet>(null)
+  const [sheet, setSheet] = useState<Sheet>(showcase && location.hash === '#folders' ? 'settings' : null)
   const [showDemo, setShowDemo] = useState(!disk && persisted('showDemo', true))
   const [personal, setPersonal] = useState<Media[]>([])
   const [favs, setFavs] = useState<string[]>(() => persisted('likes', disk ? [] : defaultFav))
@@ -203,6 +204,7 @@ function App() {
     setQ('')
     setAuth('login')
   }, [])
+  const store = useFolders(lock, toast)
   const ocr = useOcr(disk && auth === 'ready' && !busy, lock)
   const lookup = disk && page === '智能搜索' && flags.ocr && (mode === '全部' || mode === '文字')
   const matches = useTextHits(lookup ? ocr : undefined, q)
@@ -210,11 +212,17 @@ function App() {
     if (!showcase) return
     function followLink() {
       setFocus(null)
-      go(demoPage())
+      if (location.hash === '#folders') {
+        setDrawer(false)
+        setSheet('settings')
+      } else go(demoPage())
     }
     window.addEventListener('hashchange', followLink)
     return () => window.removeEventListener('hashchange', followLink)
   }, [])
+  useEffect(() => {
+    if (showcase && !sheet && location.hash === '#folders') history.replaceState(null, '', location.pathname)
+  }, [sheet])
   function toast(text: string) {
     clearTimeout(timer.current)
     setMessage(text)
@@ -233,9 +241,12 @@ function App() {
         return
       }
       if (!res.ok) throw new Error()
-      setPersonal(await res.json())
+      const list: Media[] = await res.json()
+      await store.refresh()
+      setPersonal(list)
       setFocus(null)
       setAuth('ready')
+      return true
     } catch {
       toast('暂时无法打开图库，请稍后重试')
       lock()
@@ -270,9 +281,10 @@ function App() {
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   })
-  const all = [...personal, ...(showDemo ? samples : [])].sort(
-    (a, b) => a.date.localeCompare(b.date) * (reverse ? 1 : -1),
-  )
+  const demoItems = showDemo ? store.samples(samples) : []
+  const hasFolders = store.folders.some((f) => f.mode)
+  const canWrite = store.folders.some((f) => f.mode === 'rw')
+  const all = [...personal, ...demoItems].sort((a, b) => a.date.localeCompare(b.date) * (reverse ? 1 : -1))
   const books = [...albums, ...(showDemo ? demoAlbums : [])]
   const current = books.find((x) => x.name === album)
   const visible = all.filter((item) =>
@@ -318,6 +330,7 @@ function App() {
     window.scrollTo(0, 0)
   }
   function open(item: Media, at = 0, order = visible) {
+    setMessage('')
     setFocus({ item, at, order })
   }
   function step(dir: number) {
@@ -372,8 +385,20 @@ function App() {
       setBusy(false)
     }
   }
+  async function changed(text: string) {
+    if (disk && !(await scan())) return
+    toast(showcase ? '演示 · ' + text : text)
+  }
   async function remove() {
-    if (!focus || focus.item.origin !== 'browser') return
+    if (focus?.item.writable) {
+      if (await store.remove(focus.item)) {
+        setSheet(null)
+        setFocus(null)
+        await changed('已移入回收站，可在图库设置中恢复')
+      }
+      return
+    }
+    if (showcase || !focus || focus.item.origin !== 'browser') return
     try {
       const id = focus.item.id
       syncLocal(await files(id))
@@ -479,11 +504,12 @@ function App() {
           {showcase ? (
             <button
               className="primary import"
+              disabled={!demoItems.some((item) => item.video)}
               onClick={() =>
                 open(
-                  samples.find((item) => item.video)!,
+                  demoItems.find((item) => item.video)!,
                   0,
-                  samples.filter((item) => item.video),
+                  demoItems.filter((item) => item.video),
                 )
               }
             >
@@ -536,7 +562,15 @@ function App() {
               <strong>{disk ? '私人图库' : showDemo ? '示例图库' : '本机图库'}</strong>
               <small>
                 <i />
-                {showcase ? '公开演示' : disk ? '只读模式' : '本地模式'}
+                {showcase
+                  ? '公开演示'
+                  : disk
+                    ? !hasFolders
+                      ? '添加目录'
+                      : canWrite
+                        ? '管理目录'
+                        : '只读模式'
+                    : '本地模式'}
               </small>
             </div>
             <Settings2 size={17} />
@@ -614,15 +648,31 @@ function App() {
                     ? '点击照片或视频上的爱心即可收藏。'
                     : album
                       ? '打开照片或视频，点击文件夹图标来添加。'
-                      : '导入本地媒体或在设置中开启示例图库。'}
+                      : disk
+                        ? hasFolders
+                          ? '检查目录中的文件，或重新扫描。'
+                          : '先选择一个目录，并设置原件的访问权限。'
+                        : '导入本地媒体或在设置中开启示例图库。'}
                 </p>
                 <button
                   className="soft"
                   onClick={() =>
-                    showcase || page !== '图库' ? go('图库') : disk ? scan() : setSheet('import')
+                    showcase || page !== '图库'
+                      ? go('图库')
+                      : disk
+                        ? hasFolders
+                          ? scan()
+                          : setSheet('settings')
+                        : setSheet('import')
                   }
                 >
-                  {showcase || page !== '图库' ? '浏览图库' : disk ? '重新扫描' : '导入文件'}
+                  {showcase || page !== '图库'
+                    ? '浏览图库'
+                    : disk
+                      ? hasFolders
+                        ? '重新扫描'
+                        : '添加目录'
+                      : '导入文件'}
                 </button>
               </div>
             )}
@@ -848,7 +898,7 @@ function App() {
               settings: '图库设置',
               import: '导入到浏览器',
               album: focus ? '添加到相册' : '新建相册',
-              delete: '移除导入副本',
+              delete: focus?.item.writable ? '移入回收站？' : '移除导入副本',
             }[sheet]
           }
           close={() => setSheet(null)}
@@ -857,13 +907,14 @@ function App() {
             <div className="note">
               <ShieldCheck size={19} />
               <span>
-                公开演示仅含合成素材和预设结果，不连接私人图库。收藏、相册和插件开关仅在当前页面生效，刷新后重置。
+                公开演示仅含合成素材和预设结果，不连接私人图库。目录权限和回收站操作仅作演示，刷新后重置。
               </span>
             </div>
           )}
+          {sheet === 'settings' && (showcase || disk) && <Folders store={store} changed={changed} />}
           {sheet === 'settings' && !showcase && (
             <>
-              <StorageNote disk={disk} />
+              {!disk && <StorageNote disk={false} />}
               {!disk && (
                 <div className="lineRow">
                   <div>
@@ -955,7 +1006,27 @@ function App() {
               </form>
             </>
           )}
-          {!showcase && sheet === 'delete' && (
+          {sheet === 'delete' && focus?.item.writable && (
+            <>
+              <div className="note">
+                {focus.item.folder} / {focus.item.relativeName ?? focus.item.title}
+              </div>
+              <p>
+                {showcase
+                  ? '只影响本次演示，刷新后重置。'
+                  : '原件将从目录移入回收站，其他应用将无法从原位置读取。已识别的文字和处理进度会清除。'}
+              </p>
+              <div className="folderButtons">
+                <button className="soft" disabled={store.saving} onClick={() => setSheet(null)}>
+                  取消
+                </button>
+                <button className="soft danger" disabled={store.saving} onClick={remove}>
+                  确认移入回收站
+                </button>
+              </div>
+            </>
+          )}
+          {!showcase && sheet === 'delete' && focus?.item.origin === 'browser' && (
             <>
               <p>将从本浏览器移除「{focus?.item.title}」及相关收藏和相册记录，原文件不受影响。</p>
               <button className="soft danger" onClick={remove}>
