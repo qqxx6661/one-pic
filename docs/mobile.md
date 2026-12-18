@@ -5,8 +5,8 @@
 ## 实现顺序
 
 1. **私网访问与认证**。先实现可信 HTTPS 入口、一次性配对、按设备发放凭据与单独撤销。维持本机默认值。NAS 路径、插件密钥、GPU 凭据不交给手机。公网 Pages 不作为私人图库入口。
-2. **只读客户端**。优先复用 TypeScript 数据类型和客户端逻辑，评估 React Native。Android 用 Media3，iOS 用 AVPlayer 验证 Range 播放、横竖屏、耳机中断和按毫秒定位。仅在 NAS 上保存 OCR、语义向量和摘要，手机按需请求命中与小图。NAS 0.4 已提供小图与分页接口。还需真机验证长列表的内存回收和弱网重试。
-3. **用户选择的照片与视频**。先使用系统选择器进行前台上传，校验后去重，保留原件。后续再单独开启备份，处理系统权限收缩、断网与断点续传。Android 用 WorkManager，iOS 用后台 URLSession 配合系统允许的调度机会。iOS 不承诺常驻或即时备份。仅 Wi-Fi、仅充电与暂停均应可选。
+2. **只读客户端**。优先复用 TypeScript 数据类型和客户端逻辑，评估 React Native。Android 用 Media3，iOS 用 AVPlayer 验证 Range 播放、横竖屏、耳机中断和按毫秒定位。仅在 NAS 上保存 OCR、语义向量和摘要，手机按需请求命中与小图。NAS 0.5 已提供小图、分页、HEIC 浏览和实况播放接口。还需真机验证长列表的内存回收和弱网重试。
+3. **用户选择的照片与视频**。在 iOS 上需保留实况照片的原图与配对视频资源，避免转码时丢弃配对标识。先使用系统选择器进行前台上传，校验后去重，保留原件。后续再单独开启备份，处理系统权限收缩、断网与断点续传。Android 用 WorkManager，iOS 用后台 URLSession 配合系统允许的调度机会。iOS 不承诺常驻或即时备份。仅 Wi-Fi、仅充电与暂停均应可选。
 4. **设备安全**。Android 用 Keystore 保护加密密钥，iOS 用 Keychain 保存凭据。设备锁定、退出或被撤销时清除本机派生缓存。将搜索原文和媒体地址排除在诊断日志外。
 
 ## 当前可复用的接口
@@ -15,7 +15,7 @@
 
 | 方法和路径 | 返回值或效果 |
 | --- | --- |
-| HEAD /api/media | 验证清单或重新扫描，不返回清单正文，响应头 X-OnePic-Videos 提供视频总数 |
+| HEAD /api/media | 验证清单或重新扫描，不返回清单正文，X-OnePic-Videos 提供独立视频总数，X-OnePic-Scan 返回最近一次扫描的 JSON 统计 |
 | POST /api/v1/media/query | 读取筛选后的一页媒体。返回 items、total、videos 和 nextCursor |
 | GET /api/v1/folders | 已授权的目录名称、权限上限、已选模式与回收项 |
 | POST /api/v1/folders/{id} | 用 previous 和 mode 设置 ro 或 rw，开启读写需显式 confirmWrite |
@@ -29,6 +29,8 @@
 | POST /api/v1/search/ocr | 按原文子串查找，响应包含 hits 和 nextOffset |
 | GET /api/v1/ocr/{id}/{atMs}.jpg | 读取受会话保护的命中缩略图 |
 | GET /api/v1/previews/{id}/{version}.jpg | 按目录返回的 poster 取小图。视频可从 X-OnePic-Duration 读取秒数。暂停且未缓存时为 204，解码失败为 422，队列繁忙为 503。列表不得自动改读原片 |
+| GET /api/v1/display/{id}/{version}.jpg | 按 display 加载 HEIC/HEIF 浏览版。下载仍用 url |
+| GET /api/v1/motion/{id}/{version}.mp4 | 用户点播放后，优先读 live.url，原片无法播放时再请求 live.fallback。用视频 ID 和版本。兼容版最长 6 秒 |
 | GET /api/v1/previews | 读取预览数、缓存文件字节数、磁盘上限、暂停状态与队列长度 |
 | POST /api/v1/previews | action 取 pause、resume 或 clear。清空另需布尔值 confirm 为 true |
 | GET /api/file/{id} | 按需读取原件，支持单个 HTTP 字节范围 |
