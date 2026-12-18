@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { key, mountStore, version, inside, prepareState } from './mounts.mjs'
 import { constants } from 'node:fs'
@@ -21,11 +22,16 @@ const types = new Map(
 )
 const localDate = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
 
-export async function library(directory, database, recognizer) {
+export async function library(directory, database, recognizer, scanDelayMs = 0) {
+  if (!Number.isInteger(scanDelayMs) || scanDelayMs < 0 || scanDelayMs > 5000)
+    throw Error('Expected ONEPIC_SCAN_DELAY_MS between 0 and 5000')
   const configs = typeof directory === 'string' ? [{ path: directory, legacy: true }] : directory
   prepareState(configs, database)
   const db = new DatabaseSync(database)
   db.exec(`PRAGMA journal_mode=WAL;
+    PRAGMA cache_size=-4096;
+    PRAGMA temp_store=FILE;
+    PRAGMA temp.cache_size=-2048;
     CREATE TABLE IF NOT EXISTS media(
       id TEXT PRIMARY KEY, path TEXT NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL,
       bytes INTEGER NOT NULL, modified REAL NOT NULL, date TEXT NOT NULL
@@ -41,9 +47,18 @@ export async function library(directory, database, recognizer) {
   for (const name of ['mount', 'version'])
     if (!fields.some((field) => field.name === name))
       db.exec('ALTER TABLE media ADD COLUMN ' + name + ' TEXT')
-  const put = db.prepare('INSERT INTO media VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+  // Stage the walk separately. A failed scan must not replace a good catalog,
+  // and asynchronous filesystem calls must not hold a transaction over OCR writes.
+  db.exec(`CREATE INDEX IF NOT EXISTS media_order ON media(-modified,name,id);
+    CREATE TEMP TABLE staging AS SELECT * FROM media WHERE 0;
+    CREATE UNIQUE INDEX temp.staging_ids ON staging(id)`)
+  const put = db.prepare('INSERT INTO staging VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
   const get = db.prepare('SELECT * FROM media WHERE id=?')
-  const all = db.prepare('SELECT * FROM media ORDER BY modified DESC,name')
+  const order = ' ORDER BY -modified,name,id LIMIT 128'
+  const first = db.prepare('SELECT * FROM media' + order)
+  const next = db.prepare('SELECT * FROM media WHERE (-modified,name,id) > (?,?,?)' + order)
+  let ready = false
+  let revision = 0
   // Resolve each path again when serving a file. Never accept a user-supplied path.
   async function access(root, path) {
     if ((await realpath(path)) !== path || !inside(root.path, path)) throw Error('Outside library')
@@ -59,10 +74,25 @@ export async function library(directory, database, recognizer) {
   }
   async function scan() {
     const entries = []
+    let walked = 0
+    function flush() {
+      db.exec('BEGIN')
+      try {
+        for (const row of entries) put.run(...row)
+        db.exec('COMMIT')
+        entries.length = 0
+      } catch (error) {
+        db.exec('ROLLBACK')
+        throw error
+      }
+    }
     async function visit(root, folder) {
       if ((await realpath(folder)) !== folder) throw Error('Directory changed')
       for await (const dirent of await opendir(folder)) {
+        if (scanDelayMs && ++walked % 64 === 0) await sleep(scanDelayMs)
         if (dirent.isSymbolicLink() || dirent.name.startsWith('.')) continue
+        // QTS can expose recycle bins and snapshots inside a shared folder.
+        if (dirent.isDirectory() && ['@Recycle', '@Recently-Snapshot'].includes(dirent.name)) continue
         const path = join(folder, dirent.name)
         if (dirent.isDirectory()) {
           await visit(root, path)
@@ -83,51 +113,80 @@ export async function library(directory, database, recognizer) {
           root.id,
           stamp,
         ])
+        if (entries.length >= 128) flush()
       }
     }
+    db.exec('DELETE FROM staging')
     for (const root of mounts.roots) {
       if (!root.mode) continue
       mounts.verify(root)
       await visit(root, root.path)
-      mounts.verify(root)
     }
+    if (entries.length) flush()
+    for (const root of mounts.roots) if (root.mode) mounts.verify(root)
     mounts.reconcile()
     db.exec('BEGIN IMMEDIATE')
     try {
-      const previous = db.prepare('SELECT version FROM media WHERE id=?')
-      const invalidate = db.prepare('DELETE FROM ocr_jobs WHERE id=?')
-      for (const row of entries) {
-        const old = previous.get(row[0])?.version
-        if (old && old !== row[8]) invalidate.run(row[0])
-      }
-      db.exec('DELETE FROM media')
-      for (const row of entries) put.run(...row)
-      db.exec('COMMIT')
+      db.exec(`
+        DELETE FROM ocr_jobs WHERE id IN (
+          SELECT m.id FROM media m JOIN staging s ON m.id=s.id WHERE m.version IS NOT s.version
+        );
+        DELETE FROM media WHERE id NOT IN (SELECT id FROM staging);
+        INSERT OR REPLACE INTO media SELECT s.* FROM staging s LEFT JOIN media m ON m.id=s.id
+          WHERE m.id IS NULL OR m.version IS NOT s.version OR m.mount IS NOT s.mount OR m.date IS NOT s.date;
+        DELETE FROM staging;
+        COMMIT`)
     } catch (error) {
       db.exec('ROLLBACK')
       throw error
     }
+    revision++
     ocr.reconcile()
-    return all.all().map(({ id, name, type, date, bytes, path, mount, version }) => {
-      const root = mounts.roots.find((r) => r.id === mount)
-      const url = '/api/file/' + id,
-        video = type.startsWith('video/')
-      return {
-        id,
-        title: name,
-        origin: 'disk',
-        date,
-        bytes,
-        video,
-        url,
-        poster: video ? undefined : url,
-        folder: root.name,
-        relativeName: relative(root.path, path),
-        version,
-        writable: root.mode === 'rw',
-      }
-    })
+    ready = true
   }
+
+  function present({ id, name, type, date, bytes, path, mount, version }) {
+    const root = mounts.roots.find((r) => r.id === mount)
+    const url = '/api/file/' + id
+    const video = type.startsWith('video/')
+    return {
+      id,
+      title: name,
+      origin: 'disk',
+      date,
+      bytes,
+      video,
+      url,
+      poster: video ? undefined : url,
+      folder: root.name,
+      relativeName: relative(root.path, path),
+      version,
+      writable: root.mode === 'rw',
+    }
+  }
+  // Use a stable cursor and release each SQLite statement before yielding to a
+  // slow reader. Never silently combine two revisions in a single response.
+  function* batches() {
+    const snapshot = revision
+    let cursor
+    for (;;) {
+      if (snapshot !== revision) throw Error('Catalog changed during transfer')
+      const page = cursor ? next.all(...cursor) : first.all()
+      if (!page.length) return
+      const last = page.at(-1)
+      cursor = [-last.modified, last.name, last.id]
+      yield page.map(present)
+    }
+  }
+  function* json() {
+    let prefix = '['
+    for (const page of batches()) {
+      yield prefix + page.map((row) => JSON.stringify(row)).join(',')
+      prefix = ','
+    }
+    yield prefix === '[' ? '[]' : ']'
+  }
+  const list = () => Array.from(batches()).flat()
   async function openMedia(id) {
     const row = get.get(id)
     if (!row) return null
@@ -153,16 +212,39 @@ export async function library(directory, database, recognizer) {
     tail = result.catch(() => {})
     return result
   }
+  let preparing
+  function prepare(cached = false) {
+    if (cached && ready)
+      return exclusive(async () => {
+        if (!ready) return scan()
+        for (const root of mounts.roots) if (root.mode) mounts.verify(root)
+      })
+    if (!preparing) {
+      preparing = exclusive(scan).finally(() => {
+        preparing = undefined
+      })
+    }
+    return preparing
+  }
   return {
     ocr,
     open: openMedia,
-    scan: () => exclusive(scan),
+    prepare,
+    json,
+    scan: () =>
+      exclusive(async () => {
+        await scan()
+        return list()
+      }),
     folders: mounts.status,
-    mount: (id, data) =>
+    mount: (id, data, includeList = true) =>
       exclusive(async () => {
         const undo = mounts.setMode(id, data)
+        ready = false
+        revision++
         try {
-          return await scan()
+          await scan()
+          if (includeList) return list()
         } catch (err) {
           // Never reopen a write permission that the user just revoked.
           if (data.mode === 'rw' || data.previous === null) undo()
@@ -175,6 +257,8 @@ export async function library(directory, database, recognizer) {
         const trashing = action === 'trash'
         const row = trashing ? get.get(id) : db.prepare('SELECT * FROM trash WHERE id=?').get(id)
         mounts.modify(row, action, data)
+        revision++
+        if (action === 'restore') ready = false
         if (trashing) {
           db.prepare('DELETE FROM media WHERE id=?').run(id)
           ocr.reconcile()

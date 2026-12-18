@@ -24,15 +24,32 @@ async function readJson(req) {
   }
 }
 
-export async function createApp({ directory, mounts, password, database, recognizer }) {
+// Never infer a trusted public origin from Host or X-Forwarded-*.
+function parseOrigin(value) {
+  const url = new URL(value)
+  if (
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.origin !== value ||
+    !/^[a-z0-9.-]+$/.test(url.hostname) ||
+    url.hostname === '0.0.0.0'
+  )
+    throw Error('Set ONEPIC_ORIGIN to a single exact http(s) origin without a path or trailing slash')
+  return url
+}
+
+export async function createApp({ directory, mounts, password, database, recognizer, origin, scanDelayMs }) {
+  const external = origin === undefined ? null : parseOrigin(origin)
+  const cookieFlags =
+    '; Path=/; HttpOnly; SameSite=Strict' + (external?.protocol === 'https:' ? '; Secure' : '')
   if (mounts !== undefined) {
     if (directory || !Array.isArray(mounts)) throw Error('Configure one media source list')
     directory = mounts.map(({ path, name, allowWrite }) => ({ path, name, allowWrite }))
   }
+  if (external && !directory) throw Error('Network access requires a private directory')
   if (directory && (!password || password.length < 12))
     throw Error('Set ONEPIC_PASSWORD to at least 12 characters before opening a private directory.')
   const index = await readFile(join(dist, 'index.html'), 'utf8')
-  const catalog = directory ? await library(directory, database, recognizer) : null
+  const catalog = directory ? await library(directory, database, recognizer, scanDelayMs) : null
   const tokens = new Map()
   const failed = []
   const html = catalog ? index.replace('<head>', '<head><meta name="disk" content="on">') : index
@@ -48,10 +65,13 @@ export async function createApp({ directory, mounts, password, database, recogni
       res.writeHead(code, { 'Content-Type': type })
       res.end(body)
     }
-    if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host ?? '')) return send(403)
-    if (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host) return send(403)
     const path = req.url.split('?')[0]
     const read = req.method === 'GET' || req.method === 'HEAD'
+    const host = req.headers.host ?? ''
+    const loopback = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)
+    if (read && path === '/healthz' && loopback) return send(200, 'ok')
+    if (external ? host !== external.host : !loopback) return send(403)
+    if (req.headers.origin && req.headers.origin !== (external?.origin ?? 'http://' + host)) return send(403)
     if (read && path === '/') return send(200, html, 'text/html; charset=utf-8')
     const type = { js: 'text/javascript', css: 'text/css', webp: 'image/webp', mp4: 'video/mp4' }[
       path.split('.').pop()
@@ -90,13 +110,13 @@ export async function createApp({ directory, mounts, password, database, recogni
       }
       const fresh = randomBytes(32).toString('hex')
       tokens.set(fresh, now + 8 * 3600000)
-      res.setHeader('Set-Cookie', 'onepic=' + fresh + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800')
+      res.setHeader('Set-Cookie', 'onepic=' + fresh + cookieFlags + '; Max-Age=28800')
       return send(204)
     }
     if (!token || !tokens.has(token)) return send(401)
     if (req.method === 'POST' && path === '/api/logout') {
       tokens.delete(token)
-      res.setHeader('Set-Cookie', 'onepic=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0')
+      res.setHeader('Set-Cookie', 'onepic=' + cookieFlags + '; Max-Age=0')
       return send(204)
     }
     if (path.startsWith('/api/v1/')) {
@@ -112,7 +132,7 @@ export async function createApp({ directory, mounts, password, database, recogni
         const { data, error } = await readJson(req)
         if (error) return send(error)
         try {
-          if (folder) await catalog.mount(folder[1], data)
+          if (folder) await catalog.mount(folder[1], data, false)
           else if (trash) await catalog.modify(trash[1], 'trash', data)
           else await catalog.modify(bin[1], bin[2], data)
           return send(204)
@@ -156,8 +176,11 @@ export async function createApp({ directory, mounts, password, database, recogni
     }
     if (!read) return send(405)
     if (path === '/api/media') {
-      const rows = await catalog.scan()
-      return send(200, JSON.stringify(rows), 'application/json')
+      const cached = req.headers['x-onepic-catalog'] === 'cached'
+      await catalog.prepare(cached)
+      res.setHeader('Content-Type', 'application/json')
+      if (req.method === 'HEAD') return res.end()
+      return pipeline(catalog.json(), res)
     }
     if (!/^\/api\/file\/[a-f0-9]{64}$/.test(path)) return send(404)
     const file = await catalog.open(path.slice(10)).catch(() => null)
@@ -199,15 +222,29 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const directory = process.env.ONEPIC_MEDIA
   const mounts = process.env.ONEPIC_MOUNTS ? JSON.parse(process.env.ONEPIC_MOUNTS) : undefined
   const state = process.env.ONEPIC_DATA || '.onepic'
+  const origin = process.env.ONEPIC_ORIGIN
+  if (process.argv.includes('--nas') && (!origin || process.getuid?.() === 0))
+    throw Error('NAS mode requires ONEPIC_ORIGIN and a non-root user')
+  let password = process.env.ONEPIC_PASSWORD
+  if (process.env.ONEPIC_PASSWORD_FILE) {
+    if (password !== undefined) throw Error('Configure only one password source')
+    password = (await readFile(process.env.ONEPIC_PASSWORD_FILE, 'utf8')).replace(/\r?\n$/, '')
+    if (/[\r\n\0]/.test(password) || password.length > 512) throw Error('Invalid ONEPIC_PASSWORD_FILE')
+  }
   const app = await createApp({
     directory,
+    origin,
+    scanDelayMs: Number(process.env.ONEPIC_SCAN_DELAY_MS ?? 0),
     mounts,
-    password: process.env.ONEPIC_PASSWORD,
+    password,
     database: join(state, 'library.sqlite'),
     recognizer: process.env.ONEPIC_OCR_PYTHON ? rapidOCR(process.env.ONEPIC_OCR_PYTHON) : undefined,
   })
+  process.once('SIGTERM', () => app.close())
   const port = Number(process.env.PORT || 4173)
-  app.listen(port, '127.0.0.1', () =>
-    console.log(`One Pic · ${directory || mounts ? '私人图库' : '示例模式'} · http://127.0.0.1:${port}`),
+  app.listen(port, origin ? '0.0.0.0' : '127.0.0.1', () =>
+    console.log(
+      `One Pic · ${directory || mounts ? '私人图库' : '示例模式'} · ${origin || 'http://127.0.0.1:' + port}`,
+    ),
   )
 }

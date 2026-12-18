@@ -1848,3 +1848,8 @@ main {
 .experiment .reportClip + strong {
   font-weight: 400;
 }
+
+.soft.showMore {
+  display: flex;
+  margin: 24px auto;
+}

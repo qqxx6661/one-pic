@@ -76,11 +76,15 @@ function ProcessingPlugins({ ocr, items }: { ocr?: Ocr; items?: Media[] }) {
               </div>
             )}
             {!ocr.status?.engine && (
-              <p>安装 FFmpeg 和 RapidOCR 后，设置 ONEPIC_OCR_PYTHON 并重启图库服务。</p>
+              <p>
+                {import.meta.env.MODE === 'nas'
+                  ? '当前为轻量安装，未包含文字识别模型。原片可正常浏览和播放。'
+                  : '安装 FFmpeg 和 RapidOCR 后，设置 ONEPIC_OCR_PYTHON 并重启图库服务。'}
+              </p>
             )}
           </details>
         )}
-        <Colab items={items} />
+        {import.meta.env.MODE !== 'nas' && <Colab items={items} />}
       </div>
     </>
   )

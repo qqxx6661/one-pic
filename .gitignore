@@ -13,3 +13,9 @@ __pycache__/
 *.pyc
 onepic-report*.json
 .ipynb_checkpoints/
+
+# Local NAS configuration and private state
+/password.txt
+/data/
+/photos/
+/compose.override.yaml

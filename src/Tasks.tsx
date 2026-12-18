@@ -34,6 +34,8 @@ export function Tasks({ items, open, plugins, enabled, ocr }: Props) {
     if (ocr?.problem) return ocr.problem
     if (ocr?.status?.suspended) return '后台识别已暂停。已有结果仍可搜索，恢复后会继续处理。'
     if (ocr && !ocr.status) return '正在读取进度…'
+    if (import.meta.env.MODE === 'nas' && ocr && !ocr.status?.engine)
+      return '轻量安装未包含文字识别模型，不会在后台分析视频。'
     if (!ready) return ocr ? '启用画面文字后，就能搜索视频里的文字。' : '请在插件中心开启视频分段和画面文字。'
     return ocr
       ? '选择视频开始识别，完成后可以按原文找到对应画面。'
@@ -99,7 +101,7 @@ export function Tasks({ items, open, plugins, enabled, ocr }: Props) {
           </>
         )}
       </div>
-      {total === 0 ? (
+      {import.meta.env.MODE === 'nas' && ocr && !ocr.status?.engine ? null : total === 0 ? (
         <p className="emptyLine">{ocr ? '图库里还没有视频。' : '开启示例图库后，可体验视频处理。'}</p>
       ) : (
         <>

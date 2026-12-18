@@ -112,6 +112,26 @@ function Tile({
   open: () => void
   like: () => void
 }) {
+  const preview = useRef<HTMLVideoElement>(null)
+  useEffect(() => {
+    const video = preview.current
+    if (!video) return
+    const load = () => {
+      video.src = item.url + '#t=0.1'
+    }
+    if (!('IntersectionObserver' in window)) return load()
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          load()
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '160px' },
+    )
+    observer.observe(video)
+    return () => observer.disconnect()
+  }, [item.url, item.version])
   const [duration, setDuration] = useState(item.seconds)
   const [broken, setBroken] = useState(false)
   return (
@@ -124,7 +144,7 @@ function Tile({
         ) : (
           <video
             preload="metadata"
-            src={item.url + '#t=0.1'}
+            ref={preview}
             muted
             playsInline
             onError={() => setBroken(true)}
@@ -232,10 +252,12 @@ function App() {
     if (showcase) return
     if (!save(storeKey(name), val)) toast('浏览器不允许持久保存设置')
   }
-  async function scan() {
+  async function scan(refresh = false) {
     setBusy(true)
     try {
-      const res = await fetch('/api/media')
+      const res = await fetch('/api/media', {
+        headers: refresh ? {} : { 'X-OnePic-Catalog': 'cached' },
+      })
       if (res.status === 401) {
         lock()
         return
@@ -309,6 +331,17 @@ function App() {
         })
     }
   }
+  const [shown, setShown] = useState(120)
+  useEffect(() => {
+    setShown(120)
+  }, [page, album, reverse, q, mode, personal])
+  const more = (count: number) =>
+    disk &&
+    count > shown && (
+      <button className="soft showMore" onClick={() => setShown((n) => n + 120)}>
+        显示更多（还有 {count - shown} 项）
+      </button>
+    )
   const hitOrder = [...new Set(hits.map((hit) => hit.item))]
   const totalVideo = visible.filter((m) => m.video).length
   function go(next: Page) {
@@ -449,9 +482,11 @@ function App() {
           <Brand />
           {auth === 'login' ? (
             <>
-              <h2>解锁本机图库</h2>
+              <h2>解锁私人图库</h2>
               <input autoFocus type="password" name="password" required placeholder="图库密码" />
-              <button className="primary">进入图库</button>
+              <button className="primary" disabled={busy}>
+                {busy ? '正在读取目录…' : '进入图库'}
+              </button>
             </>
           ) : (
             <p>正在读取目录…</p>
@@ -524,9 +559,9 @@ function App() {
               <span>播放示例</span>
             </button>
           ) : disk ? (
-            <button className="primary import" disabled={busy} onClick={scan}>
+            <button className="primary import" disabled={busy} onClick={() => scan(true)}>
               <RefreshCw size={18} />
-              <span>重新扫描</span>
+              <span>{busy ? '正在扫描…' : '重新扫描'}</span>
             </button>
           ) : (
             <button className="primary import" onClick={() => setSheet('import')} title="导入">
@@ -668,7 +703,7 @@ function App() {
                       ? go('图库')
                       : disk
                         ? hasFolders
-                          ? scan()
+                          ? scan(true)
                           : setSheet('settings')
                         : setSheet('import')
                   }
@@ -683,7 +718,7 @@ function App() {
                 </button>
               </div>
             )}
-            {group(visible).map(([date, items]) => {
+            {group(disk ? visible.slice(0, shown) : visible).map(([date, items]) => {
               const p = parts(date),
                 where = items.every((m) => m.location === items[0].location) ? items[0].location : null
               return (
@@ -721,6 +756,7 @@ function App() {
                 </section>
               )
             })}
+            {more(visible.length)}
           </>
         )}
         {bookList && (
@@ -823,7 +859,7 @@ function App() {
               </div>
             )}
             <div className="results">
-              {hits.map(({ item, scene, channel }) => (
+              {(disk ? hits.slice(0, shown) : hits).map(({ item, scene, channel }) => (
                 <button
                   key={item.id + '-' + scene?.at}
                   className="result"
@@ -849,6 +885,7 @@ function App() {
                 </button>
               ))}
             </div>
+            {more(hits.length)}
             {lookup && matches.more}
           </section>
         )}
@@ -935,8 +972,10 @@ function App() {
               <div className="lineRow">
                 <ShieldCheck size={20} />
                 <div>
-                  <h3>仅本机处理</h3>
-                  <p>照片和视频不会发送到其他设备</p>
+                  <h3>{disk ? '私人图库' : '仅本机处理'}</h3>
+                  <p>
+                    {disk ? '浏览时从图库读取原件。识别任务不会发送到云端。' : '照片和视频不会发送到其他设备'}
+                  </p>
                 </div>
               </div>
               {disk && (
