@@ -41,6 +41,7 @@ import {
   samples,
   save,
   search,
+  showcase,
   time,
   type Album,
   type Features,
@@ -62,7 +63,7 @@ const nav = [
 ] as const
 type Page = (typeof nav)[number][0]
 type Sheet = 'settings' | 'import' | 'album' | 'delete' | null
-const disk = !!document.querySelector('meta[name="disk"]')
+const disk = !showcase && !!document.querySelector('meta[name="disk"]')
 const scope = disk ? 'disk-' : 'demo-'
 const defaultFav = ['s4', 's6', 's11', 's16']
 const demoAlbums = [
@@ -71,7 +72,7 @@ const demoAlbums = [
 ]
 const storeKey = (name: string) => scope + name
 function persisted<T>(name: string, init: T) {
-  return read<T>(storeKey(name), init)
+  return showcase ? init : read<T>(storeKey(name), init)
 }
 function group(items: Media[]) {
   const m = new Map<string, Media[]>()
@@ -194,6 +195,7 @@ function App() {
     timer.current = window.setTimeout(() => setMessage(''), 3000)
   }
   function persist(name: string, val: unknown) {
+    if (showcase) return
     if (!save(storeKey(name), val)) toast('浏览器不允许持久保存设置')
   }
   async function scan() {
@@ -215,6 +217,7 @@ function App() {
     }
   }
   useEffect(() => {
+    if (showcase) return
     if (disk) void scan()
     else
       files()
@@ -345,7 +348,7 @@ function App() {
       {message}
     </div>
   )
-  if (auth !== 'ready')
+  if (!showcase && auth !== 'ready')
     return (
       <div className="login">
         {banner}
@@ -428,7 +431,21 @@ function App() {
           )}
         </form>
         <div className="headerActions">
-          {disk ? (
+          {showcase ? (
+            <button
+              className="primary import"
+              onClick={() =>
+                open(
+                  samples.find((item) => item.video)!,
+                  0,
+                  samples.filter((item) => item.video),
+                )
+              }
+            >
+              <Play size={18} />
+              <span>播放示例</span>
+            </button>
+          ) : disk ? (
             <button className="primary import" disabled={busy} onClick={scan}>
               <RefreshCw size={18} />
               <span>重新扫描</span>
@@ -474,7 +491,7 @@ function App() {
               <strong>{disk ? '只读目录' : showDemo ? '示例图库' : '本机图库'}</strong>
               <small>
                 <i />
-                {disk ? '本机服务' : '本地模式'}
+                {showcase ? '公开演示' : disk ? '本机服务' : '本地模式'}
               </small>
             </div>
             <Settings2 size={17} />
@@ -556,9 +573,11 @@ function App() {
                 </p>
                 <button
                   className="soft"
-                  onClick={() => (page !== '图库' ? go('图库') : disk ? scan() : setSheet('import'))}
+                  onClick={() =>
+                    showcase || page !== '图库' ? go('图库') : disk ? scan() : setSheet('import')
+                  }
                 >
-                  {page !== '图库' ? '浏览图库' : disk ? '重新扫描' : '导入文件'}
+                  {showcase || page !== '图库' ? '浏览图库' : disk ? '重新扫描' : '导入文件'}
                 </button>
               </div>
             )}
@@ -766,7 +785,15 @@ function App() {
           }
           close={() => setSheet(null)}
         >
-          {sheet === 'settings' && (
+          {sheet === 'settings' && showcase && (
+            <div className="note">
+              <ShieldCheck size={19} />
+              <span>
+                公开演示仅含合成素材和预设索引，不连接私人图库。收藏、相册和插件开关仅在当前页面生效，刷新后重置。
+              </span>
+            </div>
+          )}
+          {sheet === 'settings' && !showcase && (
             <>
               <StorageNote disk={disk} />
               {!disk && (
@@ -798,7 +825,7 @@ function App() {
               )}
             </>
           )}
-          {sheet === 'import' && (
+          {!showcase && sheet === 'import' && (
             <>
               <StorageNote disk={false} />
               <label
@@ -860,7 +887,7 @@ function App() {
               </form>
             </>
           )}
-          {sheet === 'delete' && (
+          {!showcase && sheet === 'delete' && (
             <>
               <p>将从本浏览器移除「{focus?.item.title}」及相关收藏和相册记录，原文件不受影响。</p>
               <button className="soft danger" onClick={remove}>

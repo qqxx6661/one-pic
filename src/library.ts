@@ -27,8 +27,10 @@ declare global {
     onePicSamples?: Record<string, string>
   }
 }
-const asset = (name: string) => globalThis.window?.onePicSamples?.[name] ?? '/demo/' + name
-const poster = (i: number) => asset(i + '.webp')
+export const showcase = import.meta.env?.MODE === 'showcase'
+const asset = (name: string) =>
+  showcase ? './demo/' + name : (globalThis.window?.onePicSamples?.[name] ?? '/demo/' + name)
+const poster = (i: number) => (showcase ? './thumbs/' + i + '.webp' : asset(i + '.webp'))
 
 const pictures = [
   ['开往海边的电车', '夏天 铁路 绿色列车 江之电 道口 蓝天 海边 火车'],
@@ -97,7 +99,7 @@ export const samples: Media[] = [0, 1, 2, 4, 3, 5, 6, 7, 8, 9, 12, 11, 10, 14, 1
     tags: pictures[i][1],
     video: !!clip,
     poster: poster(i),
-    url: clip ? asset(i + '.mp4') : poster(i),
+    url: asset(i + (clip ? '.mp4' : '.webp')),
     location: i < 9 ? '日本 · 镰仓' : '意大利 · 多洛米蒂',
     date: i < 9 ? '2026-06-14' : '2026-06-08',
     seconds: clip ? 16 : undefined,
