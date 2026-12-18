@@ -16,7 +16,7 @@ import {
   ZoomOut,
 } from 'lucide-react'
 import { time, type Features, type Media } from './library'
-import { VideoText, type Ocr } from './Ocr'
+import { MediaText, type Ocr } from './Ocr'
 
 function LiveClip({ clip }: { clip: NonNullable<Media['live']> }) {
   const [compat, setCompat] = useState(false)
@@ -267,7 +267,9 @@ export function Viewer({
               {item.origin === 'browser' && ' · 未分析'}
             </p>
           )}
-          {ocr && item.video && <VideoText item={item} ocr={ocr} jump={jump} pos={pos} enabled={flags.ocr} />}
+          {ocr && (item.video || ocr.status?.photos) && (
+            <MediaText item={item} ocr={ocr} jump={jump} pos={pos} enabled={flags.ocr} />
+          )}
           {flags.summary && scenes && item.summary && (
             <div className="summary">
               <strong>

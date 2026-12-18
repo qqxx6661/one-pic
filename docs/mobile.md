@@ -24,11 +24,12 @@
 | POST /api/v1/folders/{id} | 发送最新 revision、previous、mode 和 selection。每项原样使用 relative 和 token。mode 为 ro 或 rw，清空时传 null。缩小范围需 confirmRemove，开启读写需 confirmWrite。成功返回 204，409 时重新获取映射和目录 |
 | POST /api/v1/media/{id}/trash | 提交媒体 version 和 confirm 值 trash，移入回收站 |
 | POST /api/v1/trash/{id}/restore 或 purge | 提交与动作一致的 confirm，恢复或永久删除 |
+| POST /api/v1/plugins/ocr/install | 仅随镜像提供的插件支持。action 和 confirm 同为 install 或 uninstall。卸载保留进度，但停止识别及搜索 |
 | POST /api/v1/plugins/ocr | 用布尔值 suspended 暂停或恢复图库后台识别 |
-| GET /api/v1/ocr | 引擎标识、采样间隔 stepMs、任务列表，未配置时 engine 为空 |
-| POST /api/v1/ocr/{id} | 识别一个视频，或从断点继续。重复启动不创建第二份任务 |
+| GET /api/v1/ocr | bundled 标记可安装插件，photos 标记照片支持。未启用时 engine 为空。启用后返回采样间隔和任务 |
+| POST /api/v1/ocr/{id} | 识别一张照片或一段视频，或从断点继续。重复启动不创建第二份任务 |
 | POST /api/v1/ocr/{id}/pause | 暂停运行或等待中的任务 |
-| DELETE /api/v1/ocr/{id} | 清除任务和该视频的文字、预览图，保留原件 |
+| DELETE /api/v1/ocr/{id} | 清除任务和该项的文字、预览图，保留原件 |
 | POST /api/v1/search/ocr | 按原文子串查找，响应包含 hits 和 nextOffset |
 | GET /api/v1/ocr/{id}/{atMs}.jpg | 读取受会话保护的命中缩略图 |
 | GET /api/v1/previews/{id}/{version}.jpg | 按目录返回的 poster 取小图。视频可从 X-OnePic-Duration 读取秒数。暂停且未缓存时为 204，解码失败为 422，队列繁忙为 503。列表不得自动改读原片 |

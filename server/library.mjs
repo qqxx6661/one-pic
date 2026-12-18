@@ -352,6 +352,7 @@ export async function library(
     collections,
     page: (data) => pages.page(data, [revision, data?.collection ? collections.current() : 0]),
     totalVideos: pages.totalVideos,
+    counts: pages.counts,
     scanStats: () => lastScan,
     describe(id) {
       const row = get.get(id)

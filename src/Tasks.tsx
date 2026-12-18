@@ -10,20 +10,21 @@ type Props = {
   plugins: () => void
   enabled: boolean
   ocr?: Ocr
-  videoCount?: number
+  mediaCount?: number
   onFilter?: (filter: TaskFilter) => void
 }
 const filters = ['全部', '未完成', '已完成'] as const
 
 export type TaskFilter = (typeof filters)[number]
 
-export function Tasks({ items, open, plugins, enabled, ocr, videoCount, onFilter }: Props) {
+export function Tasks({ items, open, plugins, enabled, ocr, mediaCount, onFilter }: Props) {
   const [filter, setFilter] = useState<(typeof filters)[number]>('全部')
   const [demo, setDemo] = useState(0)
   const [playing, setPlaying] = useState(false)
   const jobs = new Map(ocr?.status?.jobs.map((job) => [job.id, job]))
+  const mixed = ocr?.status?.photos
   const ready = enabled && (!ocr || !!ocr.status?.engine)
-  const total = videoCount ?? items.length
+  const total = mediaCount ?? items.length
   const finished = ocr
     ? (ocr.status?.jobs.filter((job) => job.state === 'complete').length ?? 0)
     : Math.floor(demo)
@@ -40,10 +41,14 @@ export function Tasks({ items, open, plugins, enabled, ocr, videoCount, onFilter
     if (ocr?.status?.suspended) return '后台识别已暂停。已有结果仍可搜索，恢复后会继续处理。'
     if (ocr && !ocr.status) return '正在读取进度…'
     if (import.meta.env.MODE === 'nas' && ocr && !ocr.status?.engine)
-      return '轻量安装未包含文字识别模型，不会在后台分析视频。'
-    if (!ready) return ocr ? '启用画面文字后，就能搜索视频里的文字。' : '请在插件中心开启视频分段和画面文字。'
+      return ocr.status?.bundled
+        ? '先在插件中心安装「画面文字」，再选择要识别的照片或视频。'
+        : '尚未配置文字识别服务。'
+    if (!ready) return ocr ? '请在插件中心开启画面文字。' : '请在插件中心开启视频分段和画面文字。'
     return ocr
-      ? '选择视频开始识别，完成后可以按原文找到对应画面。'
+      ? mixed
+        ? '选择照片或视频开始识别，完成后可在智能搜索中查找文字。'
+        : '选择视频开始识别，完成后可以按原文找到对应画面。'
       : '用示例视频体验暂停和继续，不会处理你的文件。'
   }
   useEffect(() => {
@@ -70,7 +75,7 @@ export function Tasks({ items, open, plugins, enabled, ocr, videoCount, onFilter
             <ScanText size={24} />
           </div>
           <div>
-            <h2>识别视频文字</h2>
+            <h2>{mixed ? '识别画面文字' : '识别视频文字'}</h2>
             <p>{instructions()}</p>
           </div>
           {ready && total > 0 && !ocr && (
@@ -99,7 +104,7 @@ export function Tasks({ items, open, plugins, enabled, ocr, videoCount, onFilter
             <progress aria-label="文字识别进度" value={Math.min(total, progress)} max={total} />
             <div className="row">
               <small>
-                已完成 {finished} / {total} 个视频
+                已完成 {finished} / {total} {mixed ? '项' : '个视频'}
               </small>
               <strong>{Math.floor((100 * Math.min(total, progress)) / total)}%</strong>
             </div>
@@ -107,7 +112,13 @@ export function Tasks({ items, open, plugins, enabled, ocr, videoCount, onFilter
         )}
       </div>
       {import.meta.env.MODE === 'nas' && ocr && !ocr.status?.engine ? null : total === 0 ? (
-        <p className="emptyLine">{ocr ? '图库里还没有视频。' : '开启示例图库后，可体验视频处理。'}</p>
+        <p className="emptyLine">
+          {ocr
+            ? mixed
+              ? '图库里还没有照片或视频。'
+              : '图库里还没有视频。'
+            : '开启示例图库后，可体验视频处理。'}
+        </p>
       ) : (
         <>
           <div className="filters">
@@ -173,7 +184,7 @@ export function Tasks({ items, open, plugins, enabled, ocr, videoCount, onFilter
           })}
           {!visible.length && (
             <p className="emptyLine">
-              {filter === '已完成' ? '完成的视频会出现在这里。' : '所有视频均已处理。'}
+              {filter === '已完成' ? '完成的项目会出现在这里。' : '所有项目均已处理。'}
             </p>
           )}
         </>

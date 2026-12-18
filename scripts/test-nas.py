@@ -1,6 +1,7 @@
-"""Smoke test the local onepic:0.7-nas image. No NAS or private media required."""
+"""Smoke test the local onepic:0.8-nas image. No NAS or private media required."""
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
+import base64
 import json
 import os
 from pathlib import Path
@@ -32,7 +33,7 @@ def request(path, expected=200, *, cookie="", data=None, headers=None):
 
 def synthetic(size, *args):
     return subprocess.check_output([
-        "docker", "run", "--network", "none", "--rm", "--pull=never", "onepic:0.7-nas",
+        "docker", "run", "--network", "none", "--rm", "--pull=never", "onepic:0.8-nas",
         "ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=10",
         "-threads", "1", *args, "pipe:1",
     ])
@@ -69,7 +70,7 @@ def check(root):
     (photos / "clip.MOV").write_bytes(movie)
     for index in range(COUNT - len(targets)):
         (photos / f"sample-{index:05d}.jpg").touch()
-    env = dict(os.environ, ONEPIC_IP="127.0.0.1", ONEPIC_UID="1000", ONEPIC_GID="1000",
+    env = dict(os.environ, ONEPIC_IMAGE="onepic:0.8-nas", ONEPIC_IP="127.0.0.1", ONEPIC_UID="1000", ONEPIC_GID="1000",
                ONEPIC_SECRET=str(secret), ONEPIC_PHOTOS=str(photos), ONEPIC_STATE=str(data))
     cmd = ["docker", "compose", "--project-name", "onepic-test-" + secrets.token_hex(5),
            "--file", str(ROOT / "compose.yaml")]
@@ -208,7 +209,10 @@ def check(root):
         assert part == SAMPLE.read_bytes()[120:290]
         request("/api/v1/media/" + clip["id"] + "/trash", 403, cookie=cookie,
                 data={"version": clip["version"], "confirm": "trash"})
-        (photos / "later.jpg").touch()
+        # A photograph with the same Chinese text as the video at 8 s.
+        still = inside("sh", "-ec", "ffmpeg -loglevel error -ss 8 -i /photos/sample.mp4 "
+                       "-threads 1 -frames:v 1 -f image2pipe -c:v png pipe:1 | base64")
+        (photos / "later.png").write_bytes(base64.b64decode(still))
         start = time.monotonic()
         assert request(pages, cookie=cookie, data={})[1] == first_body
         warm = round(time.monotonic()-start, 4)
@@ -234,14 +238,45 @@ def check(root):
         visible = json.loads(request(pages, cookie=session, data=selected)[1])
         assert visible["total"] == 1 and visible["items"][0]["id"] == phone["id"]
         assert sorted(visible["items"][0]["collections"]) == sorted([album, "favorites"])
-        assert json.loads(request(pages, cookie=session, data={"collection": album})[1])["total"] == 2
+        mixed = json.loads(request(pages, cookie=session, data={"collection": album})[1])
+        assert mixed["total"] == 2 and mixed["videos"] == 1
+        assert {item["id"] for item in mixed["items"]} == {phone["id"], clip["id"]}
+
+        install = "/api/v1/plugins/ocr/install"
+        ocr = "/api/v1/ocr"
+        search = "/api/v1/search/ocr"
+        request(install, 401, data={"action": "install"})
+        request(install, 400, cookie=cookie, data={"action": "install"})
+        request(install, 403, cookie=cookie, data={"action": "install", "confirm": "install"},
+                headers={"Origin": "https://other.invalid"})
+
+        def configure(action):
+            return json.loads(request(install, cookie=cookie, data={"action": action, "confirm": action})[1])
+
+        enabled = configure("install")
+        assert enabled["engine"] == enabled["bundled"] and enabled["photos"] and not enabled["jobs"]
+        photo = next(item for item in rows if item["title"] == "later.png")
+        started = time.monotonic()
+        for item in (photo, clip):
+            request(ocr + "/" + item["id"], cookie=cookie, data={})
+        while True:
+            jobs = json.loads(request(ocr, cookie=cookie)[1])["jobs"]
+            assert len(jobs) == 2 and all(j["state"] != "failed" for j in jobs), jobs
+            if all(j["state"] == "complete" for j in jobs):
+                break
+            assert time.monotonic() - started < 180, jobs
+            time.sleep(.5)
+        ocr_seconds = round(time.monotonic() - started, 2)
+        hits = json.loads(request(search, cookie=session, data={"query": "海边"})[1])["hits"]
+        assert {(photo["id"], 0), (clip["id"], 8000)} <= {(h["mediaId"], h["atMs"]) for h in hits}, hits
+        request(hits[0]["preview"], cookie=session)
         peak = memory()
         memory_limit = inside("cat", "/sys/fs/cgroup/memory.max")
         cpu = inside("cat", "/sys/fs/cgroup/cpu.max")
         limits = memory_limit == str(256 * 1024**2) and cpu.split() == ["50000", "100000"]
         if os.getenv("ONEPIC_REQUIRE_LIMITS") == "1":
             assert limits, (memory_limit, cpu)
-        report = {"files": COUNT + 1, "items": COUNT, "reused": stats["reused"], "idleMiB": idle["VmRSS"], "processPeakMiB": peak["VmHWM"],
+        report = {"ocrSeconds": ocr_seconds, "files": COUNT + 1, "items": COUNT, "reused": stats["reused"], "idleMiB": idle["VmRSS"], "processPeakMiB": peak["VmHWM"],
                   "coldPageSeconds": cold, "cachedPageSeconds": warm, "refreshSeconds": refreshed,
                   "fullListBytes": full_size, "firstPageBytes": len(first_body),
                   "limitsVerified": limits, "previewSeconds": generated, "previews": len(frames),
@@ -259,6 +294,12 @@ def check(root):
         assert saved["mode"] == "ro" and saved["selection"] == [choice]
         _, _, _, stats = catalog(True)
         assert stats["reused"] == COUNT + 2 and stats["live"] == 1
+        assert len(json.loads(request(ocr, cookie=cookie)[1])["jobs"]) == 2
+        assert not configure("uninstall")["engine"]
+        request(hits[0]["preview"], 404, cookie=cookie)
+        request(search, 404, cookie=cookie, data={"query": "海边"})
+        assert len(configure("install")["jobs"]) == 2
+        assert json.loads(request(search, cookie=cookie, data={"query": "海边"})[1])["hits"] == hits
         assert preview(clip)[0] == "hit" and preview(phone)[0] == "hit"
         assert json.loads(request(pages, cookie=cookie, data=selected)[1]) == visible
         request(collections, cookie=cookie, data={"action": "delete", "album": album,

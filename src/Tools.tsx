@@ -90,17 +90,122 @@ function ProcessingPlugins({ ocr, items }: { ocr?: Ocr; items?: Media[] }) {
   )
 }
 
+function OfflinePlugins({
+  ocr,
+  show,
+  toggle,
+  tasks,
+}: {
+  ocr: Ocr
+  show: boolean
+  toggle: () => void
+  tasks: () => void
+}) {
+  const active = !!ocr.status?.engine
+  return (
+    <section className="tool">
+      <div className="heading">
+        <h1>插件中心</h1>
+      </div>
+      <p className="intro">官方离线插件随镜像提供，安装后对同一图库的所有设备生效。原件留在 NAS。</p>
+      <h2>{active ? '已安装' : '可安装'}</h2>
+      <article className="panel offlinePlugin">
+        <div className="row">
+          <div className="offlineTitle">
+            <div className="symbol green">
+              <ScanText size={22} />
+            </div>
+            <div>
+              <h3>画面文字</h3>
+              <small>照片与视频 · 简体中文、英文</small>
+            </div>
+          </div>
+          <button
+            className={active ? 'soft' : 'primary'}
+            disabled={ocr.configuring}
+            onClick={() => void ocr.configure(active ? 'uninstall' : 'install')}
+          >
+            {ocr.configuring ? '处理中…' : active ? '卸载' : '安装插件'}
+          </button>
+        </div>
+        <p>从照片或视频详情中点「识别文字」，也可以在「处理任务」中逐项选择。不会自动分析整座图库。</p>
+        <details>
+          <summary>识别方式与资源占用</summary>
+          <p>
+            Tesseract 在 NAS 上用 CPU 逐项处理，与预览生成轮流执行。照片识别一次，实况只读静态照片，视频每 2
+            秒识别一帧。短暂、小字或复杂背景可能漏识或误识。卸载后保留进度和索引，重新安装会继续之前的任务。
+          </p>
+        </details>
+        {active && (
+          <>
+            <div className="lineRow">
+              <div>
+                <h3>显示识别结果</h3>
+                <p>控制这台设备的文字搜索与识别入口。</p>
+              </div>
+              <Switch label="画面文字" on={show} set={toggle} />
+            </div>
+            <div className="lineRow">
+              <div>
+                <h3>后台识别</h3>
+                <p>暂停整个图库的识别任务，已完成的内容仍可搜索。</p>
+              </div>
+              <Switch
+                label="后台识别"
+                on={!ocr.status?.suspended}
+                set={() => void ocr.suspend(!ocr.status?.suspended)}
+              />
+            </div>
+            <button className="primary" onClick={tasks}>
+              前往处理任务
+            </button>
+          </>
+        )}
+        {ocr.problem && <p role="alert">{ocr.problem}</p>}
+      </article>
+      <h2>规划中</h2>
+      <div className="panel plannedPlugins">
+        {capabilities
+          .filter((c) => c.key !== 'ocr')
+          .map(({ title, icon: Icon, color, description }) => (
+            <div key={title} className="lineRow">
+              <div className={'symbol ' + color}>
+                <Icon size={20} />
+              </div>
+              <div>
+                <h3>{title}</h3>
+                <p>{description}</p>
+              </div>
+              <small>暂不可安装</small>
+            </div>
+          ))}
+      </div>
+    </section>
+  )
+}
+
 export function Plugins({
+  tasks,
   flags,
   items,
   toggle,
   ocr,
 }: {
+  tasks: () => void
   flags: Features
   items: Media[]
   toggle: (key: Feature) => void
   ocr?: Ocr
 }) {
+  if (!showcase && ocr && !ocr.status)
+    return (
+      <section className="tool">
+        <h1>插件中心</h1>
+        <p>{ocr.problem || '正在读取插件…'}</p>
+      </section>
+    )
+  if (!showcase && ocr?.status?.bundled)
+    return <OfflinePlugins ocr={ocr} show={flags.ocr} toggle={() => toggle('ocr')} tasks={tasks} />
   if (!showcase && ocr)
     return (
       <section className="tool">

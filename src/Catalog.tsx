@@ -160,7 +160,13 @@ export function DiskAlbum({
       <span>{cover?.poster ? <Poster url={cover.poster} /> : <Folder size={42} />}</span>
       <h3>{album.name}</h3>
       <small>
-        {!near || result.waiting ? '正在读取…' : result.error ? '暂时无法读取' : result.total + ' 项'}
+        {!near || result.waiting
+          ? '正在读取…'
+          : result.error
+            ? '暂时无法读取'
+            : result.total
+              ? result.total - result.videos + ' 张照片 · ' + result.videos + ' 个视频'
+              : '空相册'}
       </small>
     </button>
   )

@@ -228,6 +228,7 @@ function App() {
   const [showDemo, setShowDemo] = useState(!disk && persisted('showDemo', true))
   const [personal, setPersonal] = useState<Media[]>([])
   const [generation, setGeneration] = useState(0)
+  const [mediaCount, setMediaCount] = useState(0)
   const [videoCount, setVideoCount] = useState(0)
   const [taskFilter, setTaskFilter] = useState<TaskFilter>('全部')
   const [favs, setFavs] = useState<string[]>(() => (disk ? [] : persisted('likes', defaultFav)))
@@ -311,6 +312,7 @@ function App() {
       await store.refresh()
       if (disk && auth === 'ready') shared.rescan()
       setVideoCount(Number(res.headers.get('X-OnePic-Videos')))
+      setMediaCount(Number(res.headers.get('X-OnePic-Items')))
       const changes = res.headers.get('X-OnePic-Scan')
       if (refresh && changes) {
         const { added, updated, removed, reused, live } = JSON.parse(changes)
@@ -380,7 +382,7 @@ function App() {
           ...(list ? selection : {}),
           collection: page === '收藏' ? 'favorites' : current?.id,
           oldest: reverse,
-          video: page === '视频' || tasks,
+          video: page === '视频' || (tasks && !ocr.status?.photos),
           query: names ? q.trim() : '',
           ids:
             tasks && taskFilter !== '全部'
@@ -397,6 +399,9 @@ function App() {
   const all = disk
     ? catalog.items
     : [...personal, ...demoItems].sort((a, b) => a.date.localeCompare(b.date) * (reverse ? 1 : -1))
+  const taskItems = tasks
+    ? all.filter((m) => (disk ? ocr.status?.photos || m.video : m.video && m.origin === 'sample'))
+    : []
   const visible = disk
     ? all
     : all.filter((item) =>
@@ -424,7 +429,12 @@ function App() {
         hits.push({
           item,
           channel: '画面文字',
-          scene: { at: hit.atMs / 1000, text: hit.text, image: hit.preview, tags: '' },
+          scene: {
+            at: hit.atMs / 1000,
+            text: hit.text.split('\n').find((line) => line.includes(q.trim())) ?? hit.text,
+            image: hit.preview,
+            tags: '',
+          },
         })
     }
   }
@@ -997,20 +1007,21 @@ function App() {
               {showDemo
                 ? '试试搜索画面内容或视频中的文字。点击片段可直接播放。'
                 : disk && ocr.status?.engine && flags.ocr
-                  ? '可按文件名或视频里的文字搜索。已识别 ' +
+                  ? (ocr.status.photos
+                      ? '可按文件名、照片或视频中的文字搜索。已识别 '
+                      : '可按文件名或视频里的文字搜索。已识别 ') +
                     ocr.status.jobs.filter((j) => j.state === 'complete').length +
                     ' / ' +
-                    videoCount +
-                    ' 个视频。短暂出现的文字可能漏掉。'
+                    (ocr.status.photos ? mediaCount + ' 项。' : videoCount + ' 个视频。')
                   : disk
                     ? '当前仅支持文件名搜索。请在插件中心查看文字识别设置。'
                     : '导入的文件可按文件名搜索。'}
               {personal.length > 0 && showDemo ? ' 个人文件仅支持文件名。' : ''}
             </p>
             {disk && ocr.problem && <p className="intro">{ocr.problem}</p>}
-            {(disk ? !flags.ocr : !flags.scenes || !flags.ocr || !flags.vision) && (
+            {(disk ? !flags.ocr || !ocr.status?.engine : !flags.scenes || !flags.ocr || !flags.vision) && (
               <button className="textBtn" onClick={() => go('插件中心')}>
-                部分搜索插件已关闭，查看插件 <ChevronRight size={15} />
+                {disk ? '查看文字识别插件' : '部分搜索插件已关闭，查看插件'} <ChevronRight size={15} />
               </button>
             )}
             {!q.trim() && showDemo && (
@@ -1071,6 +1082,7 @@ function App() {
         )}
         {page === '插件中心' && (
           <Plugins
+            tasks={() => go('处理任务')}
             items={demoItems}
             ocr={disk ? ocr : undefined}
             flags={flags}
@@ -1084,19 +1096,13 @@ function App() {
         {page === '处理任务' && (
           <>
             <Tasks
-              videoCount={disk ? videoCount : undefined}
+              mediaCount={disk ? (ocr.status?.photos ? mediaCount : videoCount) : undefined}
               onFilter={setTaskFilter}
               ocr={disk ? ocr : undefined}
               enabled={flags.ocr && (disk || flags.scenes)}
-              items={all.filter((m) => m.video && (disk || m.origin === 'sample'))}
+              items={taskItems}
               plugins={() => go('插件中心')}
-              open={(m) =>
-                open(
-                  m,
-                  0,
-                  all.filter((x) => x.video && (disk || x.origin === 'sample')),
-                )
-              }
+              open={(m) => open(m, 0, taskItems)}
             />
             {catalog.more}
           </>

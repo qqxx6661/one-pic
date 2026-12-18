@@ -10,7 +10,14 @@ const states = {
   complete: '已完成',
 }
 type Job = { id: string; state: keyof typeof states; done: number; durationMs: number | null }
-type Status = { suspended?: boolean; engine: string | null; stepMs?: number; jobs: Job[] }
+type Status = {
+  bundled?: string
+  photos?: boolean
+  suspended?: boolean
+  engine: string | null
+  stepMs?: number
+  jobs: Job[]
+}
 type Match = {
   item?: Media
   mediaId: string
@@ -28,6 +35,7 @@ const active = (job: Job) => job.state === 'queued' || job.state === 'running'
 export function useOcr(enabled: boolean, lock: () => void) {
   const [status, setStatus] = useState<Status>()
   const [problem, setProblem] = useState('')
+  const [configuring, busy] = useState(false)
   const [revision, refresh] = useState(0)
   useEffect(() => {
     if (showcase || !enabled) {
@@ -45,7 +53,7 @@ export function useOcr(enabled: boolean, lock: () => void) {
         if (abort.signal.aborted) return
         setStatus(next)
         setProblem('')
-        if (next.engine)
+        if (next.engine || next.bundled)
           timer = window.setTimeout(update, !next.suspended && next.jobs.some(active) ? 1000 : 10000)
       } catch {
         if (!abort.signal.aborted) {
@@ -63,7 +71,7 @@ export function useOcr(enabled: boolean, lock: () => void) {
 
   async function change(id: string, action: 'start' | 'pause' | 'delete') {
     if (showcase || !enabled || !status?.engine) return
-    if (action === 'delete' && !window.confirm('清除此视频的识别文字、缩略图和任务进度？原视频将保留。'))
+    if (action === 'delete' && !window.confirm('清除此项的识别文字、识别缩略图和任务进度？原件将保留。'))
       return
     return updateTask(
       'ocr/' + id + (action === 'pause' ? '/pause' : ''),
@@ -89,7 +97,32 @@ export function useOcr(enabled: boolean, lock: () => void) {
   function suspend(suspended: boolean) {
     return updateTask('plugins/ocr', 'POST', { suspended })
   }
-  return { status, problem, change, lock, suspend }
+  async function configure(action: 'install' | 'uninstall') {
+    if (showcase || !enabled || !status?.bundled || configuring) return
+    if (
+      action === 'uninstall' &&
+      !window.confirm('从这座图库卸载文字识别？所有设备将停止识别和文字搜索。保留结果和进度，重装后继续。')
+    )
+      return
+    busy(true)
+    try {
+      const res = await fetch(base + 'plugins/ocr/install', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, confirm: action }),
+      })
+      if (res.status === 401) return lock()
+      if (!res.ok) throw Error()
+      setStatus(await res.json())
+      setProblem('')
+      refresh((n) => n + 1)
+    } catch {
+      setProblem('未能更改插件，请检查图库和已有识别服务。')
+    } finally {
+      busy(false)
+    }
+  }
+  return { status, problem, change, lock, suspend, configure, configuring }
 }
 export type Ocr = ReturnType<typeof useOcr>
 
@@ -211,7 +244,7 @@ export function OcrActions({ ocr, item, job, enabled }: ActionProps) {
   )
 }
 
-export function VideoText({
+export function MediaText({
   ocr,
   item,
   enabled,
@@ -236,7 +269,13 @@ export function VideoText({
       {ocr.problem && <p>{ocr.problem}</p>}
       {ocr.status?.engine ? (
         <>
-          <p>{enabled ? '点击文字跳到对应画面。短暂出现的文字可能漏掉。' : '请在插件中心开启画面文字。'}</p>
+          <p>
+            {enabled
+              ? item.video
+                ? '点击文字跳到对应画面。短暂出现的文字可能漏掉。'
+                : '识别后可以搜索照片中的文字。'
+              : '请在插件中心开启画面文字。'}
+          </p>
           <OcrActions ocr={ocr} item={item} job={job} enabled={enabled} />
           {matches.error && <p>暂时无法读取识别结果。</p>}
           {enabled &&
@@ -244,25 +283,31 @@ export function VideoText({
             !matches.loading &&
             !matches.hits.length &&
             !matches.error && <p>暂未识别到文字。</p>}
-          {matches.hits.map((hit) => (
-            <button
-              key={hit.atMs}
-              className={
-                'chapter ocrHit' +
-                (pos * 1000 >= hit.atMs && pos * 1000 < hit.lastMs + step ? ' current' : '')
-              }
-              onClick={() => jump(hit.atMs / 1000)}
-            >
-              <img loading="lazy" src={hit.preview} alt="" />
-              <div>
+          {matches.hits.map((hit) =>
+            !item.video ? (
+              <p className="photoText" key={hit.atMs}>
                 {hit.text}
-                <small>
-                  {time(hit.atMs / 1000)}
-                  {hit.confidence < 0.85 ? ' · 建议核对原画面' : ''}
-                </small>
-              </div>
-            </button>
-          ))}
+              </p>
+            ) : (
+              <button
+                key={hit.atMs}
+                className={
+                  'chapter ocrHit' +
+                  (pos * 1000 >= hit.atMs && pos * 1000 < hit.lastMs + step ? ' current' : '')
+                }
+                onClick={() => jump(hit.atMs / 1000)}
+              >
+                <img loading="lazy" src={hit.preview} alt="" />
+                <div>
+                  {hit.text}
+                  <small>
+                    {time(hit.atMs / 1000)}
+                    {hit.confidence < 0.85 ? ' · 建议核对原画面' : ''}
+                  </small>
+                </div>
+              </button>
+            ),
+          )}
           {matches.more}
         </>
       ) : (

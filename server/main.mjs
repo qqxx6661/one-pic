@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { library, byteRange } from './library.mjs'
 import { rapidOCR } from './rapidocr.mjs'
+import { offlineOCR } from './offline-ocr.mjs'
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
 const hash = (s) => createHash('sha256').update(s).digest()
@@ -230,6 +231,15 @@ export async function createApp({
         }
       }
       if (read && path === '/api/v1/ocr') return json(ocr.status())
+      if (path === '/api/v1/plugins/ocr/install') {
+        if (req.method !== 'POST') return send(405)
+        if (req.headers['content-type'] !== 'application/json') return send(415)
+        const { data, error } = await readJson(req)
+        if (error) return send(error)
+        if (!(tokens.get(token) > Date.now())) return send(401)
+        if (!['install', 'uninstall'].includes(data?.action) || data.confirm !== data.action) return send(400)
+        return ocr.configure(data.action) ? json(ocr.status()) : send(409)
+      }
       if (!ocr.enabled) return send(404)
       if (!read && req.headers['content-type'] !== 'application/json') return send(415)
       if (req.method === 'POST' && path === '/api/v1/plugins/ocr') {
@@ -274,7 +284,9 @@ export async function createApp({
       res.setHeader('X-OnePic-Scan', JSON.stringify(catalog.scanStats()))
       res.setHeader('Content-Type', 'application/json')
       if (req.method === 'HEAD') {
-        res.setHeader('X-OnePic-Videos', String(catalog.totalVideos()))
+        const counts = catalog.counts()
+        res.setHeader('X-OnePic-Videos', String(counts.videos))
+        res.setHeader('X-OnePic-Items', String(counts.total))
         return res.end()
       }
       return pipeline(catalog.json(), res)
@@ -343,7 +355,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     mounts,
     password,
     database: join(state, 'library.sqlite'),
-    recognizer: process.env.ONEPIC_OCR_PYTHON ? rapidOCR(process.env.ONEPIC_OCR_PYTHON) : undefined,
+    recognizer: process.env.ONEPIC_OCR_PYTHON
+      ? rapidOCR(process.env.ONEPIC_OCR_PYTHON)
+      : process.env.ONEPIC_BUNDLED_OCR === '1'
+        ? offlineOCR
+        : undefined,
   })
   process.once('SIGTERM', () => app.close())
   const port = Number(process.env.PORT || 4173)

@@ -1,8 +1,8 @@
-# Container Station 3: import the image first. Edit the paths, UID/GID and both
-# instances of the LAN address (or set variables with Docker Compose on a PC).
+# Container Station 3: set paths, UID/GID and both LAN address entries.
+# To use a locally built image, override ONEPIC_IMAGE or edit image directly.
 services:
   onepic:
-    image: onepic:0.7-nas
+    image: "${ONEPIC_IMAGE:-ghcr.io/qqxx6661/one-pic:latest}"
     user: "${ONEPIC_UID:-1000}:${ONEPIC_GID:-1000}"
     restart: "on-failure:3"
     read_only: true

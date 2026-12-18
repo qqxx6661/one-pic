@@ -204,3 +204,80 @@ test(
     assert.ok((await lib.ocr.preview(id, 8000)).length > 100)
   },
 )
+
+test('bundled OCR installs per library, does not auto-start and revokes access on uninstall', async (t) => {
+  const { directory, database } = await fixture(t)
+  let calls = 0
+  const recognizer = {
+    ...engine,
+    bundled: true,
+    photos: true,
+    async *run(_fd, done, signal, file) {
+      calls++
+      assert.equal(file.type, 'image/jpeg')
+      yield { durationMs: 1 }
+      if (!done) yield frame(0)
+    },
+  }
+  let lib = await library(directory, database, recognizer)
+  t.after(() => lib.close())
+  const { id } = (await lib.scan()).find((m) => !m.video)
+  assert.equal(lib.ocr.status().bundled, engine.id)
+  assert.equal(lib.ocr.status().engine, null)
+  assert.equal(lib.ocr.change(id, 'start'), false)
+  assert.equal(lib.ocr.configure('unknown'), false)
+  assert.ok(lib.ocr.configure('install'))
+  assert.equal(lib.ocr.status().photos, true)
+  assert.equal(calls, 0)
+  assert.ok(lib.ocr.change(id, 'start'))
+  await until(() => lib.ocr.status().jobs[0]?.state === 'complete')
+  const find = () => lib.ocr.search({ query: '0042' })
+  assert.equal((await find()).hits[0].mediaId, id)
+  lib.close()
+  lib = await library(directory, database, recognizer)
+  await lib.scan()
+  assert.ok(lib.ocr.enabled)
+  assert.equal((await find()).hits[0].atMs, 0)
+  assert.ok(lib.ocr.configure('uninstall'))
+  assert.equal(lib.ocr.enabled, false)
+  assert.equal(await find(), null)
+  assert.equal(await lib.ocr.preview(id, 0), undefined)
+  lib.close()
+  lib = await library(directory, database, recognizer)
+  await lib.scan()
+  assert.equal(lib.ocr.enabled, false)
+  assert.ok(lib.ocr.configure('install'))
+  assert.equal((await find()).hits.length, 1)
+  assert.equal(calls, 1)
+  await unlink(join(directory, 'cover.jpg'))
+  await lib.scan()
+  assert.equal((await find()).hits.length, 0)
+})
+
+test('uninstall interrupts an active OCR lease, ignores late results and can resume', async (t) => {
+  const { directory, database } = await fixture(t)
+  const signals = []
+  const recognizer = {
+    ...engine,
+    bundled: true,
+    async *run(_fd, done, signal) {
+      signals.push(signal)
+      yield { durationMs: 2000 }
+      if (signals.length === 1) await wait(120)
+      yield frame(0)
+    },
+  }
+  const lib = await library(directory, database, recognizer)
+  t.after(() => lib.close())
+  const { id } = (await lib.scan()).find((m) => m.video)
+  lib.ocr.configure('install')
+  lib.ocr.change(id, 'start')
+  await until(() => signals.length === 1)
+  lib.ocr.configure('uninstall')
+  assert.ok(signals[0].aborted)
+  await wait(150)
+  lib.ocr.configure('install')
+  await until(() => lib.ocr.status().jobs[0]?.state === 'complete')
+  assert.equal(signals.length, 2)
+  assert.equal((await lib.ocr.search({ query: '0042' })).hits.length, 1)
+})

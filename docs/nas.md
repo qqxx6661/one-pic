@@ -4,11 +4,27 @@
 
 [打开 Compose 配置](../compose.yaml) · [威联通 Container Station 3 操作指南](https://www.qnap.com/en/how-to/tutorial/article/how-to-use-container-station-3) · [测试记录](https://github.com/qqxx6661/one-pic/actions/runs/50308265980/job/155179578293)
 
-**从 0.2 至 0.6 升级**　先停止旧应用，备份原有数据目录。导入 0.7 的镜像，更新应用中的镜像名，保留原有 UID、GID、地址、密码和挂载路径。只启动一个实例。从 0.4 或更早版本升级时，首次访问会补读已有文件的拍摄信息。从 0.5 或 0.6 升级会复用未变文件的拍摄信息。回退版本时恢复升级前备份的数据库。第一次安装可直接按下文操作。
+## 从 GitHub 拉取和升级
+
+镜像地址为 `ghcr.io/qqxx6661/one-pic:latest`，支持 Linux x86-64，允许匿名拉取。每次向 `feat/gallery-prototype` 推送且核心与 NAS 测试均通过后，[GitHub Actions](../.github/workflows/test.yml) 将实际测试的镜像发布至 GHCR。分支最新提交更新 `latest` 和版本号标签，例如 `0.8.0`。指定构建可使用 `sha-<提交前12位>`，严格锁定内容可使用拉取返回的 `@sha256:…` 摘要。NAS 只在手动更新时换版本。
+
+1. 查清现有 One Pic 的应用名、项目目录、配置文件、数据目录和镜像，记录旧镜像 ID 以便回退。先拉新镜像，下载失败时旧应用可以继续运行。
+2. 首次切换时在现有应用内仅将 `image` 改为 `ghcr.io/qqxx6661/one-pic:latest`，移除旧的离线拉取限制。保留内网地址、端口、UID/GID、密码文件、媒体映射和资源限制。使用 0.6 旧模板的情况见下方。
+3. 备份旧配置，停 One Pic 后完整备份持久化的 `/data` 对应目录。用 Container Station 更新原应用，或在原项目中用原有 Compose 文件、环境变量和项目名执行下面的命令。只启动一个实例，避免两个容器共享数据库。无需删除卷。
+
+```sh
+docker compose config --quiet
+docker compose pull onepic
+# 停旧实例备份数据后继续
+docker compose up -d --no-deps --pull never onepic
+docker compose ps onepic
+```
+
+4. 核实健康状态和原内网地址。登录检查图库文件夹、相册、收藏和只读保护。0.4 或更旧版本首次访问需补读拍摄信息。如要回退，停新版并恢复旧配置、镜像和升级前的数据库备份。
 
 **0.6 的文件夹设置**
 
-- 原来映射的目录保持不变时，可以只把镜像更新为 `onepic:0.7-nas`。旧的 `ONEPIC_MEDIA: /photos` 会先只读打开原目录。登录后用「图库文件夹」选择需要的子目录，点「确认更改范围」。
+- 原来映射的目录保持不变时，可以只把镜像更新为 `ghcr.io/qqxx6661/one-pic:latest`。旧的 `ONEPIC_MEDIA: /photos` 会先只读打开原目录。登录后用「图库文件夹」选择需要的子目录，点「确认更改范围」。
 - 从测试目录改到正式照片库时，为正式库另建空的 `data` 目录，保留旧测试数据。在更新应用前，把旧的 `ONEPIC_MEDIA` 一行替换为下面的配置，并把照片挂载的 `source` 设为允许浏览的父目录，保持 `target: /photos` 和 `read_only: true`。不要同时设置两个变量。此时只有选定并保存后才扫描新目录。
 
 ```yaml
@@ -25,8 +41,8 @@
 
 ## 在 Container Station 安装
 
-1. 在「映像 / Images → 导入」选择 `onepic-0.7-ts464c-amd64.tar.gz`。导入后确认本地镜像名为 `onepic:0.7-nas`。若只有源代码，见下方构建步骤。此标签指向本地镜像。
-2. 在「应用程序 / Applications → 创建」填入名称 `onepic`，粘贴 [compose.yaml](../compose.yaml) 的内容。配置中 `${变量名:-默认值}` 表示未设变量时使用默认值。可直接替换整段表达式，例如将两处 `${ONEPIC_IP:-127.0.0.1}` 都替换为 NAS 的固定内网 IPv4。如果使用随镜像提供的简化模板 `onepic-0.7-qnap.yaml`，默认值已展开，直接替换两处 `127.0.0.1`。核对以下项目。
+1. 在 Container Station 拉取 `ghcr.io/qqxx6661/one-pic:latest`，或在 NAS 执行 `docker pull ghcr.io/qqxx6661/one-pic:latest`。需要离线导入时，可用文末的本地构建方式。
+2. 在「应用程序 / Applications → 创建」填入名称 `onepic`，粘贴 [compose.yaml](../compose.yaml) 的内容。配置中 `${变量名:-默认值}` 表示未设变量时使用默认值。可直接替换整段表达式，例如将两处 `${ONEPIC_IP:-127.0.0.1}` 都替换为 NAS 的固定内网 IPv4。若使用已展开的简化模板，直接替换两处 `127.0.0.1`。核对以下项目。
 
 | 项目 | 示例值 | 用途 |
 | --- | --- | --- |
@@ -42,6 +58,8 @@
 5. 检查资源监控中内存、交换、磁盘响应和 Immich 的运行情况。发现卡顿时先停止 One Pic 应用，保留三个挂载源。不要删除 `data`。照片、SQLite 和密码文件都不存放在容器可写层。
 
 ## 收藏、相册和筛选
+
+「图库」和每一本相册默认同时显示照片和视频。「视频」快捷入口只显示独立视频。「筛选 → 媒体类型 → 照片」会隐藏独立视频，清除筛选后恢复。配对成功的实况在同一条目中播放，按一张照片统计。
 
 - 私人图库的收藏与相册保存在 `/data/library.sqlite`。登录同一图库的所有设备都可查看、修改和删除相册。使用浏览器刷新，或回到前台时更新。没有后台定时轮询。公开示例站和普通浏览器导入模式保持独立。
 - 图库目录只读也能点爱心、整理相册。打开照片或视频，用顶部的文件夹按钮加入或移出相册。在相册内点击标题旁的「…」可改名或删除相册。删除需确认，原件、收藏和其他相册不受影响。其他设备已更新时，重新打开管理界面再核对。
@@ -87,8 +105,8 @@
 | 任务 | 当前实现 | 这台 NAS 上的建议 |
 | --- | --- | --- |
 | 目录、时间线、文件名、只读原片、视频拖动播放 | 轻量版已包含。优先使用拍摄时间，收藏和相册保存在 NAS | 常驻。原片直传，由浏览器解码 |
-| 视频文字定位 | Linux 原生安装可选 FFmpeg 与 [RapidOCR](video-ocr.md)，轻量镜像未内置 | CPU 可以做。先在另一台电脑小批验证 |
-| 照片 OCR、人脸、语义搜索、视频画面检索及概述 | 私人库尚未接入。视频检索和概述已有公开样片 CPU 实验 | 重模型优先放家庭电脑。显卡不可用时等候，避免 NAS 自动接管 |
+| 照片和视频文字 | 插件中心安装[离线画面文字](video-ocr.md)。默认不启用，手动按项识别 | 先用一张照片和一个短片验证。与预览共用一个处理位置，长视频会增加等待时间 |
+| 人脸、语义搜索、视频画面检索及概述 | 私人库尚未接入。视频检索和概述已有公开样片 CPU 实验 | 重模型优先放家庭电脑。显卡不可用时等候，避免 NAS 自动接管 |
 | 普通长视频转码、NAS 硬件解码 | 仅实况短片支持兼容播放 | 不向容器开放显卡设备。优先直接播放浏览器兼容的内容 |
 
 - Compose 限制 `mem_limit: 256m`、`cpus: 0.50`、`pids_limit: 64`。Node 老生代上限 128 MiB，其他原生内存另计。日志每份 2 MB，最多两份。无定时扫盘、无模型常驻、无 GPU 依赖。容器限额不约束其他服务或磁盘带宽。
@@ -121,16 +139,16 @@
 
 ## 从源码构建
 
-在有 Docker 和 Compose v2 的 x86-64 开发电脑上，在本仓库开发分支的根目录执行。镜像使用多阶段构建，成品只有基础运行环境、Web 资源与服务端，不打包私人图库、示例媒体或模型。
+在有 Docker 和 Compose v2 的 x86-64 开发电脑上，在本仓库开发分支的根目录执行。镜像使用多阶段构建，成品包含 Web 资源、服务端、解码和离线 OCR 依赖，不打包私人图库、密码或示例媒体。自行构建时在部署配置中将 image 改为本地镜像名 `onepic:0.8-nas`。
 
 ~~~sh
-docker build -t onepic:0.7-nas .
+docker build -t onepic:0.8-nas .
 docker compose config --quiet
 python3 scripts/test-nas.py
-docker image save onepic:0.7-nas | gzip > onepic-0.7-ts464c-amd64.tar.gz
+docker image save onepic:0.8-nas | gzip > onepic-0.8-ts464c-amd64.tar.gz
 ~~~
 
-在苹果芯片等非 x86 主机上，构建改用 `docker buildx build --platform linux/amd64 --load -t onepic:0.7-nas .`。复测脚本要求 Linux 和空闲的本机端口 4183，使用临时数据，不接触 NAS。设置 `ONEPIC_REQUIRE_LIMITS=1` 时，未验证 cgroup v2 限额将导致测试失败。
+在苹果芯片等非 x86 主机上，构建改用 `docker buildx build --platform linux/amd64 --load -t onepic:0.8-nas .`。复测脚本要求 Linux 和空闲的本机端口 4183，使用临时数据，不接触 NAS。设置 `ONEPIC_REQUIRE_LIMITS=1` 时，未验证 cgroup v2 限额将导致测试失败。
 
 ## 排错
 

@@ -1,6 +1,7 @@
-// The adapter validates video-specific events. Scheduling is shared across plugins.
+// Images produce one event at time zero. Videos use the plugin sampling interval. Scheduling is shared across plugins.
 export function createTextIndex(db, open, engine, registry) {
   db.exec(`PRAGMA foreign_keys=ON;
+    CREATE TABLE IF NOT EXISTS plugin_installs(plugin TEXT PRIMARY KEY,engine TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS ocr_jobs(
       id TEXT PRIMARY KEY, bytes INTEGER NOT NULL, modified REAL NOT NULL, engine TEXT NOT NULL,
       stepMs INTEGER NOT NULL,
@@ -30,6 +31,11 @@ export function createTextIndex(db, open, engine, registry) {
       COMMIT;`)
   }
   const queue = registry.register({ id: 'onepic.ocr', apiVersion: 1, provides: 'text.span.v1' })
+  const optional = engine?.bundled === true
+  const plugin = 'onepic.ocr'
+  let installed = optional
+    ? !!db.prepare('SELECT 1 FROM plugin_installs WHERE plugin=?').get(plugin)
+    : !!engine
   if (engine) queue.connect('local', run)
   const job = db.prepare('SELECT * FROM ocr_jobs WHERE id=?')
   const erase = db.prepare('DELETE FROM ocr_jobs WHERE id=?')
@@ -78,7 +84,7 @@ export function createTextIndex(db, open, engine, registry) {
       if (!file) return remove(id)
       let done = lease.done,
         total
-      for await (const event of engine.run(file.handle.fd, done, signal)) {
+      for await (const event of engine.run(file.handle.fd, done, signal, file)) {
         if (!lease.valid()) return
         if (total === undefined) {
           const duration = event.durationMs
@@ -111,7 +117,7 @@ export function createTextIndex(db, open, engine, registry) {
     if (!row) return false
     const file = await open(id).catch(() => null)
     await file?.handle.close()
-    if (closed) return false
+    if (closed || !installed) return false
     const current = job.get(id)
     if (!current || row.bytes !== current.bytes || row.modified !== current.modified) return false
     if (!file) remove(id)
@@ -120,23 +126,50 @@ export function createTextIndex(db, open, engine, registry) {
 
   return {
     get enabled() {
-      return !!engine && ready
+      return installed && ready
     },
     reconcile() {
       db.exec(`DELETE FROM ocr_jobs WHERE NOT EXISTS
-        (SELECT 1 FROM media m WHERE m.id=ocr_jobs.id AND m.bytes=ocr_jobs.bytes AND m.modified=ocr_jobs.modified)`)
-      if (engine)
+        (SELECT 1 FROM media m WHERE m.id=ocr_jobs.id AND m.parent IS NULL AND m.bytes=ocr_jobs.bytes AND m.modified=ocr_jobs.modified)`)
+      if (installed)
         db.prepare('DELETE FROM ocr_jobs WHERE engine<>? OR stepMs<>?').run(engine.id, engine.stepMs)
       ready = true
-      if (engine) queue.enable()
+      if (installed) queue.enable()
+    },
+    configure(action) {
+      if (!optional || !ready || !['install', 'uninstall'].includes(action)) return false
+      if (action === 'install' && !installed) {
+        // Switching recognizers must never silently discard existing work.
+        if (
+          db
+            .prepare('SELECT 1 FROM ocr_jobs WHERE engine<>? OR stepMs<>? LIMIT 1')
+            .get(engine.id, engine.stepMs)
+        )
+          return false
+        db.prepare('INSERT INTO plugin_installs VALUES(?,?)').run(plugin, engine.id)
+        installed = true
+        queue.enable()
+      } else if (action === 'uninstall' && installed) {
+        db.prepare('DELETE FROM plugin_installs WHERE plugin=?').run(plugin)
+        installed = false
+        queue.disable()
+      }
+      return true
     },
     suspend: queue.suspend,
     status() {
-      if (!engine || !ready) return { engine: null, jobs: [] }
-      return { engine: engine.id, stepMs: engine.stepMs, suspended: queue.suspended, jobs: list.all() }
+      const capabilities = optional ? { bundled: engine.id, photos: !!engine.photos } : {}
+      if (!installed || !ready) return { ...capabilities, engine: null, jobs: [] }
+      return {
+        ...capabilities,
+        engine: engine.id,
+        stepMs: engine.stepMs,
+        suspended: queue.suspended,
+        jobs: list.all(),
+      }
     },
     change(id, action) {
-      if (!engine || !ready) return false
+      if (!installed || !ready) return false
       if (action === 'delete') {
         remove(id)
         return true
@@ -146,9 +179,9 @@ export function createTextIndex(db, open, engine, registry) {
         const added = db
           .prepare(
             `INSERT INTO ocr_jobs(id,bytes,modified,engine,stepMs)
-          SELECT id,bytes,modified,?,? FROM media WHERE id=? AND parent IS NULL AND type LIKE 'video/%'`,
+          SELECT id,bytes,modified,?,? FROM media WHERE id=? AND parent IS NULL AND (type LIKE 'video/%' OR (?=1 AND type LIKE 'image/%'))`,
           )
-          .run(engine.id, engine.stepMs, id)
+          .run(engine.id, engine.stepMs, id, engine.photos ? 1 : 0)
         if (!added.changes) return false
       }
       queue.enqueue(id)
@@ -168,6 +201,7 @@ export function createTextIndex(db, open, engine, registry) {
         offset < 0
       )
         return null
+      if (!installed) return null
       const rows = hits.all(mediaId, mediaId, query, limit + 1, offset)
       const allowed = new Set()
       for (const id of new Set(rows.map((row) => row.mediaId))) if (await valid(id)) allowed.add(id)
@@ -183,7 +217,7 @@ export function createTextIndex(db, open, engine, registry) {
       }
     },
     async preview(id, atMs) {
-      if (await valid(id)) return image.get(id, atMs)?.preview
+      if (installed && (await valid(id))) return image.get(id, atMs)?.preview
     },
     close() {
       closed = true

@@ -2100,3 +2100,17 @@ main {
 .picked button {font-size:13px;padding:6px 10px; border-radius:8px; background:#eff4fe;color:#2455c8;max-width:100%}
 .picked svg {flex-shrink:0}
 .picker .scopeWarning, .picker p[role='alert'] {color:#995420; margin-top:10px}
+
+.panel.offlinePlugin,.panel.plannedPlugins {padding-block:20px}
+.offlineTitle {display:flex;align-items:center;gap:12px}
+.offlineTitle small {display:block;margin-top:4px}
+.offlinePlugin > .row {flex-wrap:wrap;gap:16px}
+.offlinePlugin > p {margin:16px 0 8px}
+.offlinePlugin summary {font-size:13px;color:var(--blue);cursor:pointer}
+.offlinePlugin details p {margin-top:8px}
+.offlinePlugin .lineRow {margin:18px 0}
+.offlinePlugin .lineRow, .plannedPlugins .lineRow {padding:16px 0 0;border-top:1px solid var(--line)}
+.plannedPlugins .lineRow:first-child {padding-top:0;border:0}
+.plannedPlugins .lineRow + .lineRow {margin-top:16px}
+.plannedPlugins small {white-space:nowrap}
+.details .photoText {display:block;user-select:text;white-space:pre-wrap;overflow-wrap:anywhere;background:#f2f6fc;padding:12px;border-radius:12px}

@@ -12,7 +12,22 @@ const formats = {
 }
 
 // Pass only a verified descriptor. No filesystem paths or playlist protocols.
-export async function makePreview({ handle, size, type, paired }, signal, kind = 'thumb') {
+// Keep OCR, preview generation and Live Photo transcoding within one NAS
+// working set. Release the slot between frames so browsing can make progress.
+let tail = Promise.resolve()
+export function mediaSlot(run) {
+  const result = tail.then(run)
+  tail = result.catch(() => {})
+  return result
+}
+
+export function makePreview(file, signal, kind = 'thumb') {
+  return mediaSlot(() => renderFrame(file, signal, kind))
+}
+
+export async function renderFrame({ handle, size, type, paired }, signal, kind, atMs = 0) {
+  const text = kind === 'text'
+  const edge = text ? 1120 : 480
   const heif = type === 'image/heic' || type === 'image/heif'
   const motion = kind === 'motion'
   const video = type.startsWith('video/')
@@ -27,7 +42,7 @@ export async function makePreview({ handle, size, type, paired }, signal, kind =
     )
       return null
   }
-  const maxBytes = (motion ? 6144 : kind === 'display' ? 4096 : 256) * 1024
+  const maxBytes = (motion ? 6144 : kind === 'display' ? 4096 : text ? 1536 : 256) * 1024
   const encode = motion
     ? [
         '-map',
@@ -73,7 +88,7 @@ export async function makePreview({ handle, size, type, paired }, signal, kind =
         '-map_metadata',
         '-1',
         '-vf',
-        "scale='min(480,iw)':'min(480,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:out_range=full,setsar=1",
+        `scale='min(${edge},iw)':'min(${edge},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:out_range=full,setsar=1`,
         '-c:v',
         'mjpeg',
         '-threads',
@@ -93,7 +108,7 @@ export async function makePreview({ handle, size, type, paired }, signal, kind =
         '--vips-concurrency=1',
         '--vips-cache-max=0',
         '-s',
-        kind === 'display' ? '1920>' : '480>',
+        kind === 'display' ? '1920>' : edge + '>',
         '--output',
         '.jpg[strip,Q=84]',
         '/proc/self/fd/3',
@@ -121,9 +136,10 @@ export async function makePreview({ handle, size, type, paired }, signal, kind =
         'fd',
         '-f',
         formats[type],
-        ...(video && !motion ? ['-skip_frame', 'nokey'] : []),
+        ...(video && !motion && !text && kind !== 'sample' ? ['-skip_frame', 'nokey'] : []),
+        ...(atMs ? ['-ss', String(atMs / 1000)] : []),
         // Slow read-ahead for long clips while the decoder produces its first frame.
-        ...(video && !motion && size > 8 * 1024 * 1024
+        ...(video && !motion && !text && size > 8 * 1024 * 1024
           ? ['-readrate', '12', '-readrate_initial_burst', '0.1']
           : []),
         ...(type === 'image/jpeg' && size >= 131072 ? ['-lowres', '1'] : []),

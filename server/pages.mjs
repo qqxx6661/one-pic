@@ -178,5 +178,5 @@ export function mediaPages(db, present) {
     if (more) rows.pop()
     return { ...summary, items: rows.map(present), nextCursor: more ? token(rows.at(-1).id) : null }
   }
-  return { page, totalVideos: () => totals.get().videos }
+  return { page, counts: () => totals.get(), totalVideos: () => totals.get().videos }
 }
