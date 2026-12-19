@@ -99,6 +99,13 @@ def check(root):
     def login():
         return request("/api/login", 204, data={"password": password})[0]["Set-Cookie"].split(";")[0]
 
+    def checked_peak():
+        # A restart creates a new cgroup. Capture both peaks and check each
+        # OOM counter before the corresponding container stops.
+        events = dict(line.split() for line in inside("cat", "/sys/fs/cgroup/memory.events").splitlines())
+        assert events["oom_kill"] == "0", events
+        return round(int(inside("cat", "/sys/fs/cgroup/memory.peak"))/1024**2, 1)
+
     def catalog(cached):
         start = time.monotonic()
         headers, body = request("/api/media", cookie=cookie,
@@ -296,9 +303,7 @@ def check(root):
             container = metrics["container"]
             assert container["isolated"] and container["cores"] == 0.5
             assert container["memory"]["total"] == 256 * 1024**2
-            report["cgroupPeakMiB"] = round(int(inside("cat", "/sys/fs/cgroup/memory.peak"))/1024**2, 1)
-            events = dict(line.split() for line in inside("cat", "/sys/fs/cgroup/memory.events").splitlines())
-            assert events["oom_kill"] == "0", events
+            report["beforeRestartPeakMiB"] = checked_peak()
         compose("restart", "onepic")
         wait_ready()
         request("/api/media", 401, cookie=cookie)
@@ -335,7 +340,8 @@ def check(root):
         report["queued"] = added
         report["progressBytes"] = len(compact)
         if limits:
-            report["cgroupPeakMiB"] = round(int(inside("cat", "/sys/fs/cgroup/memory.peak"))/1024**2, 1)
+            report["afterRestartPeakMiB"] = checked_peak()
+            report["cgroupPeakMiB"] = max(report["beforeRestartPeakMiB"], report["afterRestartPeakMiB"])
         print("One Pic NAS", json.dumps(report))
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print("::notice title=One Pic NAS::" + json.dumps(report))
