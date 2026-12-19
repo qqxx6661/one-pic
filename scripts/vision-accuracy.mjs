@@ -42,7 +42,11 @@ try {
   for (const [query, expected] of queries) {
     const hits = await vision.search(query, new AbortController().signal)
     if (query === '一只狗' || query === '蓝色的花')
-      assert.ok(hits.every((hit) => catalog.describe(hit.id).title.endsWith('.webp')))
+      assert.deepEqual(
+        hits.map((hit) => catalog.describe(hit.id).title).filter((name) => !name.endsWith('.webp')),
+        [],
+        query + ' matched OCR cards',
+      )
     const ids = hits.slice(0, 3).map((hit) => parseInt(catalog.describe(hit.id).title, 10))
     console.log(query, ids)
     first += Number(expected.includes(ids[0]))

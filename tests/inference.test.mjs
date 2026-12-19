@@ -169,3 +169,35 @@ test('model API enforces sign-in and origin, reports temporary storage without d
   const report = await resourceReport(config.database, undefined, offline)()
   assert.equal(report.workers.vision.tempBytes, null)
 })
+
+test('semantic ranking discounts high generic similarity even above the raw cutoff', async (t) => {
+  const { directory, database } = await fixture(t)
+  const fake = {
+    ...ai,
+    async run(kind, data) {
+      const v = Array(768).fill(0)
+      if (kind === 'text') v[data.toString() === '一张图片' ? 1 : 0] = 1
+      else {
+        // The generic card has higher raw similarity. Low-specificity
+        // candidates should not displace a better match in the normal mode.
+        const [raw, neutral] = data.toString() === 'dog' ? [0.065, 0.035] : [0.082, 0.078]
+        v[0] = raw
+        v[1] = neutral
+        v[2] = Math.sqrt(1 - raw ** 2 - neutral ** 2)
+      }
+      return v
+    },
+  }
+  const app = await library(directory, database, undefined, 0, previewOptions, true, fake)
+  t.after(() => app.close())
+  await app.scan()
+  app.vision.configure('install')
+  await app.visionBatch({ scope: 'all', action: 'start' })
+  await until(() => app.vision.status().counts.complete === 2)
+  const search = async (broad) =>
+    (await app.vision.search('小狗', new AbortController().signal, broad)).map(
+      (hit) => app.describe(hit.id).title,
+    )
+  assert.deepEqual(await search(false), ['a.jpg'])
+  assert.deepEqual(await search(true), ['b.jpg', 'a.jpg'])
+})

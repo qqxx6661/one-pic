@@ -229,7 +229,10 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
           if (baseline) {
             let generic = 0
             for (let i = 0; i < dimension; i++) generic += values[i] * baseline[i]
-            if (score - 0.5 * generic < 0.04) continue
+            // Rank by the same adjusted score used for admission. A card with
+            // a high generic score should not displace a specific match.
+            score -= 0.8 * Math.max(0, generic)
+            if (score < 0.028) continue
           }
           if (top.length < 24 || score > top.at(-1).score) {
             top.push({ id: row.id, version: row.version, score })
