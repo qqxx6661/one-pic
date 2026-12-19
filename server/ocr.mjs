@@ -94,7 +94,7 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
     const { id, signal } = lease
     const row = job.get(id)
     const high = row.engine === enhancedId
-    if (high && !ai) return queue.suspend(true)
+    if (high && !ai) return queue.waitFor(null)
     const file = await open(id)
     try {
       if (!lease.valid()) return
@@ -102,7 +102,7 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
       let done = lease.done,
         total
       const schedule = engine.adaptive
-        ? (work) => workload.run('ocr', signal, work, () => lease.heartbeat(done))
+        ? (work) => workload.run(high ? 'enhanced' : 'ocr', signal, work, () => lease.heartbeat(done))
         : undefined
       for await (const event of engine.run(
         file.handle.fd,
@@ -142,7 +142,7 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
       }
       if (done !== total) throw Error('Incomplete video')
     } catch (error) {
-      if (high && lease.valid() && !(await ai.status()) && lease.valid()) queue.suspend(true)
+      if (high && lease.valid() && !(await ai.status()) && lease.valid()) queue.waitFor(() => ai.status())
       throw error
     } finally {
       await file?.handle.close()
@@ -195,7 +195,7 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
       ready = true
       if (installed) queue.enable()
     },
-    configure(action) {
+    configure(action, discard = false) {
       if (!optional || !ready || !['install', 'uninstall'].includes(action)) return false
       if (action === 'install' && !installed) {
         // Switching recognizers must never silently discard existing work.
@@ -210,8 +210,16 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
         installed = true
         queue.enable()
       } else if (action === 'uninstall' && installed) {
-        db.prepare('DELETE FROM plugin_installs WHERE plugin=?').run(plugin)
-        batches.clear()
+        db.exec('BEGIN IMMEDIATE')
+        try {
+          db.prepare('DELETE FROM plugin_installs WHERE plugin=?').run(plugin)
+          batches.clear()
+          if (discard === true) db.exec('DELETE FROM ocr_jobs')
+          db.exec('COMMIT')
+        } catch (err) {
+          db.exec('ROLLBACK')
+          throw err
+        }
         installed = false
         queue.disable()
       }
@@ -239,6 +247,7 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
         engine: engine.id,
         stepMs: engine.stepMs,
         suspended: queue.suspended,
+        waiting: queue.waiting,
         ...(ids
           ? {
               counts: Object.fromEntries(states.all().map((row) => [row.state, row.n])),

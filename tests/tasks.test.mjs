@@ -185,3 +185,37 @@ test('global processing switch stops work, persists, and respects individually p
   registry.close()
   db.close()
 })
+
+test('an offline worker requeues its lease and recovers without undoing a manual pause', async (t) => {
+  const { queue } = setup(t)
+  let online = false,
+    attempts = 0
+  const restored = Promise.withResolvers()
+  queue.connect('offline-test', async (lease) => {
+    attempts++
+    if (!online) {
+      assert(lease.checkpoint(0, () => {}))
+      queue.waitFor(async () => online, 10)
+      assert(!lease.valid())
+      return
+    }
+    assert.equal(lease.done, 1)
+    restored.resolve()
+  })
+  queue.enqueue('sample')
+  await turn()
+  assert(queue.waiting)
+  assert.equal(queue.status('sample').state, 'queued')
+  assert(!queue.suspended)
+  queue.suspend(true)
+  online = true
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert(!queue.waiting)
+  assert.equal(attempts, 1)
+  assert(queue.suspended)
+  queue.suspend(false)
+  await restored.promise
+  await turn()
+  assert.equal(queue.status('sample').state, 'complete')
+  assert.equal(attempts, 2)
+})

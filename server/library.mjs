@@ -1,3 +1,4 @@
+import { maintenance, spaceGuard } from './maintenance.mjs'
 import { createVision } from './vision.mjs'
 import { createWorkload } from './workload.mjs'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -39,6 +40,7 @@ export async function library(
   previewOptions,
   livePhotos = true,
   ai,
+  options = {},
 ) {
   if (!Number.isInteger(scanDelayMs) || scanDelayMs < 0 || scanDelayMs > 5000)
     throw Error('Expected ONEPIC_SCAN_DELAY_MS between 0 and 5000')
@@ -46,6 +48,7 @@ export async function library(
   prepareState(configs, database)
   const cache = database === ':memory:' ? database : join(dirname(database), 'previews.sqlite')
   if (previewOptions) prepareState(configs, cache)
+  const space = spaceGuard(database, options)
   const db = new DatabaseSync(database)
   db.exec(`PRAGMA journal_mode=WAL;
     PRAGMA cache_size=-4096;
@@ -60,6 +63,7 @@ export async function library(
     if (!fields.some((field) => field.name === name))
       db.exec('ALTER TABLE media ADD COLUMN ' + name + (name === 'sortTime' ? ' REAL' : ' TEXT'))
   const workload = createWorkload(db, {
+    diskLow: space.diskLow,
     sample: previewOptions?.sample,
     scanMs: scanDelayMs,
     previewMs: previewOptions?.delayMs,
@@ -97,6 +101,7 @@ export async function library(
   )
   let ready = false
   let revision = 0
+  let backgroundRevision = 0
   let lastScan
   // Resolve each path again when serving a file. Never accept a user-supplied path.
   async function access(root, path) {
@@ -111,7 +116,7 @@ export async function library(
       throw error
     }
   }
-  async function scan(changedRoot) {
+  async function scan(changedRoot, scheduled = false) {
     const entries = []
     const stats = { added: 0, updated: 0, removed: 0, reused: 0, live: 0 }
     let walked = 0,
@@ -132,6 +137,7 @@ export async function library(
     async function visit(root, folder) {
       if ((await realpath(folder)) !== folder) throw Error('Directory changed')
       for await (const dirent of await opendir(folder)) {
+        if (scheduled && (closed || space.diskLow())) throw Error('Automatic scan interrupted')
         if (scanDelayMs && ++walked % 512 === 0) await sleep(workload.plan().scanMs)
         if (dirent.isSymbolicLink() || dirent.name.startsWith('.')) continue
         // QTS can expose recycle bins and snapshots inside a shared folder.
@@ -199,7 +205,7 @@ export async function library(
         try {
           folder = target(root, choice)
         } catch (error) {
-          if (root === changedRoot) throw error
+          if (scheduled || root === changedRoot) throw error
           // Never fall back to scanning a parent or a replacement directory.
           continue
         }
@@ -210,6 +216,7 @@ export async function library(
     if (entries.length) flush()
     for (const root of mounts.roots) if (root.mode) mounts.verify(root)
     for (const [root, choice] of visited) target(root, choice)
+    if (scheduled && (closed || space.diskLow())) throw Error('Automatic scan interrupted')
     mounts.reconcile()
     db.exec('BEGIN IMMEDIATE')
     try {
@@ -244,16 +251,22 @@ export async function library(
             OR parent IS NOT (SELECT photo FROM pairs WHERE video=media.id));
           DELETE FROM pairs`)
       ocr.onScan()
+      vision.onScan()
       db.exec('DELETE FROM staging; COMMIT')
       lastScan = stats
     } catch (error) {
       db.exec('ROLLBACK')
       throw error
     }
-    revision++
+    // Background scans must not invalidate an in-progress page on a quiet library.
+    if (!scheduled || stats.added || stats.updated || stats.removed) {
+      revision++
+      if (scheduled) backgroundRevision = revision
+    }
+    if (!scheduled) schedule.prepared()
     previews?.reconcile()
     ocr.reconcile()
-    vision.reconcile()
+    vision.reconcile(true)
     ready = true
   }
 
@@ -361,8 +374,30 @@ export async function library(
     tail = result.catch(() => {})
     return result
   }
+  let scanning = false
+  const schedule = maintenance(
+    db,
+    space,
+    (allowed) =>
+      exclusive(async () => {
+        if (!allowed()) return
+        scanning = true
+        try {
+          await scan(undefined, true)
+        } finally {
+          scanning = false
+        }
+      }),
+    options,
+    !!previews?.status().auto.enabled,
+  )
   let preparing
   function prepare(cached = false) {
+    if (cached && ready && scanning) {
+      // The scheduled walk only modifies staging tables until its atomic commit.
+      for (const root of mounts.roots) if (root.mode) mounts.verify(root)
+      return Promise.resolve()
+    }
     if (cached && ready)
       return exclusive(async () => {
         if (!ready) return scan()
@@ -379,6 +414,7 @@ export async function library(
     ocr,
     vision,
     pluginBytes: () => Object.fromEntries(usage.all().map((row) => [row.plugin, row.bytes])),
+    schedule,
     visionBatch: (data) => exclusive(() => vision.batch(data)),
     workload,
     batch: (data) => exclusive(() => ocr.batch(data)),
@@ -390,6 +426,7 @@ export async function library(
     totalVideos: pages.totalVideos,
     counts: pages.counts,
     scanStats: () => lastScan,
+    backgroundRevision: () => backgroundRevision,
     describe(id) {
       const row = get.get(id)
       if (!ready || !row) return null
@@ -436,12 +473,14 @@ export async function library(
       }),
     close() {
       closed = true
+      schedule.close()
       previews?.close()
       ocr.close()
       vision.close()
       registry.close()
       workload.close()
-      db.close()
+      if (scanning) void tail.then(() => db.close())
+      else db.close()
     },
   }
 }

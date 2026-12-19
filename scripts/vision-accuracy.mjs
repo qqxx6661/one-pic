@@ -46,6 +46,31 @@ try {
   }
   console.log('Semantic search', JSON.stringify({ first, topThree, total: queries.length }))
   assert.ok(first >= 8 && topThree >= 10)
+  // No related subjects in the travel demo. A nearest-neighbor list alone
+  // would always return every photo, even when there isn't a single match.
+  const negatives = [
+    '潜水员和鲨鱼在珊瑚礁里游泳',
+    'an astronaut walking on the moon',
+    '一匹白马',
+    'a red piano',
+    '大熊猫吃竹子',
+    'the Eiffel tower',
+    '冰球比赛',
+    'a zebra in a field',
+    '一只在冰上行走的企鹅',
+    'a helicopter over a stadium',
+    '一辆黄色的校车',
+    'a violin in a concert hall',
+  ]
+  let empty = 0
+  for (const query of negatives) {
+    const hits = await vision.search(query, new AbortController().signal)
+    console.log(query, hits.length)
+    if (query === negatives[0] || query === negatives[1]) assert.equal(hits.length, 0)
+    if (!hits.length) empty++
+  }
+  console.log('Semantic search negatives', JSON.stringify({ empty, total: negatives.length }))
+  assert.ok(empty >= 10)
   console.log('Inference meters', JSON.stringify(await ai.status()))
 } finally {
   catalog.close()

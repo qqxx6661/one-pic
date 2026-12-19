@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { LocalPlugins, type Inference } from './Inference'
 import { ScanText, Images, Sparkles, Film, ShieldCheck, Plug } from 'lucide-react'
 import { initialFeatures, showcase, type Feature, type Features, type Media } from './library'
@@ -105,6 +106,7 @@ function OfflinePlugins({
   tasks: () => void
 }) {
   const active = !!ocr.status?.engine
+  const [discard, setDiscard] = useState(false)
   return (
     <section className="tool">
       <div className="heading">
@@ -126,7 +128,10 @@ function OfflinePlugins({
           <button
             className={active ? 'soft' : 'primary'}
             disabled={ocr.configuring}
-            onClick={() => void ocr.configure(active ? 'uninstall' : 'install')}
+            onClick={() => {
+              void ocr.configure(active ? 'uninstall' : 'install', active && discard)
+              setDiscard(false)
+            }}
           >
             {ocr.configuring ? '处理中…' : active ? '卸载' : '安装插件'}
           </button>
@@ -140,11 +145,20 @@ function OfflinePlugins({
               : '轻量模式使用 Tesseract，长边最多 1120 像素。'}
             在 NAS 上使用 CPU，与媒体预览共享资源。可在「任务中心 →
             资源监控」调节处理速度。照片识别一次，实况只读静态照片，视频每 2
-            秒识别一帧。短暂、小字或复杂背景可能漏识或误识。卸载后保留进度和索引，重新安装会继续之前的任务。
+            秒识别一帧。短暂、小字或复杂背景可能漏识或误识。卸载时默认保留进度和索引，重新安装会继续之前的任务。
           </p>
         </details>
         {active && (
           <>
+            <label className="batchAuto uninstallOption">
+              <input
+                type="checkbox"
+                disabled={ocr.configuring}
+                checked={discard}
+                onChange={(e) => setDiscard(e.target.checked)}
+              />
+              卸载时同时清除全库文字索引、命中小图和进度
+            </label>
             <div className="lineRow">
               <div>
                 <h3>显示识别结果</h3>

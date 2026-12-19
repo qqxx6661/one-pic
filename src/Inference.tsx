@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { showcase, type Media } from './library'
-import type { Ocr, Scope } from './Ocr'
+import type { Ocr, Scope, Manage } from './Ocr'
 import { Images } from 'lucide-react'
 
 type State = {
@@ -8,6 +8,8 @@ type State = {
   online: boolean
   installed: boolean
   suspended: boolean
+  waiting?: boolean
+  automatic?: { scope: Scope } | null
   enhanced: boolean
   counts: Partial<Record<'queued' | 'running' | 'complete' | 'failed' | 'paused', number>>
 }
@@ -60,17 +62,28 @@ export function useInference(enabled: boolean, ocr: Ocr) {
     if (!r.ok) throw Error()
     return r.json()
   }
-  async function change(action: Action, value?: boolean) {
+  async function change(action: Action, value?: boolean, discard = false) {
     if (pending || !enabled) return
     if (
       action === 'uninstall' &&
-      !window.confirm('停用整座图库的画面检索？停止处理并保留索引，重新安装后可继续。')
+      !window.confirm(
+        discard
+          ? '卸载画面检索并清除全库画面索引及进度？无法撤销，原件保留。'
+          : '停用整座图库的画面检索？保留索引和进度，重装后可继续。',
+      )
     )
       return
     busy(true)
     fail('')
     try {
-      set(await post('inference', { action, enabled: value }))
+      set(
+        await post('inference', {
+          action,
+          enabled: value,
+          discard,
+          confirm: discard ? 'discard' : undefined,
+        }),
+      )
       ocr.refresh()
     } catch {
       fail('未能更新插件，请检查本地推理服务。')
@@ -78,9 +91,14 @@ export function useInference(enabled: boolean, ocr: Ocr) {
       busy(false)
     }
   }
-  async function batch(data: { action: 'plan' | 'start'; scope: Scope }, signal?: AbortSignal) {
+  async function batch(
+    data:
+      | { action: 'plan' | 'start' | 'disableAuto'; scope: Scope; auto?: boolean }
+      | (Manage & { scope: Scope }),
+    signal?: AbortSignal,
+  ) {
     const result = await post('vision/batch', data, signal)
-    if (data.action === 'start') refresh((n) => n + 1)
+    if (data.action !== 'plan') refresh((n) => n + 1)
     return result
   }
   return { status, pending, error, change, batch }
@@ -89,6 +107,7 @@ export type Inference = ReturnType<typeof useInference>
 
 export function LocalPlugins({ ai, ocr, tasks }: { ai: Inference; ocr: Ocr; tasks: () => void }) {
   const s = ai.status
+  const [discard, setDiscard] = useState(false)
   return (
     <>
       <h2>本地 AI</h2>
@@ -107,7 +126,10 @@ export function LocalPlugins({ ai, ocr, tasks }: { ai: Inference; ocr: Ocr; task
             <button
               className={s.installed ? 'soft' : 'primary'}
               disabled={ai.pending || (!s.online && !s.installed)}
-              onClick={() => void ai.change(s.installed ? 'uninstall' : 'install')}
+              onClick={() => {
+                void ai.change(s.installed ? 'uninstall' : 'install', undefined, s.installed && discard)
+                setDiscard(false)
+              }}
             >
               {s.installed ? '卸载画面检索' : '安装画面检索'}
             </button>
@@ -118,6 +140,17 @@ export function LocalPlugins({ ai, ocr, tasks }: { ai: Inference; ocr: Ocr; task
           <button className="textBtn" onClick={tasks}>
             管理照片索引 · 已完成 {s.counts.complete ?? 0} 张
           </button>
+        )}
+        {s?.installed && (
+          <label className="batchAuto uninstallOption">
+            <input
+              type="checkbox"
+              checked={discard}
+              onChange={(e) => setDiscard(e.target.checked)}
+              disabled={ai.pending}
+            />
+            卸载时同时清除全库画面索引和进度
+          </label>
         )}
         <div className="lineRow">
           <div>
@@ -145,7 +178,7 @@ export function LocalPlugins({ ai, ocr, tasks }: { ai: Inference; ocr: Ocr; task
             与原配置一起启动，已有图库和轻量识别仍可使用。
           </p>
         ) : !s.online ? (
-          <p role="alert">推理容器未连接。恢复后请到任务中心继续已暂停的任务。</p>
+          <p role="alert">推理容器未连接。连接恢复后自动续跑，手动暂停的任务保持暂停。</p>
         ) : (
           <p>
             推理服务在线 · 模型按需加载，空闲约 45 秒释放。
@@ -158,9 +191,10 @@ export function LocalPlugins({ ai, ocr, tasks }: { ai: Inference; ocr: Ocr; task
   )
 }
 
-export function usePictureSearch(on: boolean, q: string, lock: () => void) {
+export function usePictureSearch(on: boolean, q: string, lock: () => void, broad: boolean) {
   const [response, set] = useState<{ key: string; media: Media[]; error?: boolean }>()
-  const key = on ? q.trim() : ''
+  const query = on ? q.trim() : ''
+  const key = query ? JSON.stringify([query, broad]) : ''
   useEffect(() => {
     set(undefined)
     if (showcase || !key) return
@@ -172,7 +206,7 @@ export function usePictureSearch(on: boolean, q: string, lock: () => void) {
           method: 'POST',
           signal,
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query: key }),
+          body: JSON.stringify({ query, broad }),
         })
         if (r.status === 401) return lock()
         if (!r.ok) throw Error()
@@ -186,7 +220,7 @@ export function usePictureSearch(on: boolean, q: string, lock: () => void) {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [key, lock])
+  }, [key, query, broad, lock])
   return key && response?.key === key
     ? { ...response, loading: false }
     : { media: [], error: false, loading: !!key }

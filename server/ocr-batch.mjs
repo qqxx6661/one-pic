@@ -22,6 +22,24 @@ export function scopeFilter(mounts, scope) {
   return { clauses, args }
 }
 
+// Names are internal constants. The browser supplies only a verified scope.
+// Re-check both counts inside the write transaction before destructive actions.
+export function indexRange(db, table, { where, args }) {
+  const totals = db.prepare(
+    'SELECT count(*) AS total, count((SELECT 1 FROM ' + table + ' j WHERE j.id=media.id)) AS stored' + where,
+  )
+  const stats = () => totals.get(...args)
+  function remove(data) {
+    const { total, stored } = stats()
+    requireValid(
+      data.confirm === data.action && data.stored === stored && data.total === total && stored > 0,
+      409,
+    )
+    return db.prepare('DELETE FROM ' + table + ' WHERE id IN (SELECT id' + where + ')').run(...args).changes
+  }
+  return { stats, remove }
+}
+
 export function batchIndex(db, mounts, engine, queue, provider = () => engine.id) {
   db.exec(`CREATE TABLE IF NOT EXISTS ocr_automatic(
     id INTEGER PRIMARY KEY, rule TEXT NOT NULL
@@ -32,17 +50,17 @@ export function batchIndex(db, mounts, engine, queue, provider = () => engine.id
   const pending = db.prepare(`INSERT INTO tasks(plugin,id,state)
     SELECT 'onepic.ocr',j.id,'queued' FROM ocr_jobs j
     WHERE NOT EXISTS(SELECT 1 FROM tasks t WHERE t.plugin='onepic.ocr' AND t.id=j.id)`)
-  function select({ scope, kind, upgrade = false }, changesOnly) {
+  function select({ scope, kind, upgrade = false }, changesOnly, whole = false) {
     requireValid(kind === 'video' || (engine.photos && ['all', 'photo'].includes(kind)))
     const { clauses, args } = scopeFilter(mounts, scope)
     clauses.push('parent IS NULL')
-    if (upgrade) {
+    if (!whole && upgrade) {
       requireValid(upgrade === true && !changesOnly && kind === 'photo' && provider() !== engine.id)
       clauses.push(
         "EXISTS(SELECT 1 FROM ocr_jobs j JOIN tasks t ON t.id=j.id WHERE j.id=media.id AND j.engine=? AND t.plugin='onepic.ocr' AND t.state='complete')",
       )
       args.push(engine.id)
-    } else clauses.push('NOT EXISTS(SELECT 1 FROM ocr_jobs j WHERE j.id=media.id)')
+    } else if (!whole) clauses.push('NOT EXISTS(SELECT 1 FROM ocr_jobs j WHERE j.id=media.id)')
     if (changesOnly) clauses.push('id IN (SELECT id FROM staging)')
     if (kind === 'video') clauses.push("type GLOB 'video/*'")
     if (kind === 'photo') clauses.push("type GLOB 'image/*'")
@@ -59,20 +77,36 @@ export function batchIndex(db, mounts, engine, queue, provider = () => engine.id
     if (added) pending.run()
     return added
   }
-  function apply({ action, scope, kind, auto, upgrade }) {
+  function apply(data) {
+    const { action, scope, kind, auto, upgrade } = data
     if (action === 'disableAuto') {
       clear.run()
       return { added: 0 }
     }
-    requireValid(action === 'plan' || (action === 'start' && typeof auto === 'boolean'))
+    const managing = action === 'clear' || action === 'rebuild'
+    requireValid(
+      action === 'plan' ||
+        (action === 'start' && typeof auto === 'boolean') ||
+        (managing && !auto && !upgrade),
+    )
+    const range = indexRange(db, 'ocr_jobs', select(data, false, true))
     const selection = select({ scope, kind, upgrade }, false)
     requireValid(!(upgrade && auto))
-    if (action === 'plan')
-      return db.prepare('SELECT count(*) AS count' + selection.where).get(...selection.args)
+    if (action === 'plan') {
+      const { count, videos } = db
+        .prepare(
+          "SELECT count(*) AS count, count(*) FILTER (WHERE type GLOB 'video/*') AS videos" + selection.where,
+        )
+        .get(...selection.args)
+      return { count, videos, estimateBytes: (count - videos) * 24576, ...range.stats() }
+    }
     db.exec('BEGIN IMMEDIATE')
-    let added
+    let added, removed
     try {
-      if (upgrade) {
+      if (managing) {
+        removed = range.remove(data)
+        added = action === 'rebuild' ? enqueue(selection) : 0
+      } else if (upgrade) {
         // Keep old hits searchable until the new photo result commits.
         db.exec('CREATE TEMP TABLE upgrading(id TEXT PRIMARY KEY)')
         db.prepare('INSERT INTO upgrading SELECT id' + selection.where).run(...selection.args)
@@ -94,7 +128,7 @@ export function batchIndex(db, mounts, engine, queue, provider = () => engine.id
       throw err
     }
     queue.reconcile()
-    return { added }
+    return managing ? { added, removed } : { added }
   }
   // Called inside the scan transaction, while staging still identifies new
   // and replaced files. A manually cleared result stays cleared on rescan.

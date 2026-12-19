@@ -51,6 +51,7 @@ export async function createApp({
   previewOptions,
   livePhotos,
   ai,
+  maintenanceOptions,
 }) {
   const external = origin === undefined ? null : parseOrigin(origin)
   const cookieFlags =
@@ -64,7 +65,16 @@ export async function createApp({
     throw Error('Set ONEPIC_PASSWORD to at least 12 characters before opening a private directory.')
   const index = await readFile(join(dist, 'index.html'), 'utf8')
   const catalog = directory
-    ? await library(directory, database, recognizer, scanDelayMs, previewOptions, livePhotos, ai)
+    ? await library(
+        directory,
+        database,
+        recognizer,
+        scanDelayMs,
+        previewOptions,
+        livePhotos,
+        ai,
+        maintenanceOptions,
+      )
     : null
   const resources = catalog && resourceReport(database, catalog.workload.sample, ai)
   const tokens = new Map()
@@ -147,12 +157,15 @@ export async function createApp({
           const { data, error } = await readJson(req)
           if (error) return send(error)
           if (!(tokens.get(token) > Date.now())) return send(401)
-          if (!catalog.workload.set(data?.mode)) return send(400)
+          if (data?.minutes !== undefined) {
+            if (!catalog.schedule.set(data.minutes)) return send(400)
+          } else if (!catalog.workload.set(data?.mode)) return send(400)
         }
         return json({
           ...(await resources()),
           previews: previews?.status(),
           workload: catalog.workload.status(),
+          schedule: catalog.schedule.status(),
           pluginBytes: catalog.pluginBytes(),
           vision: ai ? catalog.vision.status() : undefined,
         })
@@ -181,7 +194,7 @@ export async function createApp({
           if (path === '/api/v1/search/vision') {
             const stop = new AbortController()
             res.once('close', () => stop.abort())
-            const results = await vision.search(data.query, stop.signal)
+            const results = await vision.search(data.query, stop.signal, data.broad)
             if (!(tokens.get(token) > Date.now())) return send(401)
             return json({
               media: results
@@ -195,7 +208,10 @@ export async function createApp({
           if (path === '/api/v1/vision/batch') return json(await catalog.visionBatch(data))
           if (data.action === 'enhanced') {
             if (!ocr.setEnhanced(data.enabled)) return send(400)
-          } else if (!vision.configure(data.action)) return send(400)
+          } else {
+            if (data.discard && (data.action !== 'uninstall' || data.confirm !== 'discard')) return send(400)
+            if (!vision.configure(data.action, data.discard)) return send(400)
+          }
           return json(await state())
         } catch (err) {
           return send([400, 403, 409].includes(err.status) ? err.status : 503)
@@ -312,7 +328,7 @@ export async function createApp({
             ids.some((id) => typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id))
           )
             return send(400)
-          return json(ocr.status(ids))
+          return json({ ...ocr.status(ids), backgroundRevision: catalog.backgroundRevision() })
         }
         if (!ocr.enabled) return send(404)
         try {
@@ -328,7 +344,8 @@ export async function createApp({
         if (error) return send(error)
         if (!(tokens.get(token) > Date.now())) return send(401)
         if (!['install', 'uninstall'].includes(data?.action) || data.confirm !== data.action) return send(400)
-        return ocr.configure(data.action) ? json(progress()) : send(409)
+        if (data.discard && (data.action !== 'uninstall' || data.confirmDiscard !== true)) return send(400)
+        return ocr.configure(data.action, data.discard) ? json(progress()) : send(409)
       }
       if (!ocr.enabled) return send(404)
       if (!read && req.headers['content-type'] !== 'application/json') return send(415)
@@ -371,6 +388,7 @@ export async function createApp({
     if (path === '/api/media') {
       const cached = req.headers['x-onepic-catalog'] === 'cached'
       await catalog.prepare(cached)
+      res.setHeader('X-OnePic-Background', String(catalog.backgroundRevision()))
       res.setHeader('X-OnePic-Scan', JSON.stringify(catalog.scanStats()))
       res.setHeader('Content-Type', 'application/json')
       if (req.method === 'HEAD') {
@@ -441,6 +459,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           }
         : undefined,
     ai: process.env.ONEPIC_LOCAL_AI === '1' ? localInference() : undefined,
+    maintenanceOptions: { reserveMiB: Number(process.env.ONEPIC_RESERVE_MB ?? 512) },
     livePhotos: process.env.ONEPIC_LIVE_PHOTOS !== '0',
     scanDelayMs: Number(process.env.ONEPIC_SCAN_DELAY_MS ?? 0),
     mounts,

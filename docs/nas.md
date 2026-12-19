@@ -1,5 +1,7 @@
 # 在威联通 TS-464C 上运行 One Pic
 
+> 下面的安装和使用说明以已发布的 0.11 为准。0.12 开发分支新增的自动扫描、搜索过滤、断线恢复和清理选项见[后台维护](maintenance.md)。
+
 **适用配置**　[TS-464C](https://www.qnap.com.cn/zh-cn/product/ts-464c/specs/hardware) 的 Intel Celeron N5095 为四核四线程、64 位 x86。这里按 8 GB 内存、已运行 Immich 和 QTS 服务、使用 Container Station 3 来设计。只需要导入一份 `linux/amd64` 镜像。原型使用单进程 Node.js 和本机 SQLite，不需要另装数据库、Python、GPU 驱动或登录云端账号。
 
 [打开 Compose 配置](../compose.yaml) · [威联通 Container Station 3 操作指南](https://www.qnap.com/en/how-to/tutorial/article/how-to-use-container-station-3) · [测试记录](https://github.com/qqxx6661/one-pic/actions/runs/50308265980/job/155179578293)
@@ -171,16 +173,16 @@ docker compose ps onepic
 
 ## 从源码构建
 
-在有 Docker 和 Compose v2 的 x86-64 开发电脑上，在本仓库开发分支的根目录执行。镜像使用多阶段构建，成品包含 Web 资源、服务端、解码和离线 OCR 依赖，不打包私人图库、密码或示例媒体。自行构建时在部署配置中将 image 改为本地镜像名 `onepic:0.11-nas`。
+在有 Docker 和 Compose v2 的 x86-64 开发电脑上，在本仓库开发分支的根目录执行。镜像使用多阶段构建，成品包含 Web 资源、服务端、解码和离线 OCR 依赖，不打包私人图库、密码或示例媒体。自行构建时在部署配置中将 image 改为本地镜像名 `onepic:0.12-nas`。
 
 ~~~sh
-docker build -t onepic:0.11-nas .
+docker build -t onepic:0.12-nas .
 docker compose config --quiet
 python3 scripts/test-nas.py
-docker image save onepic:0.11-nas | gzip > onepic-0.11-ts464c-amd64.tar.gz
+docker image save onepic:0.12-nas | gzip > onepic-0.12-ts464c-amd64.tar.gz
 ~~~
 
-在苹果芯片等非 x86 主机上，构建改用 `docker buildx build --platform linux/amd64 --load -t onepic:0.11-nas .`。复测脚本要求 Linux 和空闲的本机端口 4183，使用临时数据，不接触 NAS。设置 `ONEPIC_TEST_SMALL=1` 可复测旧版上限。设置 `ONEPIC_REQUIRE_LIMITS=1` 时，未验证 cgroup v2 限额将导致测试失败。
+在苹果芯片等非 x86 主机上，构建改用 `docker buildx build --platform linux/amd64 --load -t onepic:0.12-nas .`。复测脚本要求 Linux 和空闲的本机端口 4183，使用临时数据，不接触 NAS。设置 `ONEPIC_TEST_SMALL=1` 可复测旧版上限。设置 `ONEPIC_REQUIRE_LIMITS=1` 时，未验证 cgroup v2 限额将导致测试失败。
 
 ## 排错
 

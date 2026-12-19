@@ -248,3 +248,34 @@ test('real library shares its worker budget between previews and adaptive OCR, d
   for (let i = 0; i < 100 && !lib.ocr.status([]).counts.complete; i++) await sleep(10)
   assert.equal(lib.ocr.status([]).counts.complete, 1)
 })
+
+test('model turns are bounded and serial, and a foreground search takes the next available turn', async (t) => {
+  const { workload, advance } = fixture(t)
+  const gate = Promise.withResolvers()
+  const order = []
+  let inFlight = false
+  const enqueue = (kind, wait) =>
+    workload.run(kind, new AbortController().signal, async () => {
+      assert.equal(inFlight, false)
+      inFlight = true
+      order.push(kind)
+      if (wait) await wait
+      inFlight = false
+    })
+  advance(2000)
+  const first = enqueue('enhanced', gate.promise)
+  const vision = enqueue('vision')
+  const backlog = Array.from({ length: 12 }, () => enqueue('enhanced'))
+  const foreground = enqueue('query')
+  assert.deepEqual(order, ['enhanced'])
+  gate.resolve()
+  await first
+  await foreground
+  for (let i = 0; i < 13; i++) {
+    advance(100)
+    workload.set('auto')
+    await sleep(0)
+  }
+  await Promise.all([vision, ...backlog])
+  assert.deepEqual(order, ['enhanced', 'query', ...Array(11).fill('enhanced'), 'vision', 'enhanced'])
+})

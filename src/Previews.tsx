@@ -134,6 +134,7 @@ const reasons = {
   waiting: '等待读取负载',
   busy: 'CPU 繁忙，稍后继续',
   memory: '可用内存不足，稍后继续',
+  disk: '数据卷空间不足，稍后继续',
   foreground: '优先处理当前浏览',
   idle: '空闲时生成',
   slow: '已减速',

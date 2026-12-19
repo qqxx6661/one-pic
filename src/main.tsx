@@ -275,7 +275,9 @@ function App() {
   const ai = useInference(disk && auth === 'ready' && !busy, ocr)
   const hasVision = !!(ai.status?.configured && ai.status.installed)
   const visual = disk && page === '智能搜索' && mode === '画面' && hasVision
-  const pictures = usePictureSearch(visual && !!ai.status?.counts.complete, q, lock)
+  const [broad, setBroad] = useState(false)
+  const searchable = !!(ai.status?.online && ai.status.counts.complete)
+  const pictures = usePictureSearch(visual && searchable, q, lock, broad)
   const lookup = disk && page === '智能搜索' && flags.ocr && (mode === '全部' || mode === '文字')
   const matches = useTextHits(lookup ? ocr : undefined, q)
   useEffect(() => {
@@ -302,6 +304,23 @@ function App() {
     if (showcase) return
     if (!save(storeKey(name), val)) toast('浏览器不允许持久保存设置')
   }
+  const seenBackground = useRef(0)
+  const update = ocr.status?.backgroundRevision
+  useEffect(() => {
+    if (showcase || !disk) return
+    // Never close an open viewer or replace a user's active selection.
+    if (
+      !update ||
+      update <= seenBackground.current ||
+      busy ||
+      focus ||
+      sheet ||
+      Object.keys(selection).length
+    )
+      return
+    seenBackground.current = update
+    void scan()
+  }, [update, busy, focus, sheet, selection])
   async function scan(refresh = false) {
     setBusy(true)
     try {
@@ -322,6 +341,7 @@ function App() {
       }
       await store.refresh()
       if (disk && auth === 'ready') shared.rescan()
+      seenBackground.current = Number(res.headers.get('X-OnePic-Background'))
       setVideoCount(Number(res.headers.get('X-OnePic-Videos')))
       setMediaCount(Number(res.headers.get('X-OnePic-Items')))
       const changes = res.headers.get('X-OnePic-Scan')
@@ -1071,7 +1091,16 @@ function App() {
                       : '导入的文件可按文件名搜索。'}
               {personal.length > 0 && showDemo ? ' 个人文件仅支持文件名。' : ''}
             </p>
-            {visual && !ai.status?.counts.complete && (
+            {visual && !ai.status?.online && (
+              <p role="alert">画面检索暂时离线。已有索引会保留，连接后自动重试。</p>
+            )}
+            {visual && searchable && (
+              <label className="batchAuto searchBreadth">
+                <input type="checkbox" checked={broad} onChange={(e) => setBroad(e.target.checked)} />
+                放宽画面匹配范围{broad ? '，可能包含无关照片' : ''}
+              </label>
+            )}
+            {visual && ai.status?.online && !ai.status.counts.complete && (
               <button className="textBtn" onClick={() => go('任务中心')}>
                 前往任务中心建立照片索引
               </button>
@@ -1110,14 +1139,18 @@ function App() {
               !hits.length &&
               !pictures.loading &&
               !pictures.error &&
-              (!visual || !!ai.status?.counts.complete) &&
+              (!visual || searchable) &&
               !reading &&
               !catalog.error &&
               !(lookup && (matches.loading || matches.error)) && (
                 <div className="empty">
                   <Search />
-                  <h2>没有匹配结果</h2>
-                  <p>试试更短的关键词，或切换搜索范围。</p>
+                  <h2>{visual ? '已索引的照片中没有匹配画面' : '没有匹配结果'}</h2>
+                  <p>
+                    {visual && !broad
+                      ? '可以放宽匹配范围，或尝试其他描述。'
+                      : '试试更短的关键词，或切换搜索范围。'}
+                  </p>
                 </div>
               )}
             <div className="results">

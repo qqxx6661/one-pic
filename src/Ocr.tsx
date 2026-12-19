@@ -12,7 +12,15 @@ const states = {
 type Job = { id: string; state: keyof typeof states; done: number; durationMs: number | null }
 export type Scope = 'all' | { mount: string; relative: string; token: string }
 export type Rule = { scope: Scope; kind: 'all' | 'photo' | 'video' }
+export type Manage = {
+  action: 'clear' | 'rebuild'
+  confirm: 'clear' | 'rebuild'
+  stored: number
+  total: number
+}
 type Status = {
+  backgroundRevision?: number
+  waiting?: boolean
   counts?: Partial<Record<keyof typeof states, number>>
   current?: { id: string; done: number }
   automatic?: Rule | null
@@ -66,11 +74,10 @@ export function useOcr(enabled: boolean, lock: () => void) {
         if (abort.signal.aborted) return
         setStatus(next)
         setProblem('')
-        if (next.engine || next.bundled)
-          timer = window.setTimeout(
-            update,
-            !next.suspended && (next.counts?.queued || next.counts?.running) ? 1000 : 10000,
-          )
+        timer = window.setTimeout(
+          update,
+          !next.suspended && (next.counts?.queued || next.counts?.running) ? 1000 : 10000,
+        )
       } catch {
         if (!abort.signal.aborted) {
           setProblem('无法读取识别进度，正在重试')
@@ -113,11 +120,15 @@ export function useOcr(enabled: boolean, lock: () => void) {
   function suspend(suspended: boolean) {
     return updateTask('plugins/ocr', 'POST', { suspended })
   }
-  async function configure(action: 'install' | 'uninstall') {
+  async function configure(action: 'install' | 'uninstall', discard = false) {
     if (showcase || !enabled || !status?.bundled || configuring) return
     if (
       action === 'uninstall' &&
-      !window.confirm('从这座图库卸载文字识别？所有设备将停止识别和文字搜索。保留结果和进度，重装后继续。')
+      !window.confirm(
+        discard
+          ? '卸载画面文字并清除全库识别文字、命中小图和进度？无法撤销，原件保留。'
+          : '从这座图库卸载文字识别？保留结果和进度，重装后继续。',
+      )
     )
       return
     busy(true)
@@ -125,7 +136,7 @@ export function useOcr(enabled: boolean, lock: () => void) {
       const res = await fetch(base + 'plugins/ocr/install', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-OnePic-Compact': '1' },
-        body: JSON.stringify({ action, confirm: action }),
+        body: JSON.stringify({ action, confirm: action, discard, confirmDiscard: discard }),
       })
       if (res.status === 401) return lock()
       if (!res.ok) throw Error()
@@ -141,6 +152,7 @@ export function useOcr(enabled: boolean, lock: () => void) {
   async function batch(
     data:
       | ({ action: 'plan' | 'start'; auto?: boolean; upgrade?: boolean } & Rule)
+      | (Manage & Rule)
       | { action: 'disableAuto' },
     signal?: AbortSignal,
   ) {

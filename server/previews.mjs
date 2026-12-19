@@ -114,6 +114,7 @@ export function createPreviews(
     if (job.kind !== 'thumb') return { ...frame, cache: 'transient' }
     if (signal.aborted) return { status: 204 }
     try {
+      if (workload.plan().diskLow) return { ...frame, cache: 'bypass' }
       const space = frame.jpeg.length + 6 * pageSize
       if (job.background && bytes() + space > limit) return { cache: 'bypass' }
       reserve(space)
@@ -159,7 +160,7 @@ export function createPreviews(
     const hit = kind === 'thumb' && lookup.get(id, version)
     if (hit) {
       // Avoid a database write on every view.
-      if (!background && Date.now() - hit.touched > 3600_000) {
+      if (!background && !workload.plan().diskLow && Date.now() - hit.touched > 3600_000) {
         try {
           touch.run(Date.now(), id, version)
         } catch {

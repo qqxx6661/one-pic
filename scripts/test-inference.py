@@ -22,9 +22,15 @@ def check(root):
     secret.write_text(secrets.token_hex(20))
     secret.chmod(0o444)
     subprocess.run([sys.executable, ROOT / "scripts/ocr-fixtures.py", charts], check=True)
+    both = photos / "mixed-queue"
+    both.mkdir()
+    for lang in ("zh", "en", "mixed"):
+        for variant in (1, 3):
+            name = f"{lang}-{variant}.jpg"
+            shutil.copyfile(charts / name, both / name)
     for n in range(18):
         shutil.copyfile(ROOT / f"public/demo/{n}.webp", samples / f"{n}.webp")
-    env = dict(os.environ, ONEPIC_IMAGE="onepic:0.11-nas", ONEPIC_AI_IMAGE="onepic:0.11-ai",
+    env = dict(os.environ, ONEPIC_IMAGE="onepic:0.12-nas", ONEPIC_AI_IMAGE="onepic:0.12-ai",
                ONEPIC_UID="1000", ONEPIC_GID="1000", ONEPIC_IP="127.0.0.1",
                ONEPIC_PHOTOS=str(photos), ONEPIC_STATE=str(data), ONEPIC_SECRET=str(secret))
     cmd = ["docker", "compose", "-p", "ai-test-" + secrets.token_hex(5),
@@ -45,13 +51,13 @@ for(let i=0;i<50;i++){
 }
 throw Error('Inference socket unavailable')
 """)
-        for suite, path in [("ocr", "charts"), ("vision", "samples")]:
+        for suite, path in [("ocr-accuracy", "charts"), ("vision-accuracy", "samples"), ("mixed-queue", "mixed-queue")]:
             result = compose("exec", "-T", "onepic", "node", "--input-type=module", "-", "/photos/" + path,
-                             input=(ROOT / f"scripts/{suite}-accuracy.mjs").read_bytes(),
+                             input=(ROOT / f"scripts/{suite}.mjs").read_bytes(),
                              stdout=subprocess.PIPE, timeout=300)
             for line in result.stdout.decode().splitlines():
                 print(line)
-                if " CER " in line or line.startswith(("Semantic search", "Inference meters")):
+                if " CER " in line or line.startswith(("Semantic search", "Inference meters", "Mixed queues")):
                     print("::notice title=One Pic AI::" + line)
         current = compose("ps", "-q", "onepic-ai", capture_output=True, text=True).stdout.strip()
         state = subprocess.check_output(["docker", "inspect", "--format",

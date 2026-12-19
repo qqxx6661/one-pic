@@ -1,6 +1,6 @@
 import { setImmediate as yieldTurn } from 'node:timers/promises'
 import { renderFrame } from './preview-worker.mjs'
-import { scopeFilter } from './ocr-batch.mjs'
+import { indexRange, scopeFilter } from './ocr-batch.mjs'
 
 const plugin = 'onepic.vision'
 const model = 'siglip-multilingual-256-int8-443f7a60'
@@ -25,6 +25,10 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
     DELETE FROM tasks WHERE plugin='onepic.vision' AND id=OLD.id;
   END;`)
   const queue = registry.register({ id: plugin, apiVersion: 1, provides: 'image.embedding.v1' })
+  db.exec('CREATE TABLE IF NOT EXISTS vision_automatic(id INTEGER PRIMARY KEY, rule TEXT NOT NULL)')
+  const rule = db.prepare('SELECT rule FROM vision_automatic WHERE id=1')
+  const automatic = () => JSON.parse(rule.get()?.rule ?? 'null')
+  const clearRule = db.prepare('DELETE FROM vision_automatic')
   const counts = db.prepare(
     "SELECT state,count(*) AS n FROM tasks WHERE plugin='onepic.vision' GROUP BY state",
   )
@@ -41,7 +45,7 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
     const row = jobs.get(id, model)
     if (!row) throw Error('Unknown model')
     await workload.run(
-      'ocr',
+      'vision',
       signal,
       async () => {
         const file = await open(id, row.version)
@@ -57,7 +61,7 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
         try {
           embedding = vector(await ai.run('vision', frame.jpeg, signal))
         } catch (error) {
-          if (lease.valid() && !(await ai.status()) && lease.valid()) queue.suspend(true)
+          if (lease.valid() && !(await ai.status()) && lease.valid()) queue.waitFor(() => ai.status())
           throw error
         }
         if (!lease.valid()) return
@@ -74,20 +78,31 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
   function status() {
     return {
       installed,
+      automatic: installed ? automatic() : null,
       suspended: queue.suspended,
+      waiting: queue.waiting,
       counts: Object.fromEntries(counts.all().map((r) => [r.state, r.n])),
     }
   }
-  function configure(action) {
+  function configure(action, discard = false) {
     if (!ai || !ready) return false
     if (action === 'install') {
       db.prepare('INSERT OR REPLACE INTO plugin_installs VALUES (?,?)').run(plugin, model)
       installed = true
       queue.enable()
-    } else if (action === 'uninstall') {
+    } else if (action === 'uninstall' && installed) {
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        clearRule.run()
+        if (discard === true) db.exec('DELETE FROM vision_jobs')
+        db.prepare('DELETE FROM plugin_installs WHERE plugin=?').run(plugin)
+        db.exec('COMMIT')
+      } catch (err) {
+        db.exec('ROLLBACK')
+        throw err
+      }
       installed = false
       queue.disable()
-      db.prepare('DELETE FROM plugin_installs WHERE plugin=?').run(plugin)
     } else if (installed && ['pause', 'resume'].includes(action)) queue.suspend(action === 'pause')
     else if (installed && action === 'retry') {
       db.exec("UPDATE tasks SET state='queued' WHERE plugin='onepic.vision' AND state='failed'")
@@ -95,45 +110,97 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
     } else return false
     return true
   }
-  function batch({ scope, action }) {
-    if (!enabled()) throw Object.assign(Error(), { status: 409 })
+  const stale = db.prepare(`DELETE FROM vision_jobs WHERE NOT EXISTS(
+        SELECT 1 FROM media WHERE media.id=vision_jobs.id AND media.version=vision_jobs.version
+        AND parent IS NULL AND type GLOB 'image/*')`)
+  function select(scope) {
     const { clauses, args } = scopeFilter(mounts, scope)
     const where =
-      ` FROM media WHERE parent IS NULL AND type GLOB 'image/*'
-      AND NOT EXISTS(SELECT 1 FROM vision_jobs j WHERE j.id=media.id)` +
-      clauses.map((c) => ' AND ' + c).join('')
-    if (action === 'plan') return db.prepare('SELECT count(*) AS count' + where).get(...args)
-    if (action !== 'start') throw Object.assign(Error(), { status: 400 })
-    db.exec('BEGIN IMMEDIATE')
-    let added
-    try {
-      added = db
-        .prepare(
-          'INSERT INTO vision_jobs(id,version,model) SELECT id,version,?' +
-            where +
-            ' ORDER BY -sortTime,name,id',
-        )
-        .run(model, ...args).changes
+      " FROM media WHERE parent IS NULL AND type GLOB 'image/*'" + clauses.map((c) => ' AND ' + c).join('')
+    return { where, args }
+  }
+  function enqueue({ where, args }, changesOnly = false) {
+    const added = db
+      .prepare(
+        'INSERT INTO vision_jobs(id,version,model) SELECT id,version,?' +
+          where +
+          ' AND NOT EXISTS(SELECT 1 FROM vision_jobs j WHERE j.id=media.id)' +
+          (changesOnly ? ' AND id IN (SELECT id FROM staging)' : '') +
+          ' ORDER BY -sortTime,name,id',
+      )
+      .run(model, ...args).changes
+    if (added)
       db.exec(`INSERT OR IGNORE INTO tasks(plugin,id,state)
-        SELECT 'onepic.vision',id,'queued' FROM vision_jobs WHERE embedding IS NULL; COMMIT`)
+        SELECT 'onepic.vision',id,'queued' FROM vision_jobs WHERE embedding IS NULL`)
+    return added
+  }
+  function onScan() {
+    stale.run()
+    const saved = automatic()
+    if (!installed || !saved) return
+    let selection
+    try {
+      selection = select(saved.scope)
+    } catch {
+      clearRule.run()
+      return
+    }
+    enqueue(selection, true)
+  }
+  function batch(data) {
+    if (!enabled()) throw Object.assign(Error(), { status: 409 })
+    const { scope, action, auto = false } = data
+    if (action === 'disableAuto') {
+      clearRule.run()
+      return { added: 0 }
+    }
+    const selection = select(scope)
+    const range = indexRange(db, 'vision_jobs', selection)
+    if (action === 'plan') {
+      const { total, stored } = range.stats()
+      const count = total - stored
+      return { total, stored, count, estimateBytes: count * dimension * 4 }
+    }
+    const managing = action === 'clear' || action === 'rebuild'
+    if (typeof auto !== 'boolean' || (action !== 'start' && (!managing || auto)))
+      throw Object.assign(Error(), { status: 400 })
+    db.exec('BEGIN IMMEDIATE')
+    let added, removed
+    try {
+      if (managing) removed = range.remove(data)
+      added = action === 'clear' ? 0 : enqueue(selection)
+      if (auto) {
+        const folder =
+          scope === 'all' ? scope : { mount: scope.mount, relative: scope.relative, token: scope.token }
+        db.prepare('INSERT OR REPLACE INTO vision_automatic VALUES(1,?)').run(
+          JSON.stringify({ scope: folder }),
+        )
+      }
+      db.exec('COMMIT')
     } catch (error) {
       db.exec('ROLLBACK')
       throw error
     }
     queue.reconcile()
-    return { added }
+    return managing ? { added, removed } : { added }
   }
   // Bounded top-k scan. Never load the whole library into the Node heap.
   const chunk = db.prepare(`SELECT rowid,id,version,embedding FROM vision_jobs
     WHERE rowid>? AND model=? AND embedding IS NOT NULL ORDER BY rowid LIMIT 128`)
-  async function search(query, signal) {
+  async function search(query, signal, broad = false) {
     if (!enabled() || searching) throw Object.assign(Error(), { status: 409 })
-    if (typeof query !== 'string' || !query.trim() || query.length > 256 || query.includes('\0'))
+    if (
+      typeof broad !== 'boolean' ||
+      typeof query !== 'string' ||
+      !query.trim() ||
+      query.length > 256 ||
+      query.includes('\0')
+    )
       throw Object.assign(Error(), { status: 400 })
     searching = true
     try {
       const embedding = vector(
-        await workload.run('ocr', signal, () => ai.run('text', Buffer.from(query.trim()), signal)),
+        await workload.run('query', signal, () => ai.run('text', Buffer.from(query.trim()), signal)),
       )
       let cursor = 0
       const top = []
@@ -150,6 +217,8 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
           )
           let score = 0
           for (let i = 0; i < dimension; i++) score += values[i] * embedding[i]
+          // Calibrated for this quantized SigLIP model. Cosines are not probabilities.
+          if (!Number.isFinite(score) || score < (broad ? 0.035 : 0.055)) continue
           if (top.length < 24 || score > top.at(-1).score) {
             top.push({ id: row.id, version: row.version, score })
             top.sort((a, b) => b.score - a.score)
@@ -164,7 +233,7 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
         const file = await open(id, version).catch(() => null)
         if (!file) continue
         await file.handle.close()
-        results.push({ id, version })
+        if (jobs.get(id, model)?.version === version) results.push({ id, version })
       }
       return enabled() ? results : []
     } finally {
@@ -176,10 +245,9 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
     configure,
     batch,
     search,
-    reconcile() {
-      db.exec(`DELETE FROM vision_jobs WHERE NOT EXISTS(
-        SELECT 1 FROM media WHERE media.id=vision_jobs.id AND media.version=vision_jobs.version
-        AND parent IS NULL AND type GLOB 'image/*')`)
+    onScan,
+    reconcile(pruned = false) {
+      if (!pruned) stale.run()
       ready = true
       if (enabled()) queue.enable()
     },

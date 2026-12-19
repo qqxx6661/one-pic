@@ -88,7 +88,7 @@ export function workloadPlan({ host, container }, mode = 'auto', scanMs = 50, pr
 // A reduction affects the next admission, never interrupts a media write.
 export function createWorkload(
   db,
-  { sample = loadSampler(), scanMs, previewMs, clock = () => performance.now() } = {},
+  { diskLow = () => false, sample = loadSampler(), scanMs, previewMs, clock = () => performance.now() } = {},
 ) {
   db.exec('CREATE TABLE IF NOT EXISTS resource_settings(id INTEGER PRIMARY KEY, mode TEXT NOT NULL)')
   let mode = db.prepare('SELECT mode FROM resource_settings WHERE id=1').get()?.mode ?? 'auto'
@@ -101,6 +101,14 @@ export function createWorkload(
   const pending = []
   const last = { preview: -Infinity, ocr: -Infinity }
   sample()
+  // One CPU model fits in the companion. Keep it resident for a small batch,
+  // but yield to lookups immediately and to the other queue after a bounded turn.
+  const grouped = (kind) => kind === 'enhanced' || kind === 'vision'
+  const usesModel = (kind) => grouped(kind) || kind === 'query'
+  let modelBusy = false,
+    recent,
+    streak = 0,
+    since = 0
   function plan() {
     const next = workloadPlan(sample(), mode, scanMs, previewMs)
     const now = clock()
@@ -111,7 +119,8 @@ export function createWorkload(
       slots++
       increaseAfter = now + 1500
     }
-    return { ...next, slots }
+    const low = diskLow()
+    return { ...next, slots, diskLow: low, warm: low ? ['disk', 30000] : next.warm }
   }
   function pump() {
     clearTimeout(timer)
@@ -141,15 +150,28 @@ export function createWorkload(
         priority = Infinity
       for (const [i, item] of pending.entries()) {
         const { kind } = item
-        if (kind === 'ocr' && target.state === 'memory') continue
-        const delay = kind === 'detail' ? 0 : last[kind] + target[kind + 'Ms'] - now
+        if (usesModel(kind) && modelBusy) continue
+        const background = kind === 'ocr' || grouped(kind)
+        if ((background || kind === 'query') && target.state === 'memory') continue
+        if (background && target.diskLow) continue
+        const delay = background
+          ? last.ocr + target.ocrMs - now
+          : kind === 'preview'
+            ? last.preview + target.previewMs - now
+            : 0
         if (delay > 0) {
           wait = Math.min(wait, delay)
           continue
         }
         // Reserve first choice for detail views. Age a waiting OCR frame
         // ahead of thumbnails so continuous scrolling can't starve it.
-        const score = kind === 'detail' ? 0 : kind === 'ocr' ? (now - item.since > 2000 ? 1 : 3) : 2
+        const score =
+          kind === 'detail' || kind === 'query' ? 0 : background ? (now - item.since > 2000 ? 1 : 3) : 2
+        if (grouped(kind) && recent) {
+          const rotate = streak >= 12 || now - since >= 15000
+          const other = pending.some((p) => grouped(p.kind) && p.kind !== kind)
+          if (other && (kind === recent) === rotate) continue
+        }
         if (score < priority) {
           best = i
           priority = score
@@ -158,6 +180,15 @@ export function createWorkload(
       if (best === -1) break
       const [item] = pending.splice(best, 1)
       item.detach()
+      if (usesModel(item.kind)) modelBusy = true
+      if (grouped(item.kind)) {
+        if (item.kind !== recent || streak >= 12 || now - since >= 15000) {
+          recent = item.kind
+          since = now
+          streak = 0
+        }
+        streak++
+      }
       active++
       peak = Math.max(peak, active)
       void execute(item)
@@ -171,7 +202,9 @@ export function createWorkload(
       item.reject(error)
     } finally {
       active--
-      if (item.kind !== 'detail') last[item.kind] = clock()
+      if (usesModel(item.kind)) modelBusy = false
+      if (item.kind === 'preview') last.preview = clock()
+      if (grouped(item.kind) || item.kind === 'ocr') last.ocr = clock()
       pump()
     }
   }

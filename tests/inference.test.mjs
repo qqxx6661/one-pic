@@ -76,13 +76,14 @@ test('independent photo search respects folder scope, pause, deduplication, repl
   const search = () => lib.vision.search('tree', new AbortController().signal)
   assert.equal(lib.describe((await search())[0].id).title, 'b.jpg')
   await writeFile(join(directory, 'b.jpg'), 'replacement')
-  assert.equal((await search()).length, 1)
+  assert.equal((await search()).length, 0)
   await lib.scan()
   assert.equal(lib.pluginBytes().vision, 3072)
   lib.vision.configure('uninstall')
   await assert.rejects(search(), { status: 409 })
   lib.vision.configure('install')
-  assert.equal((await search()).length, 1)
+  assert.equal((await search()).length, 0)
+  assert.equal((await lib.vision.search('dog', new AbortController().signal)).length, 1)
 })
 
 test('enhanced OCR can upgrade existing photos, preserves old text on empty output and counts logical bytes', async (t) => {

@@ -55,8 +55,34 @@ export function taskRegistry(db, now = Date.now) {
       release(slot, 'queued')
       schedule()
     }
+    // A lost connection is transient. Only a user's pause goes into SQLite.
+    let waiting = false,
+      retryTimer,
+      generation = 0
+    function waitFor(probe, delay = 5000) {
+      if (closed || !enabled || waiting) return
+      waiting = true
+      const id = ++generation
+      for (const slot of workers.values()) release(slot, 'queued')
+      if (!probe) return
+      async function retry() {
+        let online
+        try {
+          online = await probe()
+        } catch {
+          online = false
+        }
+        if (closed || !enabled || id !== generation) return
+        if (!online) retryTimer = setTimeout(retry, delay).unref()
+        else {
+          waiting = false
+          schedule()
+        }
+      }
+      retryTimer = setTimeout(retry, delay).unref()
+    }
     function schedule() {
-      if (!enabled || closed || suspended) return
+      if (!enabled || closed || suspended || waiting) return
       for (const slot of workers.values()) {
         if (slot.active || (slot.available && !slot.available())) continue
         const token = randomUUID()
@@ -145,6 +171,10 @@ export function taskRegistry(db, now = Date.now) {
         schedule()
         return () => disconnect(slot)
       },
+      waitFor,
+      get waiting() {
+        return waiting
+      },
       get suspended() {
         return suspended
       },
@@ -161,6 +191,9 @@ export function taskRegistry(db, now = Date.now) {
       },
       disable() {
         enabled = false
+        waiting = false
+        generation++
+        clearTimeout(retryTimer)
         for (const slot of workers.values()) release(slot, 'queued')
       },
       reconcile,

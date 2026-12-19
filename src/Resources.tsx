@@ -32,6 +32,7 @@ const reasons = {
 }
 type Mode = 'auto' | 'eco'
 type Workload = {
+  diskLow: boolean
   mode: Mode
   state: keyof typeof reasons
   slots: number
@@ -42,6 +43,7 @@ type Workload = {
   ocrMs: number
 }
 type Report = {
+  schedule: { minutes: number; last: number | null; next: number | null; state: string; reserve: number }
   workload: Workload
   host: Meter
   processRss: number
@@ -161,15 +163,15 @@ export function Resources({ ocr, hasPreviews }: { ocr: Ocr; hasPreviews: boolean
   const [error, fail] = useState(false)
   const [pending, busy] = useState(false)
   const [saveError, warn] = useState(false)
-  async function setMode(mode: Mode) {
-    if (pending || mode === data?.workload.mode) return
+  async function save(body: { mode: Mode } | { minutes: number }) {
+    if (pending) return
     busy(true)
     warn(false)
     try {
       const response = await fetch('/api/v1/resources', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode }),
+        body: JSON.stringify(body),
       })
       if (response.status === 401) return ocr.lock()
       if (!response.ok) throw Error()
@@ -219,6 +221,38 @@ export function Resources({ ocr, hasPreviews }: { ocr: Ocr; hasPreviews: boolean
         <Activity size={16} />
         {error ? '数据更新失败，正在重试' : '运行 ' + duration(data.uptime)} · {date(data.startedAt)} 启动
       </p>
+      <section className="policy maintenance" aria-label="定时扫描">
+        <div className="policyHead">
+          <h3>定时扫描</h3>
+          <select
+            aria-label="定时扫描间隔"
+            disabled={pending}
+            value={data.schedule.minutes}
+            onChange={(e) => void save({ minutes: Number(e.target.value) })}
+          >
+            <option value={0}>仅手动扫描</option>
+            <option value={15}>每 15 分钟</option>
+            <option value={60}>每小时</option>
+            <option value={360}>每 6 小时</option>
+            <option value={1440}>每天</option>
+          </select>
+        </div>
+        <p>只检查已选文件夹，复用未变化的文件信息。可在任务队列为文字和画面分别开启自动加入。</p>
+        {data.schedule.state === 'failed' && <p role="alert">上次后台扫描未完成，请检查挂载和文件夹权限。</p>}
+        <small>
+          {data.schedule.state === 'scanning'
+            ? '正在扫描'
+            : data.schedule.next
+              ? '下次检查 ' + date(data.schedule.next)
+              : '定时扫描已关闭'}
+          {data.schedule.last ? ' · 上次完成 ' + date(data.schedule.last) : ''}
+        </small>
+        <p role={workload.diskLow ? 'alert' : undefined}>
+          {workload.diskLow
+            ? '存储空间不足或暂时不可读，已暂缓后台扫描、索引和缓存写入。'
+            : '可用空间低于 ' + bytes(data.schedule.reserve) + ' 时暂停后台工作，空间恢复后继续。'}
+        </p>
+      </section>
       <section className="policy" aria-label="资源策略">
         <div className="policyHead">
           <h3>处理速度</h3>
@@ -228,7 +262,7 @@ export function Resources({ ocr, hasPreviews }: { ocr: Ocr; hasPreviews: boolean
                 key={mode}
                 aria-pressed={workload.mode === mode}
                 disabled={pending}
-                onClick={() => setMode(mode)}
+                onClick={() => save({ mode })}
               >
                 {mode === 'auto' ? '自动调节' : '低占用'}
               </button>
