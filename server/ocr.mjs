@@ -1,7 +1,7 @@
 import { batchIndex } from './ocr-batch.mjs'
 
 // Images produce one event at time zero. Videos use the plugin sampling interval. Scheduling is shared across plugins.
-export function createTextIndex(db, open, engine, registry, mounts) {
+export function createTextIndex(db, open, engine, registry, mounts, workload) {
   db.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS plugin_installs(plugin TEXT PRIMARY KEY,engine TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS ocr_jobs(
@@ -46,6 +46,7 @@ export function createTextIndex(db, open, engine, registry, mounts) {
     ? !!db.prepare('SELECT 1 FROM plugin_installs WHERE plugin=?').get(plugin)
     : !!engine
   if (engine) queue.connect('local', run)
+  if (engine?.adaptive && workload) queue.connect('local-2', run, () => workload.plan().slots > 1)
   const job = db.prepare('SELECT * FROM ocr_jobs WHERE id=?')
   const erase = db.prepare('DELETE FROM ocr_jobs WHERE id=?')
   const list = db.prepare(`SELECT j.id,t.state,t.done,j.durationMs FROM ocr_jobs j JOIN tasks t
@@ -93,7 +94,10 @@ export function createTextIndex(db, open, engine, registry, mounts) {
       if (!file) return remove(id)
       let done = lease.done,
         total
-      for await (const event of engine.run(file.handle.fd, done, signal, file)) {
+      const schedule = engine.adaptive
+        ? (work) => workload.run('ocr', signal, work, () => lease.heartbeat(done))
+        : undefined
+      for await (const event of engine.run(file.handle.fd, done, signal, file, schedule)) {
         if (!lease.valid()) return
         if (total === undefined) {
           const duration = event.durationMs

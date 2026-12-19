@@ -1,18 +1,6 @@
-import { loadSampler } from './resources.mjs'
-
-const MiB = 1024 ** 2
-export function pacing({ host, container }) {
-  const low = (memory, min) => memory && memory.total - memory.used < min * MiB
-  if (low(host.memory, 384) || low(container.memory, 96)) return ['memory', 30000]
-  if (host.cpu === null && container.cpu === null) return ['waiting', 15000]
-  const cpu = Math.max(host.cpu ?? 0, container.cpu ?? 0)
-  if (cpu >= 0.65) return ['busy', 30000]
-  return cpu >= 0.3 ? ['slow', 12000] : ['idle', 3000]
-}
-
 // Scan a bounded slice of the time index per tick. Never enqueue a library's
 // worth of work, and never move a cache hit to the front of the user's LRU.
-export function prewarm(db, { busy, generate, sample = loadSampler(), schedule = setTimeout }) {
+export function prewarm(db, { busy, generate, workload, schedule = setTimeout }) {
   db.exec('CREATE TABLE IF NOT EXISTS preview_auto(id INTEGER PRIMARY KEY)')
   let enabled = !!db.prepare('SELECT id FROM preview_auto WHERE id=1').get()
   const select = `SELECT id, version,-sortTime AS stamp,name,
@@ -48,7 +36,7 @@ export function prewarm(db, { busy, generate, sample = loadSampler(), schedule =
     }
     async function tick() {
       if (signal.aborted) return
-      const [mode, delay] = pacing(sample())
+      const [mode, delay] = workload.plan().warm
       if (!['idle', 'slow'].includes(mode)) return later(mode, delay)
       if (busy()) return later('foreground', delay)
       if (!rows.length) {
@@ -75,7 +63,6 @@ export function prewarm(db, { busy, generate, sample = loadSampler(), schedule =
       rows.shift()
       later(mode, delay)
     }
-    sample()
     later('waiting', 3000)
   }
   return {

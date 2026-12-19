@@ -1,8 +1,7 @@
 import { trackWorker } from './resources.mjs'
 import { open } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
-import { setTimeout as sleep } from 'node:timers/promises'
-import { mediaSlot, renderFrame } from './preview-worker.mjs'
+import { renderFrame } from './preview-worker.mjs'
 
 // Tesseract emits one TSV row per word. Keep punctuation and leading zeroes,
 // but remove the layout spaces commonly inserted between Chinese characters.
@@ -46,7 +45,7 @@ async function recognize(jpeg, signal) {
       env: { PATH: process.env.PATH, OMP_THREAD_LIMIT: '1', OMP_NUM_THREADS: '1', MALLOC_ARENA_MAX: '1' },
     },
   )
-  trackWorker(child,'ocr')
+  trackWorker(child, 'ocr')
   const stop = () => child.kill('SIGKILL')
   signal.addEventListener('abort', stop, { once: true })
   const timer = setTimeout(stop, 20000)
@@ -91,17 +90,23 @@ export const offlineOCR = {
   bundled: true,
   photos: true,
   stepMs: 2000,
-  async *run(_fd, done, signal, file) {
+  adaptive: true,
+  async *run(_fd, done, signal, file, schedule) {
     const video = file.type.startsWith('video/')
-    const first = await mediaSlot(() => sample(file, signal, 0))
-    if (!first || (video && !first.seconds)) throw Error('Unsupported media')
-    const durationMs = video ? Math.round(first.seconds * 1000) : 1
-    yield { durationMs }
-    for (let atMs = done * this.stepMs; atMs < durationMs; atMs += this.stepMs) {
-      if (atMs) await sleep(350, undefined, { signal })
-      yield await mediaSlot(async () => {
+    let durationMs
+    for (let atMs = done * this.stepMs; durationMs === undefined || atMs < durationMs; atMs += this.stepMs) {
+      // Release the shared permit between frames. A resumed clip still
+      // verifies its duration from the first frame before continuing.
+      const event = await schedule(async () => {
         signal.throwIfAborted()
-        const frame = atMs ? await sample(file, signal, atMs) : first
+        let frame
+        if (durationMs === undefined) {
+          frame = await sample(file, signal, 0)
+          if (!frame || (video && !frame.seconds)) throw Error('Unsupported media')
+          durationMs = video ? Math.round(frame.seconds * 1000) : 1
+          if (atMs >= durationMs) return
+        }
+        if (atMs) frame = await sample(file, signal, atMs)
         if (!frame) throw Error('Missing frame')
         const result = await recognize(frame.jpeg, signal)
         let preview
@@ -112,6 +117,8 @@ export const offlineOCR = {
         }
         return { atMs, ...result, preview }
       })
+      if (atMs === done * this.stepMs) yield { durationMs }
+      if (event) yield event
     }
   },
 }

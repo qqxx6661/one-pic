@@ -1,3 +1,4 @@
+import { createWorkload } from './workload.mjs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { key, mountStore, version, inside, prepareState } from './mounts.mjs'
@@ -56,10 +57,15 @@ export async function library(
   for (const name of ['mount', 'version', 'details', 'cid', 'motion', 'parent', 'sortTime'])
     if (!fields.some((field) => field.name === name))
       db.exec('ALTER TABLE media ADD COLUMN ' + name + (name === 'sortTime' ? ' REAL' : ' TEXT'))
+  const workload = createWorkload(db, {
+    sample: previewOptions?.sample,
+    scanMs: scanDelayMs,
+    previewMs: previewOptions?.delayMs,
+  })
   let mounts, previews
   try {
     mounts = mountStore(db, configs, database)
-    if (previewOptions) previews = createPreviews(db, cache, openMedia, previewOptions)
+    if (previewOptions) previews = createPreviews(db, cache, openMedia, previewOptions, workload)
   } catch (error) {
     db.close()
     throw error
@@ -124,7 +130,7 @@ export async function library(
     async function visit(root, folder) {
       if ((await realpath(folder)) !== folder) throw Error('Directory changed')
       for await (const dirent of await opendir(folder)) {
-        if (scanDelayMs && ++walked % 512 === 0) await sleep(scanDelayMs)
+        if (scanDelayMs && ++walked % 512 === 0) await sleep(workload.plan().scanMs)
         if (dirent.isSymbolicLink() || dirent.name.startsWith('.')) continue
         // QTS can expose recycle bins and snapshots inside a shared folder.
         if (dirent.isDirectory() && !visibleDirectory(dirent.name)) continue
@@ -148,7 +154,7 @@ export async function library(
           entries.push(prev.rid)
           stats.reused++
         } else {
-          if (scanDelayMs && ++opened % 64 === 0) await sleep(scanDelayMs)
+          if (scanDelayMs && ++opened % 64 === 0) await sleep(workload.plan().scanMs)
           const { handle, stat, stamp } = await access(root, path)
           try {
             const { contentId, ...metadata } = await readMetadata(handle, stat.size, type)
@@ -318,7 +324,7 @@ export async function library(
     return { handle, size: stat.size, type: row.type, paired: !!row.parent }
   }
   const registry = taskRegistry(db)
-  const ocr = createTextIndex(db, openMedia, recognizer, registry, mounts)
+  const ocr = createTextIndex(db, openMedia, recognizer, registry, mounts, workload)
   // Serialize scans and filesystem mutations to prevent stale scan commits.
   let tail = Promise.resolve()
   let closed = false
@@ -346,6 +352,7 @@ export async function library(
   }
   return {
     ocr,
+    workload,
     batch: (data) => exclusive(() => ocr.batch(data)),
     previews,
     open: openMedia,
@@ -403,6 +410,7 @@ export async function library(
       previews?.close()
       ocr.close()
       registry.close()
+      workload.close()
       db.close()
     },
   }

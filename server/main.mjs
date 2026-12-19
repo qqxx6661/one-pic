@@ -64,7 +64,7 @@ export async function createApp({
   const catalog = directory
     ? await library(directory, database, recognizer, scanDelayMs, previewOptions, livePhotos)
     : null
-  const resources = catalog && resourceReport(database)
+  const resources = catalog && resourceReport(database, catalog.workload.sample)
   const tokens = new Map()
   const failed = []
   const mode = catalog?.previews ? 'previews' : 'on'
@@ -138,8 +138,20 @@ export async function createApp({
     if (path.startsWith('/api/v1/')) {
       const { ocr, previews } = catalog
       const json = (data) => send(200, JSON.stringify(data), 'application/json')
-      if (read && path === '/api/v1/resources') {
-        return json({ ...(await resources()), previews: previews?.status() })
+      if (path === '/api/v1/resources') {
+        if (!read) {
+          if (req.method !== 'POST') return send(405)
+          if (req.headers['content-type'] !== 'application/json') return send(415)
+          const { data, error } = await readJson(req)
+          if (error) return send(error)
+          if (!(tokens.get(token) > Date.now())) return send(401)
+          if (!catalog.workload.set(data?.mode)) return send(400)
+        }
+        return json({
+          ...(await resources()),
+          previews: previews?.status(),
+          workload: catalog.workload.status(),
+        })
       }
       const progress = () => ocr.status(req.headers['x-onepic-compact'] === '1' ? [] : undefined)
       if (path === '/api/v1/collections') {

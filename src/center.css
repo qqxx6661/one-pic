@@ -381,3 +381,71 @@ main,
     gap: 7px;
   }
 }
+
+.policy {
+  border: 1px solid #dce6fd;
+  border-radius: 16px;
+  background: linear-gradient(110deg, #f2f6ff, #f9fbff);
+  padding: 16px 20px;
+  margin: 0 0 16px;
+}
+.policyHead,
+.policyStats,
+.speeds {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.policyHead {
+  justify-content: space-between;
+  gap: 12px;
+}
+.speeds {
+  padding: 3px;
+  border: 1px solid #dce4f4;
+  border-radius: 10px;
+  background: white;
+}
+.speeds button {
+  padding: 8px 14px;
+  border-radius: 7px;
+  font-size: 14px;
+  color: #546482;
+}
+.speeds button[aria-pressed='true'] {
+  background: var(--blue);
+  color: white;
+}
+.policyStats {
+  gap: 8px 28px;
+  color: #475875;
+  font-size: 13px;
+}
+.policyStats b {
+  margin-left: 4px;
+  font-size: 16px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.policy details {
+  margin-top: 12px;
+  font-size: 13px;
+}
+.policy summary {
+  cursor: pointer;
+  color: var(--blue);
+}
+.policy p {
+  color: #546482;
+}
+@media (max-width: 480px) {
+  .policy {
+    padding: 14px;
+  }
+  .policyStats {
+    gap: 8px 14px;
+  }
+  .speeds button {
+    padding: 9px 10px;
+  }
+}

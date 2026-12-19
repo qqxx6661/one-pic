@@ -1,4 +1,4 @@
-"""Smoke test the local onepic:0.9-nas image. No NAS or private media required."""
+"""Smoke test the local onepic:0.10-nas image. No NAS or private media required."""
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 import base64
@@ -33,7 +33,7 @@ def request(path, expected=200, *, cookie="", data=None, headers=None):
 
 def synthetic(size, *args):
     return subprocess.check_output([
-        "docker", "run", "--network", "none", "--rm", "--pull=never", "onepic:0.9-nas",
+        "docker", "run", "--network", "none", "--rm", "--pull=never", "onepic:0.10-nas",
         "ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=10",
         "-threads", "1", *args, "pipe:1",
     ])
@@ -70,8 +70,14 @@ def check(root):
     (photos / "clip.MOV").write_bytes(movie)
     for index in range(COUNT - len(targets)):
         (photos / f"sample-{index:05d}.jpg").touch()
-    env = dict(os.environ, ONEPIC_IMAGE="onepic:0.9-nas", ONEPIC_IP="127.0.0.1", ONEPIC_UID="1000", ONEPIC_GID="1000",
+    env = dict(os.environ, ONEPIC_IMAGE="onepic:0.10-nas", ONEPIC_IP="127.0.0.1", ONEPIC_UID="1000", ONEPIC_GID="1000",
                ONEPIC_SECRET=str(secret), ONEPIC_PHOTOS=str(photos), ONEPIC_STATE=str(data))
+    small = os.getenv("ONEPIC_TEST_SMALL") == "1"
+    core_limit, memory_mib = (0.5, 256) if small else (2, 768)
+    env.pop("ONEPIC_CPUS", None)
+    env.pop("ONEPIC_MEMORY", None)
+    if small:
+        env.update(ONEPIC_CPUS="0.50", ONEPIC_MEMORY="256m")
     cmd = ["docker", "compose", "--project-name", "onepic-test-" + secrets.token_hex(5),
            "--file", str(ROOT / "compose.yaml")]
 
@@ -286,7 +292,7 @@ def check(root):
         peak = memory()
         memory_limit = inside("cat", "/sys/fs/cgroup/memory.max")
         cpu = inside("cat", "/sys/fs/cgroup/cpu.max")
-        limits = memory_limit == str(256 * 1024**2) and cpu.split() == ["50000", "100000"]
+        limits = memory_limit == str(memory_mib * 1024**2) and cpu.split() == [str(int(core_limit * 100000)), "100000"]
         if os.getenv("ONEPIC_REQUIRE_LIMITS") == "1":
             assert limits, (memory_limit, cpu)
         report = {"ocrSeconds": ocr_seconds, "files": COUNT + 1, "items": COUNT, "reused": stats["reused"], "idleMiB": idle["VmRSS"], "processPeakMiB": peak["VmHWM"],
@@ -296,18 +302,25 @@ def check(root):
                   "inputBytes": sum(r["bytes"] for r in samples.values()),
                   "previewBytes": sum(len(img) for _, img in frames)}
         metrics = json.loads(request("/api/v1/resources", cookie=cookie)[1])
+        policy = metrics["workload"]
+        assert policy["mode"] == "auto" and 1 <= policy["peak"] <= (1 if small else 2)
+        report.update(cpuLimit=core_limit, memoryLimitMiB=memory_mib, peakJobs=policy["peak"])
         assert metrics["disk"]["total"] > 0 and metrics["libraryBytes"] > 0
         for worker in metrics["workers"].values():
             assert worker["startedAt"] and worker["busyMs"] > 0
         if limits:
             container = metrics["container"]
-            assert container["isolated"] and container["cores"] == 0.5
-            assert container["memory"]["total"] == 256 * 1024**2
+            assert container["isolated"] and container["cores"] == core_limit
+            assert container["memory"]["total"] == memory_mib * 1024**2
             report["beforeRestartPeakMiB"] = checked_peak()
+        request("/api/v1/resources", cookie=cookie, data={"mode": "eco"})
         compose("restart", "onepic")
         wait_ready()
         request("/api/media", 401, cookie=cookie)
         cookie = login()
+        policy = json.loads(request("/api/v1/resources", cookie=cookie)[1])["workload"]
+        assert policy["mode"] == "eco" and policy["slots"] == 1
+        request("/api/v1/resources", cookie=cookie, data={"mode": "auto"})
         saved = json.loads(request("/api/v1/folders", cookie=cookie)[1])["folders"][0]
         assert saved["mode"] == "ro" and saved["selection"] == [choice]
         _, _, _, stats = catalog(True)

@@ -8,9 +8,10 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 256m
-    memswap_limit: 256m
-    cpus: 0.50
+    # Hard ceilings, not reservations. Set both variables on smaller hosts.
+    mem_limit: "${ONEPIC_MEMORY:-768m}"
+    memswap_limit: "${ONEPIC_MEMORY:-768m}"
+    cpus: "${ONEPIC_CPUS:-2.0}"
     pids_limit: 64
     ports:
       - "${ONEPIC_IP:-127.0.0.1}:4183:4173"

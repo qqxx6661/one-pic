@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from 'node:fs'
 import { statfs } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { availableParallelism } from 'node:os'
 
 function read(path) {
   try {
@@ -22,7 +23,7 @@ function memory(total, used, cached = 0) {
 // or os.totalmem() when the container counters aren't exposed.
 export function loadSampler(file = read, clock = performance.now.bind(performance)) {
   const group = (name) => file('/sys/fs/cgroup/' + name)
-  const v2 = file('/proc/self/cgroup').includes('0::') || !!group('cgroup.controllers')
+  const v2 = !!group('cgroup.controllers') || !!group('cpu.max')
   // Nested Docker may expose its parent's cgroup, including processes
   // outside the PID namespace (listed as 0). Do not bill them to One Pic.
   const members = group(v2 ? 'cgroup.procs' : 'cpu/cgroup.procs').split('\n')
@@ -31,6 +32,8 @@ export function loadSampler(file = read, clock = performance.now.bind(performanc
   return () => {
     const time = clock()
     if (last && time - previous.time < 900) return last
+    // A request after a long idle period needs a fresh CPU baseline.
+    if (previous && time - previous.time > 45000) previous = undefined
     const system = file('/proc/stat')
     const coresVisible = system.match(/^cpu\d+ /gm)?.length
     const stat = system.split('\n')[0].split(/\s+/).slice(1, 9).map(Number)
@@ -39,9 +42,10 @@ export function loadSampler(file = read, clock = performance.now.bind(performanc
     const available = file('/proc/meminfo')
     const ram = field(available, 'MemTotal:')
     const free = field(available, 'MemAvailable:')
-    const [quota, period] = (
-      v2 ? group('cpu.max').split(' ') : [group('cpu/cpu.cfs_quota_us'), group('cpu/cpu.cfs_period_us')]
-    ).map(Number)
+    const cpu = v2
+      ? group('cpu.max').split(/\s+/)
+      : [group('cpu/cpu.cfs_quota_us'), group('cpu/cpu.cfs_period_us')]
+    const [quota, period] = cpu.map(Number)
     const cores = isolated && quota > 0 && period > 0 ? quota / period : null
     const usage = !isolated
       ? processTime()
@@ -49,7 +53,8 @@ export function loadSampler(file = read, clock = performance.now.bind(performanc
         ? field(group('cpu.stat'), 'usage_usec')
         : Number(group('cpuacct/cpuacct.usage') || NaN) / 1000
     const mem = (name) => group((v2 ? '' : 'memory/') + 'memory.' + name)
-    const limit = Number(mem(v2 ? 'max' : 'limit_in_bytes'))
+    const rawLimit = mem(v2 ? 'max' : 'limit_in_bytes')
+    const limit = Number(rawLimit)
     const used = mem(v2 ? 'current' : 'usage_in_bytes')
     const cached = field(mem('stat'), v2 ? 'inactive_file' : 'total_inactive_file') ?? 0
     const hostCpu =
@@ -73,6 +78,9 @@ export function loadSampler(file = read, clock = performance.now.bind(performanc
         cpu: ratio(cpuCores, cores),
         memory: isolated ? memory(limit, used ? Number(used) : null, cached) : null,
         isolated,
+        parallelism: availableParallelism(),
+        unlimitedCpu: isolated && (v2 ? cpu[0] === 'max' : quota === -1),
+        unlimitedMemory: isolated && (v2 ? rawLimit === 'max' : limit >= 2 ** 60),
       },
     }
     return last
@@ -83,7 +91,7 @@ export function loadSampler(file = read, clock = performance.now.bind(performanc
 // Short jobs often finish between UI polls. Accumulate their elapsed time
 // on exit instead of inferring utilization from the queue length.
 // On Linux/amd64 the exported /proc clock uses 100 USER_HZ. Count
-// reaped child CPU only when a single worker owned the whole interval.
+// CPU time in 10 ms ticks.
 function processTime() {
   if (process.platform !== 'linux' || process.arch !== 'x64') return null
   const ticks = (id, count) => {
@@ -105,26 +113,29 @@ function childCpu() {
   return Number.isFinite(ticks) ? ticks * 10 : null
 }
 const workers = new Map()
-let concurrent = 0,
-  serial = 0
+// /proc/self/stat reports all reaped helpers together. A whole group
+// of overlapping processes can be attributed only if they share one kind.
+let group
 export function trackWorker(child, kind) {
   if (!child.pid) return
-  const meter = workers.get(kind) ?? { elapsed: 0, active: new Map(), cpuMs: 0 }
+  const meter = workers.get(kind) ?? { elapsed: 0, active: new Map(), cpuMs: 0, partial: false }
   workers.set(kind, meter)
-  const begin = childCpu(),
-    id = ++serial
-  concurrent++
-  if (concurrent > 1) for (const other of workers.values()) if (other.active.size) other.cpuMs = null
+  group ??= { begin: childCpu(), active: 0, meters: new Set() }
+  group.active++
+  group.meters.add(meter)
   const time = performance.now()
   meter.startedAt = Date.now()
   meter.active.set(child.pid, time)
   child.once('exit', () => {
-    concurrent--
-    const end = childCpu()
-    if (concurrent || serial !== id || begin === null || end === null) meter.cpuMs = null
-    else if (meter.cpuMs !== null) meter.cpuMs += Math.max(0, end - begin)
     meter.elapsed += performance.now() - time
     meter.active.delete(child.pid)
+    if (--group.active > 0) return
+    const end = childCpu()
+    if (group.meters.size > 1) {
+      for (const m of group.meters) m.partial = true
+    } else if (group.begin === null || end === null) meter.cpuMs = null
+    else if (meter.cpuMs !== null) meter.cpuMs += Math.max(0, end - group.begin)
+    group = undefined
   })
 }
 function snapshot(kind) {
@@ -140,6 +151,7 @@ function snapshot(kind) {
   return {
     startedAt: meter.startedAt,
     cpuMs: meter.cpuMs,
+    partial: meter.partial,
     busyMs: Math.round(busyMs),
     running: !!meter.active.size,
     rss,
@@ -152,8 +164,7 @@ function size(path) {
     return 0
   }
 }
-export function resourceReport(database) {
-  const sample = loadSampler()
+export function resourceReport(database, sample = loadSampler()) {
   sample()
   let cached,
     expires = 0

@@ -58,7 +58,7 @@ export function taskRegistry(db, now = Date.now) {
     function schedule() {
       if (!enabled || closed || suspended) return
       for (const slot of workers.values()) {
-        if (slot.active) continue
+        if (slot.active || (slot.available && !slot.available())) continue
         const token = randomUUID()
         const row = next.get(token, now() + timeoutMs, slot.name, plugin)
         if (!row) break
@@ -131,10 +131,16 @@ export function taskRegistry(db, now = Date.now) {
       schedule()
     }
     const api = {
-      connect(name, run) {
-        if (closed || !name || workers.has(name) || typeof run !== 'function')
+      connect(name, run, available) {
+        if (
+          closed ||
+          !name ||
+          workers.has(name) ||
+          typeof run !== 'function' ||
+          (available !== undefined && typeof available !== 'function')
+        )
           throw Error('Invalid or duplicate worker')
-        const slot = { name, run, active: null }
+        const slot = { name, run, available, active: null }
         workers.set(name, slot)
         schedule()
         return () => disconnect(slot)

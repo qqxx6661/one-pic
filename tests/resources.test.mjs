@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { loadSampler } from '../server/resources.mjs'
-import { pacing } from '../server/prewarm.mjs'
+import { workloadPlan } from '../server/workload.mjs'
 
 for (const v2 of [false, true])
   test('CPU and memory distinguish host and container (cgroup ' + (v2 ? 'v2' : 'v1') + ')', () => {
@@ -42,9 +42,14 @@ for (const v2 of [false, true])
     assert.equal(stats.container.cpu, 0.8)
     assert.equal(stats.container.cores, 0.5)
     assert.equal(stats.container.memory.used, 96 * 1024 ** 2)
-    assert.equal(pacing(stats)[0], 'busy')
+    assert.equal(workloadPlan(stats).warm[0], 'busy')
     stats.container.memory.used = 200 * 1024 ** 2
-    assert.equal(pacing(stats)[0], 'memory')
+    assert.equal(workloadPlan(stats).warm[0], 'memory')
+    time += 60000
+    assert.equal(sample().host.cpu, null)
+    assert.equal(sample().container.cpu, null)
+    time += 1000
+    assert.equal(sample().container.cpu, 0.8)
   })
 test('unavailable sensors do not report a fictitious idle CPU', () => {
   let time = 0
@@ -58,7 +63,7 @@ test('unavailable sensors do not report a fictitious idle CPU', () => {
   assert.equal(result.host.cpu, null)
   assert.equal(result.container.cpu, null)
   assert.equal(result.container.memory, null)
-  assert.equal(pacing(result)[0], 'waiting')
+  assert.equal(workloadPlan(result).warm[0], 'waiting')
 })
 
 test('a shared parent cgroup is never attributed to the container', () => {

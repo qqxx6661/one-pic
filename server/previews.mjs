@@ -1,5 +1,5 @@
 import { prewarm } from './prewarm.mjs'
-import { makePreview } from './preview-worker.mjs'
+import { renderFrame } from './preview-worker.mjs'
 
 const MiB = 1024 * 1024
 const maxJobs = 24
@@ -10,7 +10,8 @@ export function createPreviews(
   db,
   path,
   open,
-  { limitMiB = 256, delayMs = 120, render = makePreview, sample, schedule },
+  { limitMiB = 256, delayMs = 120, render = renderFrame, schedule },
+  workload,
 ) {
   if (!Number.isInteger(limitMiB) || limitMiB < 1 || limitMiB > 4096)
     throw Error('Invalid ONEPIC_PREVIEW_CACHE_MB (1–4096)')
@@ -54,14 +55,13 @@ export function createPreviews(
   const failed = new Map()
   const jobs = new Map()
   let paused = !!db.prepare('SELECT paused FROM preview_settings WHERE id=1').get()?.paused
-  let running = null
+  let running = 0
   let closed = false
-  let cooldown
 
   const warmer = prewarm(db, {
-    sample,
+    workload,
     schedule,
-    busy: () => !!running || !!cooldown || jobs.size > 0,
+    busy: () => !!running || jobs.size > 0 || workload.occupied(),
     generate: ({ id, version }, signal) => read(id, version, signal, 'thumb', true),
   })
   function status() {
@@ -72,7 +72,7 @@ export function createPreviews(
       bytes: bytes(),
       count: count.get().n,
       running: !!running,
-      queued: jobs.size - Number(jobs.has(running?.key)),
+      queued: [...jobs.values()].filter((job) => !job.started).length,
     }
   }
 
@@ -125,24 +125,22 @@ export function createPreviews(
     return { ...frame, cache: 'miss' }
   }
 
-  function pump() {
-    if (closed || running || cooldown || !jobs.size) return
-    // Detail views share the sole worker and take priority over speculative covers.
-    const job = [...jobs.values()].find((j) => j.kind !== 'thumb') ?? (!paused && jobs.values().next().value)
-    if (!job) return
-    running = job
-    generate(job)
+  function dispatch(job) {
+    const kind = job.kind === 'thumb' ? 'preview' : 'detail'
+    workload
+      .run(kind, job.controller.signal, async () => {
+        job.started = true
+        running++
+        try {
+          return await generate(job)
+        } finally {
+          running--
+        }
+      })
       .catch(() => ({ status: 503 }))
       .then((result) => {
         if (jobs.get(job.key) === job) jobs.delete(job.key)
-        running = null
         job.resolve(result)
-        if (!closed) {
-          cooldown = setTimeout(() => {
-            cooldown = undefined
-            pump()
-          }, delayMs)
-        }
       })
   }
 
@@ -175,7 +173,7 @@ export function createPreviews(
     if (failed.get(key) > Date.now()) return { status: 422 }
     failed.delete(key)
     let job = jobs.get(key)
-    if (background && (running || cooldown || jobs.size)) return { status: 503 }
+    if (background && (running || jobs.size)) return { status: 503 }
     if (!job) {
       if (jobs.size >= maxJobs + (kind === 'thumb' ? 0 : 1)) return { status: 503 }
       job = {
@@ -189,6 +187,7 @@ export function createPreviews(
         ...Promise.withResolvers(),
       }
       jobs.set(key, job)
+      dispatch(job)
     }
     if (!background) job.background = false
     job.users++
@@ -196,7 +195,6 @@ export function createPreviews(
       if (--job.users === 0 && jobs.get(key) === job) cancel(job)
     }
     signal.addEventListener('abort', release, { once: true })
-    pump()
     try {
       return await job.promise
     } finally {
@@ -236,7 +234,6 @@ export function createPreviews(
     close() {
       closed = true
       warmer.cancel()
-      clearTimeout(cooldown)
       for (const job of jobs.values()) cancel(job)
     },
   }

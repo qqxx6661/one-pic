@@ -13,19 +13,6 @@ const formats = {
 }
 
 // Pass only a verified descriptor. No filesystem paths or playlist protocols.
-// Keep OCR, preview generation and Live Photo transcoding within one NAS
-// working set. Release the slot between frames so browsing can make progress.
-let tail = Promise.resolve()
-export function mediaSlot(run) {
-  const result = tail.then(run)
-  tail = result.catch(() => {})
-  return result
-}
-
-export function makePreview(file, signal, kind = 'thumb') {
-  return mediaSlot(() => renderFrame(file, signal, kind))
-}
-
 export async function renderFrame({ handle, size, type, paired }, signal, kind, atMs = 0) {
   const text = kind === 'text'
   const edge = text ? 1120 : 480

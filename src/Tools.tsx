@@ -132,7 +132,8 @@ function OfflinePlugins({
         <details>
           <summary>识别方式与资源占用</summary>
           <p>
-            Tesseract 在 NAS 上用 CPU 逐项处理，与预览生成轮流执行。照片识别一次，实况只读静态照片，视频每 2
+            Tesseract 在 NAS 上使用 CPU，与媒体预览共享资源。可在「任务中心 →
+            资源监控」调节处理速度。照片识别一次，实况只读静态照片，视频每 2
             秒识别一帧。短暂、小字或复杂背景可能漏识或误识。卸载后保留进度和索引，重新安装会继续之前的任务。
           </p>
         </details>
