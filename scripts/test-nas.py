@@ -1,4 +1,4 @@
-"""Smoke test the local onepic:0.8-nas image. No NAS or private media required."""
+"""Smoke test the local onepic:0.9-nas image. No NAS or private media required."""
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 import base64
@@ -33,7 +33,7 @@ def request(path, expected=200, *, cookie="", data=None, headers=None):
 
 def synthetic(size, *args):
     return subprocess.check_output([
-        "docker", "run", "--network", "none", "--rm", "--pull=never", "onepic:0.8-nas",
+        "docker", "run", "--network", "none", "--rm", "--pull=never", "onepic:0.9-nas",
         "ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=10",
         "-threads", "1", *args, "pipe:1",
     ])
@@ -70,7 +70,7 @@ def check(root):
     (photos / "clip.MOV").write_bytes(movie)
     for index in range(COUNT - len(targets)):
         (photos / f"sample-{index:05d}.jpg").touch()
-    env = dict(os.environ, ONEPIC_IMAGE="onepic:0.8-nas", ONEPIC_IP="127.0.0.1", ONEPIC_UID="1000", ONEPIC_GID="1000",
+    env = dict(os.environ, ONEPIC_IMAGE="onepic:0.9-nas", ONEPIC_IP="127.0.0.1", ONEPIC_UID="1000", ONEPIC_GID="1000",
                ONEPIC_SECRET=str(secret), ONEPIC_PHOTOS=str(photos), ONEPIC_STATE=str(data))
     cmd = ["docker", "compose", "--project-name", "onepic-test-" + secrets.token_hex(5),
            "--file", str(ROOT / "compose.yaml")]
@@ -124,6 +124,7 @@ def check(root):
         cookie = login()
         pages = "/api/v1/media/query"
         request(pages, 401, data={})
+        request("/api/v1/resources", 401)
         mount = json.loads(request("/api/v1/folders", cookie=cookie)[1])["folders"][0]
         assert mount["mode"] is None and not mount["selection"]
         assert json.loads(request(pages, cookie=cookie, data={})[1])["total"] == 0
@@ -144,6 +145,11 @@ def check(root):
         assert initial["live"] == 1 and initial["added"] == COUNT + 1, initial
         assert len(first_body) < full_size / 50
         assert first["items"] == rows[:120]
+        timeline = json.loads(request(pages, cookie=cookie, data={"timeline": True})[1])
+        assert sum(m["count"] for m in timeline["months"]) == COUNT
+        last_month = timeline["months"][-1]["month"]
+        jumped = json.loads(request(pages, cookie=cookie, data={"timeline": True, "startMonth": last_month})[1])
+        assert jumped["items"][0]["date"].startswith(last_month)
         assert json.loads(request(pages, cookie=cookie, data={"video": True})[1])["total"] == 2
         last = json.loads(request(pages, cookie=cookie, data={"query": rows[-1]["title"]})[1])
         assert last["items"] == [rows[-1]]
@@ -282,7 +288,14 @@ def check(root):
                   "limitsVerified": limits, "previewSeconds": generated, "previews": len(frames),
                   "inputBytes": sum(r["bytes"] for r in samples.values()),
                   "previewBytes": sum(len(img) for _, img in frames)}
+        metrics = json.loads(request("/api/v1/resources", cookie=cookie)[1])
+        assert metrics["disk"]["total"] > 0 and metrics["libraryBytes"] > 0
+        for worker in metrics["workers"].values():
+            assert worker["startedAt"] and worker["busyMs"] > 0
         if limits:
+            container = metrics["container"]
+            assert container["isolated"] and container["cores"] == 0.5
+            assert container["memory"]["total"] == 256 * 1024**2
             report["cgroupPeakMiB"] = round(int(inside("cat", "/sys/fs/cgroup/memory.peak"))/1024**2, 1)
             events = dict(line.split() for line in inside("cat", "/sys/fs/cgroup/memory.events").splitlines())
             assert events["oom_kill"] == "0", events
@@ -309,6 +322,20 @@ def check(root):
         assert (photos / "clip.MOV").read_bytes() == movie
         request(api, cookie=cookie, data={"action": "clear", "confirm": True})
         assert status()["count"] == 0 and (photos / "sample.mp4").read_bytes() == SAMPLE.read_bytes()
+        # Bulk admission must not decode ten thousand synthetic originals.
+        request("/api/v1/plugins/ocr", cookie=cookie, data={"suspended": True})
+        batch = {"action": "start", "kind": "all", "scope": "all", "auto": False}
+        started = time.monotonic()
+        added = json.loads(request(ocr + "/batch", cookie=cookie, data=batch)[1])["added"]
+        report["batchSeconds"] = round(time.monotonic()-started, 2)
+        assert added == COUNT - 1
+        assert json.loads(request(ocr + "/batch", cookie=cookie, data=batch)[1])["added"] == 0
+        compact = request(ocr + "/status", cookie=cookie, data={"ids": [clip["id"]]})[1]
+        assert len(compact) < 1024 and json.loads(compact)["counts"] == {"complete": 2, "queued": added}
+        report["queued"] = added
+        report["progressBytes"] = len(compact)
+        if limits:
+            report["cgroupPeakMiB"] = round(int(inside("cat", "/sys/fs/cgroup/memory.peak"))/1024**2, 1)
         print("One Pic NAS", json.dumps(report))
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print("::notice title=One Pic NAS::" + json.dumps(report))

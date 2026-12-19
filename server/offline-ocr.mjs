@@ -1,3 +1,4 @@
+import { trackWorker } from './resources.mjs'
 import { open } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -45,6 +46,7 @@ async function recognize(jpeg, signal) {
       env: { PATH: process.env.PATH, OMP_THREAD_LIMIT: '1', OMP_NUM_THREADS: '1', MALLOC_ARENA_MAX: '1' },
     },
   )
+  trackWorker(child,'ocr')
   const stop = () => child.kill('SIGKILL')
   signal.addEventListener('abort', stop, { once: true })
   const timer = setTimeout(stop, 20000)

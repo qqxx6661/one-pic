@@ -17,6 +17,9 @@ const allowed = new Set([
   'to',
   'kind',
   'mount',
+  'timeline',
+  'startMonth',
+  'ocr',
 ])
 const videos = "type GLOB 'video/*'"
 
@@ -64,12 +67,19 @@ export function mediaPages(db, present) {
       to,
       kind,
       mount,
+      timeline = false,
+      startMonth,
+      ocr,
     } = data
     if (
       !Number.isInteger(limit) ||
       limit < 1 ||
       limit > 120 ||
       typeof video !== 'boolean' ||
+      typeof timeline !== 'boolean' ||
+      (startMonth !== undefined &&
+        (!timeline || typeof startMonth !== 'string' || !validDay(startMonth + '-01'))) ||
+      (ocr !== undefined && !['complete', 'unfinished'].includes(ocr)) ||
       typeof oldest !== 'boolean' ||
       typeof exclude !== 'boolean' ||
       typeof query !== 'string' ||
@@ -93,7 +103,22 @@ export function mediaPages(db, present) {
     const terms = [...new Set(query.trim().toLowerCase().split(/\s+/).filter(Boolean))]
     const digest = createHmac('sha256', secret)
       .update(
-        JSON.stringify([revision, terms, video, oldest, ids, exclude, collection, from, to, kind, mount]),
+        JSON.stringify([
+          revision,
+          terms,
+          video,
+          oldest,
+          ids,
+          exclude,
+          collection,
+          from,
+          to,
+          kind,
+          mount,
+          timeline,
+          startMonth,
+          ocr,
+        ]),
       )
       .digest('hex')
     const token = (id) =>
@@ -107,6 +132,11 @@ export function mediaPages(db, present) {
     if (video || kind === 'video') filters.push(videos)
     if (kind === 'photo') filters.push("type GLOB 'image/*'")
     if (kind === 'live') filters.push('motion IS NOT NULL')
+    if (ocr)
+      filters.push(
+        (ocr === 'unfinished' ? 'NOT ' : '') +
+          "EXISTS (SELECT 1 FROM tasks t WHERE t.plugin='onepic.ocr' AND t.id=media.id AND t.state='complete')",
+      )
     if (mount) {
       filters.push('mount=?')
       args.push(mount)
@@ -147,9 +177,9 @@ export function mediaPages(db, present) {
     }
     // Only cache small aggregates, never a search string or a list of results.
     const where = () => (filters.length ? ' WHERE ' + filters.join(' AND ') : '')
-    let summary = counts.get(digest)
+    let summary = !ocr && counts.get(digest)
     if (!summary) {
-      if (!terms.length && !ids && !collection && !mount && !from && !to && !kind) {
+      if (!ocr && !terms.length && !ids && !collection && !mount && !from && !to && !kind) {
         const all = totals.get()
         summary = video ? { total: all.videos, videos: all.videos } : all
       } else {
@@ -161,7 +191,25 @@ export function mediaPages(db, present) {
           .get(...args)
       }
       if (counts.size >= 32) counts.delete(counts.keys().next().value)
-      counts.set(digest, summary)
+      if (!ocr) counts.set(digest, summary)
+    }
+    // Group across all matching pages, including dates before a jump.
+    const months =
+      timeline && !cursor
+        ? db
+            .prepare(
+              'SELECT substr(date,1,7) AS month, count(*) AS count FROM media' +
+                where() +
+                ' GROUP BY 1 ORDER BY 1 ' +
+                (oldest ? 'ASC' : 'DESC'),
+            )
+            .all(...args)
+        : undefined
+    if (startMonth && !after) {
+      const start = new Date(startMonth + '-01T00:00:00Z')
+      if (!oldest) start.setUTCMonth(start.getUTCMonth() + 1)
+      filters.push(oldest ? '-sortTime<=?' : '-sortTime>?')
+      args.push(-start.getTime())
     }
     if (after) {
       // The tuple alone causes a scan of the expression index in SQLite.
@@ -176,7 +224,12 @@ export function mediaPages(db, present) {
       .all(...args, limit + 1)
     const more = rows.length > limit
     if (more) rows.pop()
-    return { ...summary, items: rows.map(present), nextCursor: more ? token(rows.at(-1).id) : null }
+    return {
+      ...summary,
+      ...(months ? { months } : {}),
+      items: rows.map(present),
+      nextCursor: more ? token(rows.at(-1).id) : null,
+    }
   }
   return { page, counts: () => totals.get(), totalVideos: () => totals.get().videos }
 }

@@ -139,3 +139,42 @@ test('authenticated page API scans once, supports explicit refresh and keeps fil
   assert.equal((await post({ cursor: next.nextCursor })).status, 409)
   assert.equal((await (await post({ query: 'later' })).json()).items[0].title, 'later.png')
 })
+
+test('month jumps cover unloaded pages and keep the filtered timeline and total in both directions', async (t) => {
+  const { directory, database } = await fixture(t)
+  const lib = await library(directory, database)
+  t.after(() => lib.close())
+  for (const day of ['1999-12-10', '2024-02-29', '2024-03-06']) {
+    const file = join(directory, day + '.jpg')
+    await writeFile(file, 'sample')
+    const time = new Date(day + 'T12:00:00')
+    await utimes(file, time, time)
+  }
+  await lib.scan()
+  const base = { timeline: true, kind: 'photo' }
+  const page = lib.page(base)
+  assert.equal(page.items.length, 120)
+  assert.deepEqual(
+    page.months.map((m) => [m.month, m.count]),
+    [
+      ['2024-03', 1],
+      ['2024-02', 1],
+      ['2001-09', 129],
+      ['1999-12', 1],
+    ],
+  )
+  const last = lib.page({ ...base, startMonth: '1999-12' })
+  assert.equal(last.total, 132)
+  assert.equal(last.items.length, 1)
+  assert.equal(last.items[0].date, '1999-12-10')
+  assert.deepEqual(last.months, page.months)
+  const start = { ...base, oldest: true, startMonth: '2024-02', limit: 1 }
+  const next = lib.page(start)
+  assert.equal(next.items[0].date, '2024-02-29')
+  assert.deepEqual(next.months, page.months.toReversed())
+  assert.equal(lib.page({ ...start, cursor: next.nextCursor }).items[0].date, '2024-03-06')
+  assert.throws(() => lib.page({ ...start, startMonth: '2024-01', cursor: next.nextCursor }), { status: 409 })
+  assert.throws(() => lib.page({ ...base, startMonth: '2024-13' }), { status: 400 })
+  assert.throws(() => lib.page({ startMonth: '2024-10' }), { status: 400 })
+  assert.equal(lib.page({ ...base, from: '2024-03-01' }).months.length, 1)
+})

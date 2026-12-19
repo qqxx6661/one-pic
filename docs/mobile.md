@@ -26,6 +26,9 @@
 | POST /api/v1/trash/{id}/restore 或 purge | 提交与动作一致的 confirm，恢复或永久删除 |
 | POST /api/v1/plugins/ocr/install | 仅随镜像提供的插件支持。action 和 confirm 同为 install 或 uninstall。卸载保留进度，但停止识别及搜索 |
 | POST /api/v1/plugins/ocr | 用布尔值 suspended 暂停或恢复图库后台识别 |
+| GET /api/v1/resources | 返回 host、container、disk、workers、uptime、startedAt 等，CPU 比例以 1 为 100%，容量单位为字节。只在资源页可见时刷新 |
+| POST /api/v1/ocr/status | 发送 ids 数组，最多 256 个媒体 ID。返回对应 jobs、全库状态计数 counts、当前进度 current、自动加入规则 automatic |
+| POST /api/v1/ocr/batch | 先传 action 为 plan 预估 count。scope 为 all 或含 mount、relative、token 的目录对象，kind 为 all、photo 或 video。start 另传布尔值 auto，返回 added。传 true 替换自动规则，false 仅执行本批。disableAuto 关闭规则 |
 | GET /api/v1/ocr | bundled 标记可安装插件，photos 标记照片支持。未启用时 engine 为空。启用后返回采样间隔和任务 |
 | POST /api/v1/ocr/{id} | 识别一张照片或一段视频，或从断点继续。重复启动不创建第二份任务 |
 | POST /api/v1/ocr/{id}/pause | 暂停运行或等待中的任务 |
@@ -36,10 +39,12 @@
 | GET /api/v1/display/{id}/{version}.jpg | 按 display 加载 HEIC/HEIF 浏览版。下载仍用 url |
 | GET /api/v1/motion/{id}/{version}.mp4 | 用户点播放后，优先读 live.url，原片无法播放时再请求 live.fallback。用视频 ID 和版本。兼容版最长 6 秒 |
 | GET /api/v1/previews | 读取预览数、缓存文件字节数、磁盘上限、暂停状态与队列长度 |
-| POST /api/v1/previews | action 取 pause、resume 或 clear。清空另需布尔值 confirm 为 true |
+| POST /api/v1/previews | action 取 auto、demand、pause、resume 或 clear。清空会关闭自动生成。清空另需布尔值 confirm 为 true |
 | GET /api/file/{id} | 按需读取原件，支持单个 HTTP 字节范围 |
 
 **目录翻页**　首次发送 `{}` 获取最近 120 项。可选参数包括 `limit`（1–120）、`video`（只看视频）、`oldest`（最早在前）和 `query`（不超过 256 个字符的文件名关键词）。`ids` 限定指定媒体 ID，单次最多 16,384 个，设 `exclude: true` 可排除这批 ID。下次保持筛选条件并将响应的 nextCursor 作为 `cursor` 提交。nextCursor 为 null 表示结束。409 表示原游标已失效，应丢弃已加载列表并重查。查询条件不放进网址。
+
+**时间轴**　发送 `timeline: true` 在首页取得全量月份和计数 months。跳转时另传 YYYY-MM 格式的 startMonth，沿当前排序方向读取，以后翻页保留该参数。total 和 videos 仍按完整筛选范围计算。任务查询可传 ocr 为 complete 或 unfinished，由服务端筛选。
 
 **筛选与相册**　日期用 `from` 和 `to` 指定，可只传一端，按 YYYY-MM-DD 包含首尾两天。`mount` 取挂载目录 ID。`kind` 可为 photo、video 或 live。照片包含实况，视频仅含独立视频。使用 kind 时省略旧版 video 标志。`collection` 为 favorites 或相册 ID，不与 ids 混用。返回的单项媒体带可选的 collections 数组，缺省代表未加入任何集合。客户端不要拼装绝对文件路径。
 

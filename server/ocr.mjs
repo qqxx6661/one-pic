@@ -1,5 +1,7 @@
+import { batchIndex } from './ocr-batch.mjs'
+
 // Images produce one event at time zero. Videos use the plugin sampling interval. Scheduling is shared across plugins.
-export function createTextIndex(db, open, engine, registry) {
+export function createTextIndex(db, open, engine, registry, mounts) {
   db.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS plugin_installs(plugin TEXT PRIMARY KEY,engine TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS ocr_jobs(
@@ -31,6 +33,13 @@ export function createTextIndex(db, open, engine, registry) {
       COMMIT;`)
   }
   const queue = registry.register({ id: 'onepic.ocr', apiVersion: 1, provides: 'text.span.v1' })
+  const batches = batchIndex(db, mounts, engine, queue)
+  const watched = db.prepare(`SELECT j.id,t.state,t.done,j.durationMs FROM json_each(?) w
+    JOIN ocr_jobs j ON j.id=w.value JOIN tasks t ON t.plugin='onepic.ocr' AND t.id=j.id`)
+  const states = db.prepare("SELECT state,count(*) AS n FROM tasks WHERE plugin='onepic.ocr' GROUP BY state")
+  const current = db.prepare(
+    "SELECT id,done FROM tasks WHERE plugin='onepic.ocr' AND state='running' LIMIT 1",
+  )
   const optional = engine?.bundled === true
   const plugin = 'onepic.ocr'
   let installed = optional
@@ -151,13 +160,21 @@ export function createTextIndex(db, open, engine, registry) {
         queue.enable()
       } else if (action === 'uninstall' && installed) {
         db.prepare('DELETE FROM plugin_installs WHERE plugin=?').run(plugin)
+        batches.clear()
         installed = false
         queue.disable()
       }
       return true
     },
     suspend: queue.suspend,
-    status() {
+    onScan() {
+      if (installed) batches.onScan()
+    },
+    batch(data) {
+      if (!installed || !ready) throw Object.assign(Error('Plugin unavailable'), { status: 409 })
+      return batches.apply(data ?? {})
+    },
+    status(ids) {
       const capabilities = optional ? { bundled: engine.id, photos: !!engine.photos } : {}
       if (!installed || !ready) return { ...capabilities, engine: null, jobs: [] }
       return {
@@ -165,7 +182,14 @@ export function createTextIndex(db, open, engine, registry) {
         engine: engine.id,
         stepMs: engine.stepMs,
         suspended: queue.suspended,
-        jobs: list.all(),
+        ...(ids
+          ? {
+              counts: Object.fromEntries(states.all().map((row) => [row.state, row.n])),
+              current: current.get(),
+              automatic: batches.rule(),
+            }
+          : {}),
+        jobs: ids ? watched.all(JSON.stringify(ids)) : list.all(),
       }
     },
     change(id, action) {

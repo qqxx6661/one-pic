@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
       - name: Build the NAS image
         run: |
-          docker build --platform linux/amd64 -t onepic:0.8-nas \
+          docker build --platform linux/amd64 -t onepic:0.9-nas \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "org.opencontainers.image.version=$(node -p 'require("./package.json").version')" .
@@ -41,7 +41,7 @@ jobs:
 
       - name: Export the tested image
         if: github.event_name == 'push' && github.repository == 'qqxx6661/one-pic' && github.ref == 'refs/heads/feat/gallery-prototype' && !github.event.deleted
-        run: docker image save onepic:0.8-nas | gzip -1 > "$RUNNER_TEMP/onepic.tar.gz"
+        run: docker image save onepic:0.9-nas | gzip -1 > "$RUNNER_TEMP/onepic.tar.gz"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.event_name == 'push' && github.repository == 'qqxx6661/one-pic' && github.ref == 'refs/heads/feat/gallery-prototype' && !github.event.deleted
         with:
@@ -74,7 +74,7 @@ jobs:
         run: |
           set -euo pipefail
           docker image load -i onepic.tar.gz
-          src=onepic:0.8-nas
+          src=onepic:0.9-nas
           repo=ghcr.io/qqxx6661/one-pic
           test "$(docker image inspect "$src" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
           version=$(docker image inspect "$src" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')

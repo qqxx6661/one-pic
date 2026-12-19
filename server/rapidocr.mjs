@@ -1,3 +1,4 @@
+import { trackWorker } from './resources.mjs'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -18,6 +19,7 @@ export function rapidOCR(python) {
         child.once('error', () => resolve(false))
         child.once('close', (code) => resolve(code === 0))
       })
+      trackWorker(child, 'ocr')
       const stop = () => child.kill('SIGKILL')
       const timeout = setTimeout(stop, 90_000)
       signal.addEventListener('abort', stop, { once: true })

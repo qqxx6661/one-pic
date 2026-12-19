@@ -216,7 +216,6 @@ export async function library(
           SELECT m.id FROM staging s JOIN media m ON m.id=s.id WHERE m.version IS NOT s.version
         );
         INSERT OR REPLACE INTO media SELECT * FROM staging;
-        DELETE FROM staging;
         DELETE FROM seen`)
       // A shared identifier is sufficient across folders of one mount, but
       // never across mounts or for ambiguous copies of a pair.
@@ -235,8 +234,9 @@ export async function library(
             parent=(SELECT photo FROM pairs WHERE video=media.id)
           WHERE cid IS NOT NULL AND (motion IS NOT (SELECT video FROM pairs WHERE photo=media.id)
             OR parent IS NOT (SELECT photo FROM pairs WHERE video=media.id));
-          DELETE FROM pairs;
-          COMMIT`)
+          DELETE FROM pairs`)
+      ocr.onScan()
+      db.exec('DELETE FROM staging; COMMIT')
       lastScan = stats
     } catch (error) {
       db.exec('ROLLBACK')
@@ -318,7 +318,7 @@ export async function library(
     return { handle, size: stat.size, type: row.type, paired: !!row.parent }
   }
   const registry = taskRegistry(db)
-  const ocr = createTextIndex(db, openMedia, recognizer, registry)
+  const ocr = createTextIndex(db, openMedia, recognizer, registry, mounts)
   // Serialize scans and filesystem mutations to prevent stale scan commits.
   let tail = Promise.resolve()
   let closed = false
@@ -346,6 +346,7 @@ export async function library(
   }
   return {
     ocr,
+    batch: (data) => exclusive(() => ocr.batch(data)),
     previews,
     open: openMedia,
     prepare,

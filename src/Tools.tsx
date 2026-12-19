@@ -128,7 +128,7 @@ function OfflinePlugins({
             {ocr.configuring ? '处理中…' : active ? '卸载' : '安装插件'}
           </button>
         </div>
-        <p>从照片或视频详情中点「识别文字」，也可以在「处理任务」中逐项选择。不会自动分析整座图库。</p>
+        <p>前往「任务中心」按文件夹或全库批量识别，也可以让新内容在扫描后自动排队。</p>
         <details>
           <summary>识别方式与资源占用</summary>
           <p>
@@ -157,7 +157,7 @@ function OfflinePlugins({
               />
             </div>
             <button className="primary" onClick={tasks}>
-              前往处理任务
+              前往任务中心
             </button>
           </>
         )}
@@ -224,7 +224,7 @@ export function Plugins({
             <h3>画面文字</h3>
             <p>
               {ocr.status?.engine
-                ? '在视频详情或「处理任务」中启动识别。开关控制此浏览器的搜索和显示。正在进行的任务可单独暂停。'
+                ? '在视频详情或「任务中心」中启动识别。开关控制此浏览器的搜索和显示。正在进行的任务可单独暂停。'
                 : '在下方配置识别服务后，就能搜索视频中的文字并跳转播放。'}
             </p>
             <small>

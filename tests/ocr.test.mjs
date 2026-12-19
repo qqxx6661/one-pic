@@ -281,3 +281,90 @@ test('uninstall interrupts an active OCR lease, ignores late results and can res
   assert.equal(signals.length, 2)
   assert.equal((await lib.ocr.search({ query: '0042' })).hits.length, 1)
 })
+
+test('folder batch honors scope, selection tokens, paused jobs, new scans and restart', async (t) => {
+  const { directory, database } = await fixture(t)
+  const name = 'a_%',
+    dir = join(directory, name)
+  await mkdir(join(dir, 'sub'), { recursive: true })
+  await mkdir(dir + '2')
+  for (const file of ['photo.png', 'movie.mp4', 'sub/b.jpg']) await writeFile(join(dir, file), 'test')
+  await writeFile(join(dir + '2', 'other.png'), 'other')
+  const start = () => library(directory, database, { ...engine, photos: true })
+  let lib = await start()
+  t.after(() => lib.close())
+  const items = await lib.scan()
+  const root = lib.folders().folders[0]
+  const scope = { mount: root.id, ...(await lib.browse(root.id, { relative: name })).current }
+  const rule = { scope, kind: 'photo' }
+  lib.ocr.suspend(true)
+  assert.equal((await lib.batch({ ...rule, action: 'plan' })).count, 2)
+  await assert.rejects(lib.batch({ ...rule, scope: { ...scope, token: '0'.repeat(64) }, action: 'plan' }), {
+    status: 409,
+  })
+  await assert.rejects(
+    lib.batch({ ...rule, scope: { ...scope, relative: '../' }, action: 'start', auto: true }),
+    { status: 400 },
+  )
+  assert.equal((await lib.batch({ ...rule, action: 'start', auto: true })).added, 2)
+  const id = items.find((m) => m.title === 'photo.png').id
+  assert.ok(lib.ocr.change(id, 'pause'))
+  assert.equal((await lib.batch({ ...rule, action: 'start', auto: false })).added, 0)
+  assert.equal(lib.ocr.status([id]).jobs.length, 1)
+  assert.deepEqual(lib.ocr.status([]).counts, { paused: 1, queued: 1 })
+  lib.close()
+  lib = await start()
+  await writeFile(join(dir, 'more.jpg'), 'extra')
+  await writeFile(join(dir, 'other.mp4'), 'extra')
+  await lib.scan()
+  assert.deepEqual(lib.ocr.status([]).counts, { paused: 1, queued: 2 })
+  assert.equal(lib.ocr.status([]).jobs.length, 0)
+  assert.equal(lib.page({ ocr: 'complete' }).total, 0)
+  lib.ocr.suspend(false)
+  await until(() => lib.ocr.status([]).counts.complete === 2)
+  assert.equal(lib.page({ ocr: 'complete' }).total, 2)
+  assert.equal(lib.page({ ocr: 'unfinished' }).total, items.length)
+  lib.ocr.change(id, 'delete')
+  await lib.scan()
+  assert.equal(lib.ocr.status([id]).jobs.length, 0)
+  await lib.batch({ action: 'disableAuto' })
+  await writeFile(join(dir, 'skip.png'), 'later')
+  await lib.scan()
+  assert.deepEqual(lib.ocr.status([]).counts, { complete: 2 })
+  assert.equal((await lib.batch({ action: 'plan', scope: 'all', kind: 'all' })).count, items.length + 1)
+})
+
+test('resource and batch routes require authentication and compact status is bounded', async (t) => {
+  const options = await fixture(t)
+  const app = await createApp({ ...options, recognizer: engine })
+  await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve))
+  t.after(() => app.close())
+  const url = 'http://127.0.0.1:' + app.address().port
+  let cookie = ''
+  function request(path, body, extra) {
+    return fetch(url + '/api/' + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { cookie, 'Content-Type': 'application/json', ...extra },
+      body: JSON.stringify(body),
+    })
+  }
+  const batch = 'v1/ocr/batch',
+    status = 'v1/ocr/status'
+  const rule = { action: 'start', scope: 'all', kind: 'video', auto: false }
+  assert.equal((await request('v1/resources')).status, 401)
+  assert.equal((await request(batch, rule)).status, 401)
+  const login = await request('login', { password: options.password })
+  cookie = login.headers.get('set-cookie').split(';')[0]
+  await request('media')
+  assert.equal((await request(batch, rule, { origin: 'https://wrong.invalid' })).status, 403)
+  assert.equal((await request(batch, { ...rule, kind: 'photo' })).status, 400)
+  assert.equal((await request(batch, { ...rule, scope: null })).status, 400)
+  assert.equal((await request(status, { ids: Array(257).fill('0'.repeat(64)) })).status, 400)
+  assert.equal((await (await request(batch, rule)).json()).added, 1)
+  const result = await (await request(status, { ids: [] })).json()
+  assert.deepEqual(result.jobs, [])
+  assert.ok(result.counts.running || result.counts.complete)
+  const report = await (await request('v1/resources')).json()
+  assert.ok(report.disk.total > 0 && report.startedAt > 0)
+  assert.ok(!JSON.stringify(report).includes(options.directory))
+})

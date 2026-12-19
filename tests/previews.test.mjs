@@ -216,3 +216,96 @@ test(
     assert.equal(lib.previews.status().count, 0)
   },
 )
+
+test('idle mode gates work on load, only decodes misses, persists and never churns a full cache', async (t) => {
+  const { open } = await setup(t, 10)
+  let task,
+    delay,
+    calls = 0,
+    cpu = 0.8
+  const render = async () => {
+    calls++
+    return { jpeg: Buffer.alloc(200000), seconds: null }
+  }
+  const config = {
+    limitMiB: 1,
+    sample: () => ({ host: { cpu }, container: { cpu: 0.1 } }),
+    schedule: (f, ms) => {
+      task = f
+      delay = ms
+    },
+  }
+  let lib = await open(render, config)
+  t.after(() => lib.close())
+  const rows = await lib.scan()
+  assert.equal(task, undefined)
+  async function tick() {
+    await sleep(3)
+    const work = task
+    task = undefined
+    await work()
+  }
+  const store = lib.previews
+  await read(store, rows[0])
+  store.control('auto')
+  await tick()
+  assert.equal(store.status().auto.state, 'busy')
+  assert.equal(calls, 1)
+  assert.equal(delay, 30000)
+  cpu = 0.4
+  await tick()
+  assert.equal(delay, 12000)
+  assert.equal(calls, 2)
+  assert.equal(store.status().auto.generated, 1)
+  cpu = 0.1
+  await tick()
+  assert.equal(delay, 3000)
+  store.control('pause')
+  await tick() // stale timer
+  assert.equal(calls, 3)
+  lib.close()
+  lib = await open(render, config)
+  await lib.scan()
+  assert.equal(lib.previews.status().auto.enabled, true)
+  assert.equal(lib.previews.status().paused, true)
+  lib.previews.control('resume')
+  for (let i = 0; i < 10 && task; i++) await tick()
+  assert.equal(lib.previews.status().auto.state, 'full')
+  assert.equal((await read(lib.previews, rows[0])).cache, 'hit')
+  assert.equal(lib.previews.status().count, 5)
+  assert.ok(lib.previews.status().bytes <= 1024 ** 2)
+  lib.previews.control('clear')
+  assert.equal(lib.previews.status().auto.enabled, false)
+  assert.equal(lib.previews.status().count, 0)
+})
+
+test('clearing during idle decode cancels it and prevents a late write', async (t) => {
+  const { open } = await setup(t, 1)
+  let tick
+  const started = Promise.withResolvers(),
+    release = Promise.withResolvers()
+  const lib = await open(
+    async (_, signal) => {
+      started.resolve(signal)
+      await release.promise
+      return fake()
+    },
+    {
+      sample: () => ({ host: { cpu: 0 }, container: { cpu: null } }),
+      schedule: (fn) => {
+        tick = fn
+      },
+    },
+  )
+  t.after(() => lib.close())
+  await lib.scan()
+  lib.previews.control('auto')
+  const active = tick()
+  const signal = await started.promise
+  lib.previews.control('clear')
+  assert.equal(signal.aborted, true)
+  release.resolve()
+  await active
+  await sleep(20)
+  assert.equal(lib.previews.status().count, 0)
+})

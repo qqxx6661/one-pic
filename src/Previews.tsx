@@ -129,7 +129,20 @@ function PrivatePoster({ url, alt, onDuration }: Props) {
   )
 }
 
+const reasons = {
+  off: '已关闭',
+  waiting: '等待读取负载',
+  busy: 'CPU 繁忙，稍后继续',
+  memory: '可用内存不足，稍后继续',
+  foreground: '优先处理当前浏览',
+  idle: '空闲时生成',
+  slow: '已减速',
+  checking: '检查已有缓存',
+  done: '已检查完本次图库',
+  full: '缓存空间不足，已停止预生成',
+}
 type Cache = {
+  auto: { enabled: boolean; state: keyof typeof reasons; skipped: number; generated: number }
   bytes: number
   limit: number
   count: number
@@ -157,7 +170,14 @@ export function PreviewSettings() {
         if (controller.signal.aborted) return
         setState(data)
         setError(false)
-        if (!data.paused && (initial || data.running || data.queued)) timer = window.setTimeout(refresh, 2000)
+        if (
+          !data.paused &&
+          (initial ||
+            data.running ||
+            data.queued ||
+            (data.auto.enabled && !['done', 'full'].includes(data.auto.state)))
+        )
+          timer = window.setTimeout(refresh, 2000)
         initial = false
       } catch {
         if (!controller.signal.aborted) setError(true)
@@ -170,7 +190,7 @@ export function PreviewSettings() {
     }
   }, [pending])
 
-  async function change(action: 'pause' | 'resume' | 'clear') {
+  async function change(action: 'pause' | 'resume' | 'clear' | 'auto' | 'demand') {
     setPending(true)
     setError(false)
     try {
@@ -183,7 +203,8 @@ export function PreviewSettings() {
       const data: Cache = await response.json()
       setState(data)
       setConfirm(false)
-      window.dispatchEvent(new CustomEvent('preview-change', { detail: data.paused ? 'pause' : action }))
+      if (action !== 'auto' && action !== 'demand')
+        window.dispatchEvent(new CustomEvent('preview-change', { detail: data.paused ? 'pause' : action }))
     } catch {
       setError(true)
     } finally {
@@ -204,14 +225,39 @@ export function PreviewSettings() {
             <small>
               {state.count} 张 · {(state.bytes / 1048576).toFixed(1)} / {state.limit / 1048576} MiB
             </small>
-            <small>{state.paused ? '已暂停' : state.running ? '正在生成' : '按需生成'}</small>
+            <small>
+              {state.paused
+                ? '已暂停'
+                : state.auto.enabled
+                  ? reasons[state.auto.state]
+                  : state.running
+                    ? '正在生成'
+                    : '按需生成'}
+            </small>
           </div>
+          {!confirm && (
+            <label className="batchAuto">
+              <input
+                type="checkbox"
+                checked={state.auto.enabled}
+                disabled={pending || state.paused}
+                onChange={() => change(state.auto.enabled ? 'demand' : 'auto')}
+              />
+              空闲时自动生成缩略图
+            </label>
+          )}
           <p>
             {confirm
-              ? '清空后，下次浏览时会重新生成小图。原件、相册和识别结果都会保留。'
+              ? '清空后会关闭自动生成，保留原件、相册和识别结果。'
               : state.paused
                 ? '已有小图仍可使用。恢复后会继续生成当前页面需要的小图。'
-                : '只为浏览到的照片和视频生成小图。空间不足时自动清理较久未使用的小图。'}
+                : state.auto.enabled
+                  ? '从新到旧逐张生成，忙时减速或等待，缓存满时停止。本轮新增 ' +
+                    state.auto.generated +
+                    ' 张，跳过 ' +
+                    state.auto.skipped +
+                    ' 项。'
+                  : '仅在浏览时生成照片小图和视频封面。缓存满时替换较久未使用的小图。'}
           </p>
           <div className="previewActions">
             {confirm ? (

@@ -1,3 +1,4 @@
+import { resourceReport } from './resources.mjs'
 import { createServer } from 'node:http'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -63,6 +64,7 @@ export async function createApp({
   const catalog = directory
     ? await library(directory, database, recognizer, scanDelayMs, previewOptions, livePhotos)
     : null
+  const resources = catalog && resourceReport(database)
   const tokens = new Map()
   const failed = []
   const mode = catalog?.previews ? 'previews' : 'on'
@@ -136,6 +138,10 @@ export async function createApp({
     if (path.startsWith('/api/v1/')) {
       const { ocr, previews } = catalog
       const json = (data) => send(200, JSON.stringify(data), 'application/json')
+      if (read && path === '/api/v1/resources') {
+        return json({ ...(await resources()), previews: previews?.status() })
+      }
+      const progress = () => ocr.status(req.headers['x-onepic-compact'] === '1' ? [] : undefined)
       if (path === '/api/v1/collections') {
         if (!read && req.method !== 'POST') return send(405)
         if (!read && req.headers['content-type'] !== 'application/json') return send(415)
@@ -158,6 +164,7 @@ export async function createApp({
         await catalog.prepare(true)
         if (!(tokens.get(token) > Date.now())) return send(401)
         try {
+          if (data?.ocr && !ocr.enabled) return send(404)
           return json(catalog.page(data))
         } catch (err) {
           if (err.status === 400 || err.status === 409) return send(err.status)
@@ -230,7 +237,30 @@ export async function createApp({
           return send(err.status || 409)
         }
       }
-      if (read && path === '/api/v1/ocr') return json(ocr.status())
+      if (read && path === '/api/v1/ocr') return json(progress())
+      if (path === '/api/v1/ocr/status' || path === '/api/v1/ocr/batch') {
+        if (req.method !== 'POST') return send(405)
+        if (req.headers['content-type'] !== 'application/json') return send(415)
+        const { data, error } = await readJson(req, 32 * 1024)
+        if (error) return send(error)
+        if (!(tokens.get(token) > Date.now())) return send(401)
+        if (path.endsWith('/status')) {
+          const ids = data?.ids
+          if (
+            !Array.isArray(ids) ||
+            ids.length > 256 ||
+            ids.some((id) => typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id))
+          )
+            return send(400)
+          return json(ocr.status(ids))
+        }
+        if (!ocr.enabled) return send(404)
+        try {
+          return json(await catalog.batch(data))
+        } catch (err) {
+          return send(err.status || 409)
+        }
+      }
       if (path === '/api/v1/plugins/ocr/install') {
         if (req.method !== 'POST') return send(405)
         if (req.headers['content-type'] !== 'application/json') return send(415)
@@ -238,7 +268,7 @@ export async function createApp({
         if (error) return send(error)
         if (!(tokens.get(token) > Date.now())) return send(401)
         if (!['install', 'uninstall'].includes(data?.action) || data.confirm !== data.action) return send(400)
-        return ocr.configure(data.action) ? json(ocr.status()) : send(409)
+        return ocr.configure(data.action) ? json(progress()) : send(409)
       }
       if (!ocr.enabled) return send(404)
       if (!read && req.headers['content-type'] !== 'application/json') return send(415)
@@ -246,7 +276,7 @@ export async function createApp({
         const { data, error } = await readJson(req)
         if (error || typeof data?.suspended !== 'boolean') return send(error || 400)
         ocr.suspend(data.suspended)
-        return json(ocr.status())
+        return json(progress())
       }
       if (req.method === 'POST' && path === '/api/v1/search/ocr') {
         const { data, error } = await readJson(req)
@@ -275,7 +305,7 @@ export async function createApp({
               : 'start'
             : null
       if (!action) return send(405)
-      return ocr.change(task[1], action) ? json(ocr.status()) : send(404)
+      return ocr.change(task[1], action) ? json(progress()) : send(404)
     }
     if (!read) return send(405)
     if (path === '/api/media') {

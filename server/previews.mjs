@@ -1,3 +1,4 @@
+import { prewarm } from './prewarm.mjs'
 import { makePreview } from './preview-worker.mjs'
 
 const MiB = 1024 * 1024
@@ -5,7 +6,12 @@ const maxJobs = 24
 
 // The attached cache is disposable. Auto-vacuum returns space on eviction and
 // clearing never rewrites library.sqlite or touches an original.
-export function createPreviews(db, path, open, { limitMiB = 256, delayMs = 120, render = makePreview }) {
+export function createPreviews(
+  db,
+  path,
+  open,
+  { limitMiB = 256, delayMs = 120, render = makePreview, sample, schedule },
+) {
   if (!Number.isInteger(limitMiB) || limitMiB < 1 || limitMiB > 4096)
     throw Error('Invalid ONEPIC_PREVIEW_CACHE_MB (1–4096)')
   if (!Number.isInteger(delayMs) || delayMs < 0 || delayMs > 5000)
@@ -52,9 +58,16 @@ export function createPreviews(db, path, open, { limitMiB = 256, delayMs = 120, 
   let closed = false
   let cooldown
 
+  const warmer = prewarm(db, {
+    sample,
+    schedule,
+    busy: () => !!running || !!cooldown || jobs.size > 0,
+    generate: ({ id, version }, signal) => read(id, version, signal, 'thumb', true),
+  })
   function status() {
     return {
       paused,
+      auto: warmer.status(),
       limit,
       bytes: bytes(),
       count: count.get().n,
@@ -101,7 +114,9 @@ export function createPreviews(db, path, open, { limitMiB = 256, delayMs = 120, 
     if (job.kind !== 'thumb') return { ...frame, cache: 'transient' }
     if (signal.aborted) return { status: 204 }
     try {
-      reserve(frame.jpeg.length + 6 * pageSize)
+      const space = frame.jpeg.length + 6 * pageSize
+      if (job.background && bytes() + space > limit) return { cache: 'bypass' }
+      reserve(space)
       insert.run(id, version, Date.now(), frame.seconds, frame.jpeg)
     } catch {
       // A full cache volume must not prevent viewing a successfully decoded frame.
@@ -137,7 +152,7 @@ export function createPreviews(db, path, open, { limitMiB = 256, delayMs = 120, 
     job.resolve({ status: 204 })
   }
 
-  async function read(id, version, signal, kind = 'thumb') {
+  async function read(id, version, signal, kind = 'thumb', background = false) {
     const file = await source(id, version)
     if (!file) return { status: 404 }
     await file.handle.close()
@@ -146,7 +161,7 @@ export function createPreviews(db, path, open, { limitMiB = 256, delayMs = 120, 
     const hit = kind === 'thumb' && lookup.get(id, version)
     if (hit) {
       // Avoid a database write on every view.
-      if (Date.now() - hit.touched > 3600_000) {
+      if (!background && Date.now() - hit.touched > 3600_000) {
         try {
           touch.run(Date.now(), id, version)
         } catch {
@@ -160,6 +175,7 @@ export function createPreviews(db, path, open, { limitMiB = 256, delayMs = 120, 
     if (failed.get(key) > Date.now()) return { status: 422 }
     failed.delete(key)
     let job = jobs.get(key)
+    if (background && (running || cooldown || jobs.size)) return { status: 503 }
     if (!job) {
       if (jobs.size >= maxJobs + (kind === 'thumb' ? 0 : 1)) return { status: 503 }
       job = {
@@ -167,12 +183,14 @@ export function createPreviews(db, path, open, { limitMiB = 256, delayMs = 120, 
         id,
         version,
         kind,
+        background,
         users: 0,
         controller: new AbortController(),
         ...Promise.withResolvers(),
       }
       jobs.set(key, job)
     }
+    if (!background) job.background = false
     job.users++
     const release = () => {
       if (--job.users === 0 && jobs.get(key) === job) cancel(job)
@@ -194,7 +212,10 @@ export function createPreviews(db, path, open, { limitMiB = 256, delayMs = 120, 
         const value = action === 'pause'
         db.prepare('INSERT OR REPLACE INTO preview_settings VALUES (1,?)').run(Number(value))
         paused = value
-      } else if (action !== 'clear') return null
+      } else if (action === 'auto' || action === 'demand' || action === 'clear') {
+        warmer.set(action === 'auto')
+      } else return null
+      warmer.reset(paused)
       if (paused || action === 'clear') {
         for (const job of jobs.values()) if (job.kind === 'thumb') cancel(job)
       }
@@ -206,6 +227,7 @@ export function createPreviews(db, path, open, { limitMiB = 256, delayMs = 120, 
     },
     reconcile() {
       prune.run()
+      warmer.reconcile(paused)
     },
     remove(id) {
       forget.run(id)
@@ -213,6 +235,7 @@ export function createPreviews(db, path, open, { limitMiB = 256, delayMs = 120, 
     },
     close() {
       closed = true
+      warmer.cancel()
       clearTimeout(cooldown)
       for (const job of jobs.values()) cancel(job)
     },

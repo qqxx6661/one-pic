@@ -1,0 +1,383 @@
+/* Fit the visual viewport even at fractional Android device widths. */
+html,
+body {
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+}
+main,
+#root,
+.heading > *,
+.taskIntro > *,
+.lineRow > div,
+.modal,
+.searchBar,
+.modal input {
+  min-width: 0;
+}
+main,
+.modal {
+  overflow-wrap: anywhere;
+}
+.day {
+  scroll-margin-top: calc(var(--header) + 15px);
+}
+.withTimeline {
+  padding-right: max(78px, var(--pad));
+}
+.timeline {
+  position: fixed;
+  z-index: 6;
+  top: calc(var(--header) + 24px);
+  right: 10px;
+  bottom: max(36px, env(safe-area-inset-bottom));
+  width: 58px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  color: var(--muted);
+  user-select: none;
+}
+.timeline label {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin: 0 -5px 22px;
+  color: var(--blue);
+  border-radius: 9px;
+  background: #f2f6ff;
+}
+.timeline label:focus-within {
+  outline: 2px solid var(--blue);
+}
+.timeline select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  font-size: 16px;
+}
+.timeRail {
+  flex: 1;
+  max-height: 62vh;
+  width: 100%;
+  position: relative;
+  touch-action: none;
+  cursor: ns-resize;
+}
+.timeRail:before {
+  content: '';
+  position: absolute;
+  inset: 0 11px 0 auto;
+  width: 2px;
+  background: #e6ebf2;
+}
+.timeRail span {
+  position: absolute;
+  right: 6px;
+  height: 2px;
+  width: 9px;
+  border-radius: 4px;
+  background: #c3cedd;
+}
+.timeRail b,
+.timeRail em {
+  position: absolute;
+  right: 16px;
+  transform: translateY(-50%);
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.timeRail em {
+  font-size: 11px;
+}
+.timeRail .selected {
+  background: var(--blue);
+  height: 4px;
+  width: 13px;
+  color: var(--blue);
+  right: 5px;
+  z-index: 1;
+}
+.timeRail output {
+  position: absolute;
+  right: 100%;
+  transform: translateY(-50%);
+  padding: 8px 14px;
+  white-space: nowrap;
+  background: var(--blue);
+  box-shadow: 0 5px 14px #001d4633;
+  color: white;
+  font-size: 13px;
+  border-radius: 10px;
+}
+.jumpBack {
+  font-size: 14px;
+  color: var(--blue);
+  margin-top: 14px;
+}
+.centerTabs {
+  margin-top: 14px;
+}
+.batch {
+  margin-top: 18px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.batchFields,
+.batchStart,
+.scopeLine,
+.batchAuto,
+.resources h3,
+.uptime {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.batchFields label {
+  color: #51617c;
+  font-size: 13px;
+  flex: 1 1 150px;
+  min-width: 0;
+}
+.batch select {
+  display: block;
+  margin-top: 6px;
+  width: 100%;
+  padding: 8px 10px;
+  min-height: 42px;
+  font-size: 14px;
+  color: var(--ink);
+  background: white;
+  border-radius: 10px;
+  border: 1px solid #d8e0ef;
+  text-overflow: ellipsis;
+}
+.scopeLine {
+  font-size: 13px;
+  color: var(--muted);
+}
+.scopeLine button {
+  color: var(--blue);
+}
+.batchAuto {
+  font-size: 14px;
+  cursor: pointer;
+}
+.batchAuto input {
+  margin: 0;
+  width: 17px;
+  height: 17px;
+  accent-color: var(--blue);
+  flex: none;
+}
+.previewSettings .batchAuto {
+  margin-top: 14px;
+}
+.resources {
+  max-width: 1120px;
+}
+.resources p {
+  font-size: 13px;
+  margin: 12px 0;
+}
+.resources .uptime {
+  margin-block: 20px;
+  gap: 7px;
+}
+.resources .uptime svg {
+  color: #168b6a;
+}
+.meters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.meters section {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 20px;
+}
+.resources h3 {
+  font-size: 16px;
+  gap: 8px;
+}
+.resources h3 svg {
+  color: var(--blue);
+}
+.resources h2 {
+  margin: 28px 0 6px;
+}
+.resources small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.resources .row {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.gauge,
+.diskSizes {
+  margin-top: 17px;
+  font-size: 13px;
+}
+.gauge progress {
+  display: block;
+  width: 100%;
+  accent-color: var(--blue);
+  margin: 5px 0;
+  height: 8px;
+}
+.meters section:nth-child(2) progress {
+  accent-color: #159778;
+}
+.meters section:nth-child(3) progress {
+  accent-color: #8765cc;
+}
+.diskSizes .row + .row {
+  margin-top: 4px;
+}
+.workMeter {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1.3fr 1.5fr 1fr 1fr 1fr;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  padding: 16px 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.workMeter small {
+  display: block;
+  margin-bottom: 3px;
+}
+.workMeter h3 {
+  margin-bottom: 3px;
+}
+@media (max-width: 1050px) {
+  .meters section {
+    padding: 15px;
+  }
+}
+@media (max-width: 860px) {
+  header,
+  main {
+    padding-left: max(var(--pad), env(safe-area-inset-left));
+    padding-right: max(var(--pad), env(safe-area-inset-right));
+  }
+  .brandArea {
+    padding-left: 0;
+  }
+  .headerActions {
+    gap: 10px;
+  }
+  .timeline {
+    right: env(safe-area-inset-right);
+    width: 32px;
+    bottom: calc(env(safe-area-inset-bottom) + 32px);
+    top: calc(var(--header) + 16px);
+  }
+  .timeline label {
+    background: none;
+    width: 32px;
+    margin-inline: 0;
+    height: 42px;
+  }
+  .timeRail:before {
+    right: 15px;
+  }
+  .timeRail span,
+  .timeRail .selected {
+    right: 10px;
+  }
+  .timeRail b {
+    right: 6px;
+    background: white;
+    transform: translate(50%, -50%);
+    font-size: 10px;
+    padding-block: 2px;
+  }
+  .timeRail em {
+    display: none;
+  }
+  .withTimeline {
+    padding-right: calc(34px + env(safe-area-inset-right));
+  }
+  .heading .controls {
+    flex-shrink: 0;
+  }
+}
+@media (max-width: 720px) {
+  .meters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workMeter {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    font-size: 13px;
+    gap: 12px;
+  }
+  .workMeter div:nth-child(2) {
+    grid-column: span 2;
+    text-align: right;
+  }
+  .resources .uptime {
+    font-size: 12px;
+  }
+  .batch select {
+    font-size: 16px;
+  }
+  .batchStart .primary,
+  .batchStart .soft {
+    padding: 10px 12px;
+  }
+  .taskMedia span {
+    min-width: 0;
+  }
+  .taskSummary .row {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 420px) {
+  .withTimeline .heading .count {
+    order: 3;
+    width: 100%;
+    display: block;
+    margin: 0;
+  }
+  .withTimeline .heading {
+    gap: 3px;
+  }
+  .modal {
+    padding: 18px;
+  }
+  .modal .row {
+    flex-wrap: wrap;
+  }
+  .taskIntro {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .batchFields label {
+    flex-basis: 100%;
+  }
+  .previewActions .soft {
+    padding-inline: 12px;
+  }
+}
+@media (max-width: 355px) {
+  .headerActions .primary.import {
+    padding: 8px;
+  }
+  .headerActions .import svg {
+    display: none;
+  }
+  .headerActions {
+    gap: 7px;
+  }
+}

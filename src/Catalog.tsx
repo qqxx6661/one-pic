@@ -9,11 +9,13 @@ type Filter = Selection & {
   video?: boolean
   oldest?: boolean
   query?: string
-  ids?: string[]
-  exclude?: boolean
+  timeline?: boolean
+  startMonth?: string
+  ocr?: 'complete' | 'unfinished'
   limit?: number
 }
-type Result = { total: number; videos: number; items: Media[]; nextCursor: string | null }
+export type Month = { month: string; count: number }
+type Result = { months?: Month[]; total: number; videos: number; items: Media[]; nextCursor: string | null }
 const empty: Result = { total: 0, videos: 0, items: [], nextCursor: null }
 
 // The query is sent in the request body so private filenames stay out of URLs.
@@ -57,7 +59,10 @@ export function useCatalog(filter: Filter | null, generation: number | string, l
       const data: Result = await response.json()
       if (signal.aborted) return
       const items = stale ? data.items : [...current.items, ...data.items]
-      setResult({ key, data: { ...data, items } })
+      setResult({
+        key,
+        data: { ...data, months: data.months ?? (stale ? undefined : current.months), items },
+      })
       if (!stale) return data.items
     } catch {
       if (!signal.aborted) setFailed(key)
@@ -87,7 +92,14 @@ export function useCatalog(filter: Filter | null, generation: number | string, l
 
   const error = !!key && failed === key
   const waiting = !!key && !error && (loading || result?.key !== key)
-  const remaining = current.total - current.items.length
+  const start = filter?.startMonth
+  const skipped = start
+    ? current.months?.reduce(
+        (n, m) => n + ((filter.oldest ? m.month < start : m.month > start) ? m.count : 0),
+        0,
+      )
+    : 0
+  const remaining = current.total - current.items.length - (skipped ?? 0)
   const more = !showcase && key && (
     <>
       {restarted && (

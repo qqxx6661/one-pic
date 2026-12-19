@@ -1,3 +1,4 @@
+import { trackWorker } from './resources.mjs'
 import { spawn } from 'node:child_process'
 
 const formats = {
@@ -159,6 +160,7 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
       env: { PATH: process.env.PATH, MALLOC_ARENA_MAX: '1', OMP_NUM_THREADS: '1' },
     },
   )
+  trackWorker(child, kind === 'text' || kind === 'sample' ? 'ocr' : 'previews')
   const stop = () => child.kill('SIGKILL')
   signal.addEventListener('abort', stop, { once: true })
   const timer = setTimeout(stop, motion ? 15000 : heif ? 12000 : 8000)

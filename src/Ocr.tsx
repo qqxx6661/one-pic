@@ -10,7 +10,12 @@ const states = {
   complete: '已完成',
 }
 type Job = { id: string; state: keyof typeof states; done: number; durationMs: number | null }
+export type Scope = 'all' | { mount: string; relative: string; token: string }
+export type Rule = { scope: Scope; kind: 'all' | 'photo' | 'video' }
 type Status = {
+  counts?: Partial<Record<keyof typeof states, number>>
+  current?: { id: string; done: number }
+  automatic?: Rule | null
   bundled?: string
   photos?: boolean
   suspended?: boolean
@@ -36,6 +41,8 @@ export function useOcr(enabled: boolean, lock: () => void) {
   const [status, setStatus] = useState<Status>()
   const [problem, setProblem] = useState('')
   const [configuring, busy] = useState(false)
+  const [ids, watch] = useState<string[]>([])
+  const request = JSON.stringify({ ids })
   const [revision, refresh] = useState(0)
   useEffect(() => {
     if (showcase || !enabled) {
@@ -46,7 +53,12 @@ export function useOcr(enabled: boolean, lock: () => void) {
     let timer: number
     async function update() {
       try {
-        const res = await fetch(base + 'ocr', { signal: abort.signal })
+        const res = await fetch(base + 'ocr/status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: request,
+          signal: abort.signal,
+        })
         if (res.status === 401) return lock()
         if (!res.ok) throw Error()
         const next: Status = await res.json()
@@ -54,7 +66,10 @@ export function useOcr(enabled: boolean, lock: () => void) {
         setStatus(next)
         setProblem('')
         if (next.engine || next.bundled)
-          timer = window.setTimeout(update, !next.suspended && next.jobs.some(active) ? 1000 : 10000)
+          timer = window.setTimeout(
+            update,
+            !next.suspended && (next.counts?.queued || next.counts?.running) ? 1000 : 10000,
+          )
       } catch {
         if (!abort.signal.aborted) {
           setProblem('无法读取识别进度，正在重试')
@@ -67,7 +82,7 @@ export function useOcr(enabled: boolean, lock: () => void) {
       abort.abort()
       clearTimeout(timer)
     }
-  }, [enabled, revision, lock])
+  }, [enabled, revision, lock, request])
 
   async function change(id: string, action: 'start' | 'pause' | 'delete') {
     if (showcase || !enabled || !status?.engine) return
@@ -84,7 +99,7 @@ export function useOcr(enabled: boolean, lock: () => void) {
       const res = await fetch(base + path, {
         method,
         body: body ? JSON.stringify(body) : undefined,
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-OnePic-Compact': '1' },
       })
       if (res.status === 401) return lock()
       if (!res.ok) throw Error()
@@ -108,7 +123,7 @@ export function useOcr(enabled: boolean, lock: () => void) {
     try {
       const res = await fetch(base + 'plugins/ocr/install', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-OnePic-Compact': '1' },
         body: JSON.stringify({ action, confirm: action }),
       })
       if (res.status === 401) return lock()
@@ -122,7 +137,24 @@ export function useOcr(enabled: boolean, lock: () => void) {
       busy(false)
     }
   }
-  return { status, problem, change, lock, suspend, configure, configuring }
+  async function batch(
+    data: ({ action: 'plan' | 'start'; auto?: boolean } & Rule) | { action: 'disableAuto' },
+    signal?: AbortSignal,
+  ) {
+    if (showcase || !enabled || !status?.engine) throw Error()
+    const res = await fetch(base + 'ocr/batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+      signal,
+    })
+    if (res.status === 401) lock()
+    if (!res.ok) throw Error()
+    const result = await res.json()
+    if (data.action !== 'plan') refresh((n) => n + 1)
+    return result
+  }
+  return { status, problem, change, lock, watch, batch, suspend, configure, configuring }
 }
 export type Ocr = ReturnType<typeof useOcr>
 
@@ -132,13 +164,18 @@ export function useTextHits(ocr: Ocr | undefined, query: string, mediaId?: strin
   const [offset, setOffset] = useState(0)
   const [error, setError] = useState(false)
   const [loading, setLoading] = useState(false)
-  const jobs = ocr?.status?.jobs.filter((j) => !mediaId || j.id === mediaId)
+  const jobs = ocr?.status?.jobs.filter((j) => j.id === mediaId)
   const key =
     ocr?.status?.engine && (query.trim() || mediaId)
       ? JSON.stringify([query, mediaId, jobs?.map((j) => j.id)])
       : ''
   // Keep the current results visible during indexing. Avoid resetting paged searches on each frame.
-  const progress = offset === 0 ? jobs?.map((j) => j.done).join(',') : ''
+  const progress =
+    offset === 0
+      ? mediaId
+        ? jobs?.map((j) => j.done).join(',')
+        : JSON.stringify([ocr?.status?.counts?.complete, ocr?.status?.current])
+      : ''
   const lock = ocr?.lock
   useEffect(() => {
     setOffset(0)

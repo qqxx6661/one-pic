@@ -64,7 +64,10 @@ import { Plugins, StorageNote, Switch } from './Tools'
 import { Poster, PreviewSettings } from './Previews'
 import { Viewer } from './Viewer'
 import { useOcr, useTextHits } from './Ocr'
+import { Timeline, localMonths, monthName } from './Timeline'
+import { Resources } from './Resources'
 import './styles.css'
+import './center.css'
 
 const nav = [
   ['图库', Images],
@@ -72,7 +75,7 @@ const nav = [
   ['收藏', Heart],
   ['相册', Albums],
   ['智能搜索', Sparkles],
-  ['处理任务', ListChecks],
+  ['任务中心', ListChecks],
   ['插件中心', Puzzle],
 ] as const
 type Page = (typeof nav)[number][0]
@@ -217,7 +220,7 @@ function Modal({ title, close, children }: { title: string; close: () => void; c
   )
 }
 function demoPage(): Page {
-  if (showcase && location.hash === '#tasks') return '处理任务'
+  if (showcase && location.hash === '#tasks') return '任务中心'
   if (showcase && ['#plugins', '#colab'].includes(location.hash)) return '插件中心'
   return '图库'
 }
@@ -241,6 +244,8 @@ function App() {
   const [mode, setMode] = useState<Mode>('全部')
   const [small, setSmall] = useState(() => persisted('small', false))
   const [reverse, setReverse] = useState(false)
+  const [jumped, setJumped] = useState<{ key: string; month: string }>()
+  const [monitor, setMonitor] = useState(false)
   const [sortOpen, setSortOpen] = useState(false)
   const [focus, setFocus] = useState<{ item: Media; at: number; order: Media[] } | null>(null)
   const [flags, setFlags] = useState<Features>(() => persisted('flags', initialFeatures))
@@ -373,7 +378,9 @@ function App() {
       toast('这本相册已被删除')
     }
   }, [current?.id, album])
-  const tasks = page === '处理任务' && (import.meta.env.MODE !== 'nas' || !!ocr.status?.engine)
+  const jumpKey = JSON.stringify([page, album, selection, reverse, generation])
+  const startMonth = jumped?.key === jumpKey ? jumped.month : undefined
+  const tasks = !monitor && page === '任务中心' && (import.meta.env.MODE !== 'nas' || !!ocr.status?.engine)
   const names = page === '智能搜索' && !!q.trim() && (mode === '文件名' || mode === '全部')
   const list = page === '图库' || page === '视频' || page === '收藏' || !!current
   const filter =
@@ -384,18 +391,30 @@ function App() {
           oldest: reverse,
           video: page === '视频' || (tasks && !ocr.status?.photos),
           query: names ? q.trim() : '',
-          ids:
+          timeline: list,
+          startMonth: list ? startMonth : undefined,
+          ocr:
             tasks && taskFilter !== '全部'
-              ? (ocr.status?.jobs.filter((job) => job.state === 'complete').map((job) => job.id) ?? [])
+              ? taskFilter === '已完成'
+                ? ('complete' as const)
+                : ('unfinished' as const)
               : undefined,
-          exclude: tasks && taskFilter === '未完成',
         }
       : null
   const catalog = useCatalog(
     filter,
-    filter?.collection ? generation + '-' + shared.revision : generation,
+    filter?.collection
+      ? generation + '-' + shared.revision
+      : filter?.ocr && !ocr.status?.counts?.running && !ocr.status?.counts?.queued
+        ? generation + '-' + (ocr.status?.counts?.complete ?? 0)
+        : generation,
     lock,
   )
+  useEffect(() => {
+    if (!disk) return
+    if (focus) ocr.watch([focus.item.id])
+    else if (!tasks) ocr.watch([])
+  }, [focus?.item.id, tasks])
   const all = disk
     ? catalog.items
     : [...personal, ...demoItems].sort((a, b) => a.date.localeCompare(b.date) * (reverse ? 1 : -1))
@@ -448,6 +467,8 @@ function App() {
   }, [catalog.restarted])
   function go(next: Page) {
     setDrawer(false)
+    setMonitor(false)
+    setJumped(undefined)
     if (disk && (next === '相册' || next === '收藏')) shared.sync()
     setSelection({})
     if (page !== next) setTaskFilter('全部')
@@ -457,7 +478,7 @@ function App() {
         null,
         '',
         location.pathname +
-          (next === '处理任务'
+          (next === '任务中心'
             ? '#tasks'
             : next === '插件中心'
               ? location.hash === '#colab'
@@ -633,6 +654,13 @@ function App() {
       </div>
     )
 
+  const months = disk ? catalog.months : localMonths(visible)
+  function jump(month: string) {
+    if (disk) {
+      setJumped(month && month !== months?.[0]?.month ? { key: jumpKey, month } : undefined)
+      window.scrollTo(0, 0)
+    } else document.querySelector('.day[data-month="' + month + '"]')?.scrollIntoView()
+  }
   const bookList = page === '相册' && !album
   const gallery = page === '图库' || page === '视频' || page === '收藏' || (page === '相册' && album)
   return (
@@ -769,7 +797,10 @@ function App() {
           </button>
         </div>
       </aside>
-      <main>
+      <main className={gallery && months && months.length > 1 ? 'withTimeline' : undefined}>
+        {gallery && months && months.length > 1 && (
+          <Timeline months={months} loaded={visible.length} jump={jump} />
+        )}
         {gallery && (
           <>
             <div className="heading">
@@ -857,6 +888,12 @@ function App() {
                 </div>
               </div>
             </div>
+            {startMonth && (
+              <button className="jumpBack" onClick={() => jump('')}>
+                <ArrowLeft size={15} />
+                回到开头 · 当前从{monthName(startMonth)}开始
+              </button>
+            )}
             {disk && filtered && (
               <ActiveFilters value={selection} folders={store.folders} reset={() => setSelection({})} />
             )}
@@ -899,7 +936,7 @@ function App() {
               const p = parts(date),
                 where = items.every((m) => m.location === items[0].location) ? items[0].location : null
               return (
-                <section className="day" key={date}>
+                <section className="day" data-month={date.slice(0, 7)} key={date}>
                   <div className="dayBar">
                     <h2>
                       {p.year === new Date().getFullYear() ? '' : p.year + '年'}
@@ -1010,7 +1047,7 @@ function App() {
                   ? (ocr.status.photos
                       ? '可按文件名、照片或视频中的文字搜索。已识别 '
                       : '可按文件名或视频里的文字搜索。已识别 ') +
-                    ocr.status.jobs.filter((j) => j.state === 'complete').length +
+                    (ocr.status.counts?.complete ?? 0) +
                     ' / ' +
                     (ocr.status.photos ? mediaCount + ' 项。' : videoCount + ' 个视频。')
                   : disk
@@ -1082,7 +1119,7 @@ function App() {
         )}
         {page === '插件中心' && (
           <Plugins
-            tasks={() => go('处理任务')}
+            tasks={() => go('任务中心')}
             items={demoItems}
             ocr={disk ? ocr : undefined}
             flags={flags}
@@ -1093,17 +1130,44 @@ function App() {
             }}
           />
         )}
-        {page === '处理任务' && (
+        {page === '任务中心' && (
           <>
-            <Tasks
-              mediaCount={disk ? (ocr.status?.photos ? mediaCount : videoCount) : undefined}
-              onFilter={setTaskFilter}
-              ocr={disk ? ocr : undefined}
-              enabled={flags.ocr && (disk || flags.scenes)}
-              items={taskItems}
-              plugins={() => go('插件中心')}
-              open={(m) => open(m, 0, taskItems)}
-            />
+            <div className="heading">
+              <h1>任务中心</h1>
+              {!disk && <span className="chip">示例</span>}
+            </div>
+            {disk && (
+              <div className="filters centerTabs">
+                {['任务队列', '资源监控'].map((name, i) => (
+                  <button
+                    key={name}
+                    aria-pressed={monitor === !!i}
+                    className={monitor === !!i ? 'active' : ''}
+                    onClick={() => {
+                      setMonitor(!!i)
+                      setTaskFilter('全部')
+                    }}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+            )}
+            {!showcase && monitor ? (
+              <Resources ocr={ocr} hasPreviews={hasPreviews} />
+            ) : (
+              <Tasks
+                store={disk ? store : undefined}
+                focused={!!focus}
+                mediaCount={disk ? (ocr.status?.photos ? mediaCount : videoCount) : undefined}
+                onFilter={setTaskFilter}
+                ocr={disk ? ocr : undefined}
+                enabled={flags.ocr && (disk || flags.scenes)}
+                items={taskItems}
+                plugins={() => go('插件中心')}
+                open={(m) => open(m, 0, taskItems)}
+              />
+            )}
             {catalog.more}
           </>
         )}

@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react'
 import { CheckCircle2, ChevronRight, Film, Pause, Play, ScanText } from 'lucide-react'
+import { Batch } from './Batch'
+import type { useFolders } from './Folders'
 import { Poster } from './Previews'
 import { OcrActions, type Ocr } from './Ocr'
 import { time, type Media } from './library'
 
 type Props = {
+  store?: ReturnType<typeof useFolders>
+  focused: boolean
   items: Media[]
   open: (item: Media) => void
   plugins: () => void
@@ -17,7 +21,7 @@ const filters = ['全部', '未完成', '已完成'] as const
 
 export type TaskFilter = (typeof filters)[number]
 
-export function Tasks({ items, open, plugins, enabled, ocr, mediaCount, onFilter }: Props) {
+export function Tasks({ store, focused, items, open, plugins, enabled, ocr, mediaCount, onFilter }: Props) {
   const [filter, setFilter] = useState<(typeof filters)[number]>('全部')
   const [demo, setDemo] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -25,16 +29,33 @@ export function Tasks({ items, open, plugins, enabled, ocr, mediaCount, onFilter
   const mixed = ocr?.status?.photos
   const ready = enabled && (!ocr || !!ocr.status?.engine)
   const total = mediaCount ?? items.length
-  const finished = ocr
-    ? (ocr.status?.jobs.filter((job) => job.state === 'complete').length ?? 0)
-    : Math.floor(demo)
-  const progress = ocr
-    ? (ocr.status?.jobs.reduce((sum, job) => {
-        if (job.state === 'complete') return sum + 1
-        if (!job.durationMs || !ocr.status?.stepMs) return sum
-        return sum + job.done / Math.ceil(job.durationMs / ocr.status.stepMs)
-      }, 0) ?? 0)
-    : demo
+  const finished = ocr ? (ocr.status?.counts?.complete ?? 0) : Math.floor(demo)
+  const progress = ocr ? finished : demo
+  // Only subscribe to the task rows near the viewport. Offscreen jobs are
+  // counted by SQLite, even after many pages have been appended.
+  useEffect(() => {
+    if (!ocr || focused) return
+    const rows = document.querySelectorAll<HTMLElement>('[data-task]')
+    const near = new Set<string>()
+    let timer: number
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const id = (e.target as HTMLElement).dataset.task!
+          if (e.isIntersecting) near.add(id)
+          else near.delete(id)
+        }
+        clearTimeout(timer)
+        timer = window.setTimeout(() => ocr.watch([...near].slice(0, 256)), 80)
+      },
+      { rootMargin: '500px' },
+    )
+    rows.forEach((row) => observer.observe(row))
+    return () => {
+      clearTimeout(timer)
+      observer.disconnect()
+    }
+  }, [ocr?.watch, focused, items.length, items[0]?.id, filter])
   const running = playing && demo < total && !ocr && ready
   function instructions() {
     if (ocr?.problem) return ocr.problem
@@ -47,8 +68,8 @@ export function Tasks({ items, open, plugins, enabled, ocr, mediaCount, onFilter
     if (!ready) return ocr ? '请在插件中心开启画面文字。' : '请在插件中心开启视频分段和画面文字。'
     return ocr
       ? mixed
-        ? '选择照片或视频开始识别，完成后可在智能搜索中查找文字。'
-        : '选择视频开始识别，完成后可以按原文找到对应画面。'
+        ? '识别完成后，可在智能搜索中查找画面里的文字。'
+        : '按文件夹或全库识别视频，完成后可以按原文找到对应画面。'
       : '用示例视频体验暂停和继续，不会处理你的文件。'
   }
   useEffect(() => {
@@ -62,13 +83,9 @@ export function Tasks({ items, open, plugins, enabled, ocr, mediaCount, onFilter
       i,
       complete: ocr ? jobs.get(item.id)?.state === 'complete' : i < Math.floor(demo),
     }))
-    .filter(({ complete }) => filter === '全部' || complete === (filter === '已完成'))
+    .filter(({ complete }) => ocr || filter === '全部' || complete === (filter === '已完成'))
   return (
     <section className="tool tasks">
-      <div className="heading">
-        <h1>处理任务</h1>
-        {!ocr && <span className="chip">示例</span>}
-      </div>
       <div className="taskSummary">
         <div className="taskIntro">
           <div className="symbol blue">
@@ -93,12 +110,13 @@ export function Tasks({ items, open, plugins, enabled, ocr, mediaCount, onFilter
               {running ? '暂停' : demo >= total ? '重新演示' : demo > 0 ? '继续处理' : '开始演示'}
             </button>
           )}
-          {(!ready || ocr?.status?.suspended) && (!ocr || ocr.status) && (
+          {!ready && (!ocr || ocr.status) && (
             <button className="soft" onClick={plugins}>
               查看插件
             </button>
           )}
         </div>
+        {ready && ocr && store && <Batch ocr={ocr} store={store} />}
         {total > 0 && (ready || !!jobs.size) && (
           <>
             <progress aria-label="文字识别进度" value={Math.min(total, progress)} max={total} />
@@ -139,7 +157,7 @@ export function Tasks({ items, open, plugins, enabled, ocr, mediaCount, onFilter
           {visible.map(({ item, i, complete }) => {
             const current = i === Math.floor(demo)
             return (
-              <div key={item.id} className="taskRow">
+              <div key={item.id} className="taskRow" data-task={ocr ? item.id : undefined}>
                 <button className="taskMedia" onClick={() => open(item)}>
                   {item.poster ? (
                     <Poster url={item.poster} />
@@ -157,9 +175,12 @@ export function Tasks({ items, open, plugins, enabled, ocr, mediaCount, onFilter
                   </span>
                 </button>
                 {ocr ? (
-                  ocr.status?.engine && (
+                  ocr.status?.engine &&
+                  (jobs.has(item.id) ? (
                     <OcrActions ocr={ocr} item={item} job={jobs.get(item.id)} enabled={enabled} />
-                  )
+                  ) : (
+                    <small>未识别</small>
+                  ))
                 ) : (
                   <button className="taskState" onClick={() => open(item)} aria-label={'查看' + item.title}>
                     {complete ? (
