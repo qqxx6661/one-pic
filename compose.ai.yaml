@@ -1,0 +1,32 @@
+# Optional overlay: docker compose -f compose.yaml -f compose.ai.yaml up -d
+services:
+  onepic:
+    environment:
+      ONEPIC_LOCAL_AI: "1"
+    depends_on:
+      onepic-ai:
+        condition: service_started
+    volumes:
+      - onepic-inference:/run/onepic-ai:ro
+  onepic-ai:
+    image: "${ONEPIC_AI_IMAGE:-ghcr.io/qqxx6661/one-pic:ai-0.11.0}"
+    network_mode: none
+    restart: "on-failure:3"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: "1.0"
+    mem_limit: 896m
+    memswap_limit: 896m
+    pids_limit: 48
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777
+    volumes:
+      - onepic-inference:/run/onepic-ai
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "2"
+volumes:
+  onepic-inference:

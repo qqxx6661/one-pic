@@ -23,14 +23,14 @@ jobs:
       - run: python3 -m unittest discover -s plugins/colab
   nas:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Build the NAS image
         run: |
-          docker build --platform linux/amd64 -t onepic:0.10-nas \
+          docker build --platform linux/amd64 -t onepic:0.11-nas \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "org.opencontainers.image.version=$(node -p 'require("./package.json").version')" .
@@ -44,9 +44,20 @@ jobs:
         env:
           ONEPIC_REQUIRE_LIMITS: "1"
 
-      - name: Export the tested image
+      - name: Build offline CPU inference companion
+        run: |
+          docker build --platform linux/amd64 -t onepic:0.11-ai \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$(node -p 'require("./package.json").version')" plugins/inference
+      - name: Test bilingual OCR, semantic retrieval and offline resource limits
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-cjk python3-pil
+          /usr/bin/python3 scripts/test-inference.py
+      - name: Export the tested images
         if: github.event_name == 'push' && github.repository == 'qqxx6661/one-pic' && github.ref == 'refs/heads/feat/gallery-prototype' && !github.event.deleted
-        run: docker image save onepic:0.10-nas | gzip -1 > "$RUNNER_TEMP/onepic.tar.gz"
+        run: docker image save onepic:0.11-nas onepic:0.11-ai | gzip -1 > "$RUNNER_TEMP/onepic.tar.gz"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.event_name == 'push' && github.repository == 'qqxx6661/one-pic' && github.ref == 'refs/heads/feat/gallery-prototype' && !github.event.deleted
         with:
@@ -79,7 +90,9 @@ jobs:
         run: |
           set -euo pipefail
           docker image load -i onepic.tar.gz
-          src=onepic:0.10-nas
+          src=onepic:0.11-nas
+          ai=onepic:0.11-ai
+          test "$(docker image inspect "$ai" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
           repo=ghcr.io/qqxx6661/one-pic
           test "$(docker image inspect "$src" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
           version=$(docker image inspect "$src" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')
@@ -94,6 +107,8 @@ jobs:
           # Rerunning an old build must never roll back the NAS update channel.
           head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
           if [[ "$head" == "$GITHUB_SHA" ]]; then
+            docker tag "$ai" "$repo:ai-$version"
+            docker push "$repo:ai-$version"
             publish "$version"
             publish latest
           fi

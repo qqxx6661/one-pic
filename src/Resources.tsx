@@ -7,6 +7,13 @@ type Size = { used: number; total: number }
 type Meter = { cpu: number | null; memory: Size | null; cores?: number }
 type Worker = {
   startedAt: number | null
+  rate: number | null
+  peakRss: number | null
+  tempBytes: number | null
+  tempFiles: number
+  loaded: boolean
+  modelCalls?: number
+  modelFailures?: number
   partial?: boolean
   busyMs: number
   cpuMs: number | null
@@ -44,7 +51,14 @@ type Report = {
   previews?: { bytes: number; paused: boolean; count: number }
   startedAt: number
   uptime: number
-  workers: { previews: Worker; ocr: Worker }
+  aiOnline: boolean
+  vision?: {
+    installed: boolean
+    suspended: boolean
+    counts: { complete?: number; queued?: number; running?: number }
+  }
+  pluginBytes: { ocr: number; vision: number }
+  workers: { previews: Worker; ocr: Worker; vision?: Worker }
 }
 function bytes(n: number | null) {
   if (n === null) return '不可用'
@@ -80,7 +94,17 @@ function SizeGauge({ size, title = '内存' }: { size: Size | null; title?: stri
     />
   )
 }
-function Work({ meter, name, note }: { meter: Worker; name: string; note: string }) {
+function Work({
+  meter,
+  name,
+  note,
+  storage,
+}: {
+  meter: Worker
+  name: string
+  note: string
+  storage: number
+}) {
   return (
     <section className="workMeter">
       <div>
@@ -89,7 +113,7 @@ function Work({ meter, name, note }: { meter: Worker; name: string; note: string
           {name}
         </h3>
         <small>
-          {meter.running ? '运行中 · ' : ''}
+          {meter.running ? '运行中 · ' : meter.loaded ? '模型待机 · ' : ''}
           {note}
         </small>
       </div>
@@ -107,7 +131,27 @@ function Work({ meter, name, note }: { meter: Worker; name: string; note: string
       </div>
       <div>
         <small>当前内存</small>
-        {meter.running ? bytes(meter.rss) : '—'}
+        {meter.rss !== null ? bytes(meter.rss) : meter.running ? '采样中' : '—'}
+      </div>
+      <div>
+        <small>近期 CPU</small>
+        {meter.rate === null ? '—' : percent(meter.rate)}
+      </div>
+      <div>
+        <small>单进程峰值</small>
+        {meter.peakRss ? bytes(meter.peakRss) : '—'}
+      </div>
+      <div>
+        <small>临时文件</small>
+        {meter.tempBytes === null ? '不可用' : meter.tempFiles + ' 个 · ' + bytes(meter.tempBytes)}
+      </div>
+      <div>
+        <small>{name === '媒体预览' ? '缩略图缓存' : '索引内容'}</small>
+        {bytes(storage)}
+      </div>
+      <div>
+        <small>推理调用 / 失败</small>
+        {meter.modelCalls === undefined ? '—' : meter.modelCalls + ' / ' + meter.modelFailures}
       </div>
     </section>
   )
@@ -274,7 +318,7 @@ export function Resources({ ocr, hasPreviews }: { ocr: Ocr; hasPreviews: boolean
               可用空间<strong>{disk ? bytes(disk.available) : '不可用'}</strong>
             </div>
             <div className="row">
-              图库与文字索引<strong>{bytes(data.libraryBytes)}</strong>
+              图库数据库（含索引）<strong>{bytes(data.libraryBytes)}</strong>
             </div>
             {previews && (
               <div className="row">
@@ -289,21 +333,44 @@ export function Resources({ ocr, hasPreviews }: { ocr: Ocr; hasPreviews: boolean
         宿主机数据以容器可见的系统统计为准。磁盘统计 One Pic 数据目录所在的卷，包含同卷其他文件。
       </p>
       <h2>插件与后台服务</h2>
+      {data.vision && (
+        <p>本地推理容器{data.aiOnline ? '在线，空闲约 45 秒释放模型。' : '离线，当前仅显示图库进程数据。'}</p>
+      )}
       {previews && (
         <Work
           name="媒体预览"
           meter={workers.previews}
+          storage={previews.bytes}
           note={previews.paused ? '缩略图已暂停' : previews.count + ' 张缓存'}
         />
       )}
       <Work
         name="画面文字"
         meter={workers.ocr}
+        storage={data.pluginBytes.ocr}
         note={!ocr.status?.engine ? '未启用' : ocr.status.suspended ? '已暂停' : unfinished + ' 项待完成'}
       />
+      {workers.vision && data.vision && (
+        <Work
+          name="画面检索"
+          meter={workers.vision}
+          storage={data.pluginBytes.vision}
+          note={
+            !data.vision.installed
+              ? '未启用'
+              : data.vision.suspended
+                ? '已暂停'
+                : (data.vision.counts.complete ?? 0) + ' 张已索引'
+          }
+        />
+      )}
       <p>
-        统计本次启动以来的工作进程。累计 CPU
-        按已退出的进程统计。「≥」表示已扣除不同服务同时运行、无法分摊的时间。内存仅在运行时采样。
+        近期 CPU 按两次采样之间的用量估算，100%
+        表示一个逻辑核。峰值取采到的单个工作进程最高内存。不同插件并行时无法分摊的 CPU
+        时间略过，用「≥」标明下限。各容器重启后分别重新计时。
+      </p>
+      <p>
+        临时文件只统计插件专用目录。预览和轻量识别通过内存传递画面。索引内容包含文字和命中小图，或照片向量，已计入图库数据库。推理调用仅统计本地推理容器。
       </p>
       {hasPreviews && <PreviewSettings />}
     </section>

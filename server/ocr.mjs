@@ -1,7 +1,7 @@
 import { batchIndex } from './ocr-batch.mjs'
 
 // Images produce one event at time zero. Videos use the plugin sampling interval. Scheduling is shared across plugins.
-export function createTextIndex(db, open, engine, registry, mounts, workload) {
+export function createTextIndex(db, open, engine, registry, mounts, workload, ai) {
   db.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS plugin_installs(plugin TEXT PRIMARY KEY,engine TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS ocr_jobs(
@@ -33,7 +33,11 @@ export function createTextIndex(db, open, engine, registry, mounts, workload) {
       COMMIT;`)
   }
   const queue = registry.register({ id: 'onepic.ocr', apiVersion: 1, provides: 'text.span.v1' })
-  const batches = batchIndex(db, mounts, engine, queue)
+  const enhancedId = 'onepic.ppocrv4-zh-en-v1'
+  const preference = db.prepare("SELECT engine FROM plugin_installs WHERE plugin='onepic.ocr'")
+  let enhanced = engine?.bundled && preference.get()?.engine === enhancedId
+  const provider = () => (enhanced && ai ? enhancedId : engine.id)
+  const batches = batchIndex(db, mounts, engine, queue, provider)
   const watched = db.prepare(`SELECT j.id,t.state,t.done,j.durationMs FROM json_each(?) w
     JOIN ocr_jobs j ON j.id=w.value JOIN tasks t ON t.plugin='onepic.ocr' AND t.id=j.id`)
   const states = db.prepare("SELECT state,count(*) AS n FROM tasks WHERE plugin='onepic.ocr' GROUP BY state")
@@ -46,7 +50,8 @@ export function createTextIndex(db, open, engine, registry, mounts, workload) {
     ? !!db.prepare('SELECT 1 FROM plugin_installs WHERE plugin=?').get(plugin)
     : !!engine
   if (engine) queue.connect('local', run)
-  if (engine?.adaptive && workload) queue.connect('local-2', run, () => workload.plan().slots > 1)
+  if (engine?.adaptive && workload)
+    queue.connect('local-2', run, () => !enhanced && workload.plan().slots > 1)
   const job = db.prepare('SELECT * FROM ocr_jobs WHERE id=?')
   const erase = db.prepare('DELETE FROM ocr_jobs WHERE id=?')
   const list = db.prepare(`SELECT j.id,t.state,t.done,j.durationMs FROM ocr_jobs j JOIN tasks t
@@ -54,7 +59,7 @@ export function createTextIndex(db, open, engine, registry, mounts, workload) {
   const merge = db.prepare('UPDATE ocr_hits SET lastMs=? WHERE mediaId=? AND lastMs=? AND text=?')
   const add = db.prepare('INSERT INTO ocr_hits VALUES (?,?,?,?,?,?)')
   const hits = db.prepare(`SELECT mediaId,atMs,lastMs,text,confidence FROM ocr_hits
-    WHERE (? IS NULL OR mediaId=?) AND instr(text,?)>0
+    WHERE (? IS NULL OR mediaId=?) AND instr(replace(replace(replace(text,' ',''),char(10),''),char(9),''),?)>0
     ORDER BY mediaId,atMs LIMIT ? OFFSET ?`)
   const image = db.prepare('SELECT preview FROM ocr_hits WHERE mediaId=? AND atMs=?')
   let ready = false,
@@ -88,6 +93,8 @@ export function createTextIndex(db, open, engine, registry, mounts, workload) {
   async function run(lease) {
     const { id, signal } = lease
     const row = job.get(id)
+    const high = row.engine === enhancedId
+    if (high && !ai) return queue.suspend(true)
     const file = await open(id)
     try {
       if (!lease.valid()) return
@@ -97,7 +104,14 @@ export function createTextIndex(db, open, engine, registry, mounts, workload) {
       const schedule = engine.adaptive
         ? (work) => workload.run('ocr', signal, work, () => lease.heartbeat(done))
         : undefined
-      for await (const event of engine.run(file.handle.fd, done, signal, file, schedule)) {
+      for await (const event of engine.run(
+        file.handle.fd,
+        done,
+        signal,
+        file,
+        schedule,
+        high ? ai : undefined,
+      )) {
         if (!lease.valid()) return
         if (total === undefined) {
           const duration = event.durationMs
@@ -116,10 +130,20 @@ export function createTextIndex(db, open, engine, registry, mounts, workload) {
         const stat = await file.handle.stat()
         if (!lease.valid()) return
         if (stat.size !== row.bytes || stat.mtimeMs !== row.modified) return remove(id)
-        if (!lease.checkpoint(done, () => record(id, event))) throw Error('Rejected progress')
+        if (
+          !lease.checkpoint(done, () => {
+            if (high && !file.type.startsWith('video/') && event.text)
+              db.prepare('DELETE FROM ocr_hits WHERE mediaId=?').run(id)
+            record(id, event)
+          })
+        )
+          throw Error('Rejected progress')
         done++
       }
       if (done !== total) throw Error('Incomplete video')
+    } catch (error) {
+      if (high && lease.valid() && !(await ai.status()) && lease.valid()) queue.suspend(true)
+      throw error
     } finally {
       await file?.handle.close()
     }
@@ -138,6 +162,24 @@ export function createTextIndex(db, open, engine, registry, mounts, workload) {
   }
 
   return {
+    get enhanced() {
+      return !!(installed && enhanced && ai)
+    },
+    setEnhanced(value) {
+      if (!optional || !installed || !ai || typeof value !== 'boolean') return false
+      const next = value ? enhancedId : engine.id
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        db.prepare("UPDATE plugin_installs SET engine=? WHERE plugin='onepic.ocr'").run(next)
+        db.prepare("UPDATE ocr_automatic SET rule=json_set(rule,'$.engine',?) WHERE id=1").run(next)
+        db.exec('COMMIT')
+        enhanced = value
+      } catch (error) {
+        db.exec('ROLLBACK')
+        throw error
+      }
+      return true
+    },
     get enabled() {
       return installed && ready
     },
@@ -145,7 +187,11 @@ export function createTextIndex(db, open, engine, registry, mounts, workload) {
       db.exec(`DELETE FROM ocr_jobs WHERE NOT EXISTS
         (SELECT 1 FROM media m WHERE m.id=ocr_jobs.id AND m.parent IS NULL AND m.bytes=ocr_jobs.bytes AND m.modified=ocr_jobs.modified)`)
       if (installed)
-        db.prepare('DELETE FROM ocr_jobs WHERE engine<>? OR stepMs<>?').run(engine.id, engine.stepMs)
+        db.prepare('DELETE FROM ocr_jobs WHERE engine NOT IN (?,?) OR stepMs<>?').run(
+          engine.id,
+          optional ? enhancedId : engine.id,
+          engine.stepMs,
+        )
       ready = true
       if (installed) queue.enable()
     },
@@ -155,11 +201,12 @@ export function createTextIndex(db, open, engine, registry, mounts, workload) {
         // Switching recognizers must never silently discard existing work.
         if (
           db
-            .prepare('SELECT 1 FROM ocr_jobs WHERE engine<>? OR stepMs<>? LIMIT 1')
-            .get(engine.id, engine.stepMs)
+            .prepare('SELECT 1 FROM ocr_jobs WHERE engine NOT IN (?,?) OR stepMs<>? LIMIT 1')
+            .get(engine.id, enhancedId, engine.stepMs)
         )
           return false
         db.prepare('INSERT INTO plugin_installs VALUES(?,?)').run(plugin, engine.id)
+        enhanced = false
         installed = true
         queue.enable()
       } else if (action === 'uninstall' && installed) {
@@ -179,7 +226,13 @@ export function createTextIndex(db, open, engine, registry, mounts, workload) {
       return batches.apply(data ?? {})
     },
     status(ids) {
-      const capabilities = optional ? { bundled: engine.id, photos: !!engine.photos } : {}
+      const capabilities = optional
+        ? {
+            bundled: engine.id,
+            photos: !!engine.photos,
+            ...(ai ? { enhanced: !!(installed && enhanced) } : {}),
+          }
+        : {}
       if (!installed || !ready) return { ...capabilities, engine: null, jobs: [] }
       return {
         ...capabilities,
@@ -209,7 +262,7 @@ export function createTextIndex(db, open, engine, registry, mounts, workload) {
             `INSERT INTO ocr_jobs(id,bytes,modified,engine,stepMs)
           SELECT id,bytes,modified,?,? FROM media WHERE id=? AND parent IS NULL AND (type LIKE 'video/%' OR (?=1 AND type LIKE 'image/%'))`,
           )
-          .run(engine.id, engine.stepMs, id, engine.photos ? 1 : 0)
+          .run(provider(), engine.stepMs, id, engine.photos ? 1 : 0)
         if (!added.changes) return false
       }
       queue.enqueue(id)
@@ -230,7 +283,7 @@ export function createTextIndex(db, open, engine, registry, mounts, workload) {
       )
         return null
       if (!installed) return null
-      const rows = hits.all(mediaId, mediaId, query, limit + 1, offset)
+      const rows = hits.all(mediaId, mediaId, query.replace(/[ \n\t]/g, ''), limit + 1, offset)
       const allowed = new Set()
       for (const id of new Set(rows.map((row) => row.mediaId))) if (await valid(id)) allowed.add(id)
       return {

@@ -1,3 +1,4 @@
+import { LocalPlugins, type Inference } from './Inference'
 import { ScanText, Images, Sparkles, Film, ShieldCheck, Plug } from 'lucide-react'
 import { initialFeatures, showcase, type Feature, type Features, type Media } from './library'
 import { Colab } from './Colab'
@@ -91,11 +92,13 @@ function ProcessingPlugins({ ocr, items }: { ocr?: Ocr; items?: Media[] }) {
 }
 
 function OfflinePlugins({
+  ai,
   ocr,
   show,
   toggle,
   tasks,
 }: {
+  ai: Inference
   ocr: Ocr
   show: boolean
   toggle: () => void
@@ -132,7 +135,10 @@ function OfflinePlugins({
         <details>
           <summary>识别方式与资源占用</summary>
           <p>
-            Tesseract 在 NAS 上使用 CPU，与媒体预览共享资源。可在「任务中心 →
+            {ai.status?.enhanced
+              ? '增强模式使用 PP-OCRv4，长边最多 2240 像素。'
+              : '轻量模式使用 Tesseract，长边最多 1120 像素。'}
+            在 NAS 上使用 CPU，与媒体预览共享资源。可在「任务中心 →
             资源监控」调节处理速度。照片识别一次，实况只读静态照片，视频每 2
             秒识别一帧。短暂、小字或复杂背景可能漏识或误识。卸载后保留进度和索引，重新安装会继续之前的任务。
           </p>
@@ -164,10 +170,11 @@ function OfflinePlugins({
         )}
         {ocr.problem && <p role="alert">{ocr.problem}</p>}
       </article>
+      <LocalPlugins ai={ai} ocr={ocr} tasks={tasks} />
       <h2>规划中</h2>
       <div className="panel plannedPlugins">
         {capabilities
-          .filter((c) => c.key !== 'ocr')
+          .filter((c) => c.key !== 'ocr' && c.key !== 'vision')
           .map(({ title, icon: Icon, color, description }) => (
             <div key={title} className="lineRow">
               <div className={'symbol ' + color}>
@@ -186,12 +193,14 @@ function OfflinePlugins({
 }
 
 export function Plugins({
+  ai,
   tasks,
   flags,
   items,
   toggle,
   ocr,
 }: {
+  ai: Inference
   tasks: () => void
   flags: Features
   items: Media[]
@@ -206,7 +215,7 @@ export function Plugins({
       </section>
     )
   if (!showcase && ocr?.status?.bundled)
-    return <OfflinePlugins ocr={ocr} show={flags.ocr} toggle={() => toggle('ocr')} tasks={tasks} />
+    return <OfflinePlugins ai={ai} ocr={ocr} show={flags.ocr} toggle={() => toggle('ocr')} tasks={tasks} />
   if (!showcase && ocr)
     return (
       <section className="tool">

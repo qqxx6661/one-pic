@@ -91,7 +91,8 @@ export const offlineOCR = {
   photos: true,
   stepMs: 2000,
   adaptive: true,
-  async *run(_fd, done, signal, file, schedule) {
+  async *run(_fd, done, signal, file, schedule, inference) {
+    const kind = inference ? 'enhanced' : 'text'
     const video = file.type.startsWith('video/')
     let durationMs
     for (let atMs = done * this.stepMs; durationMs === undefined || atMs < durationMs; atMs += this.stepMs) {
@@ -101,14 +102,16 @@ export const offlineOCR = {
         signal.throwIfAborted()
         let frame
         if (durationMs === undefined) {
-          frame = await sample(file, signal, 0)
+          frame = await sample(file, signal, 0, kind)
           if (!frame || (video && !frame.seconds)) throw Error('Unsupported media')
           durationMs = video ? Math.round(frame.seconds * 1000) : 1
           if (atMs >= durationMs) return
         }
-        if (atMs) frame = await sample(file, signal, atMs)
+        if (atMs) frame = await sample(file, signal, atMs, kind)
         if (!frame) throw Error('Missing frame')
-        const result = await recognize(frame.jpeg, signal)
+        const result = inference
+          ? await inference.run('ocr', frame.jpeg, signal)
+          : await recognize(frame.jpeg, signal)
         let preview
         if (result.text) {
           const thumb = frame.jpeg.length > 60000 ? await sample(file, signal, atMs, 'sample') : frame

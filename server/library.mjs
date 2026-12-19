@@ -1,3 +1,4 @@
+import { createVision } from './vision.mjs'
 import { createWorkload } from './workload.mjs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
@@ -37,6 +38,7 @@ export async function library(
   scanDelayMs = 0,
   previewOptions,
   livePhotos = true,
+  ai,
 ) {
   if (!Number.isInteger(scanDelayMs) || scanDelayMs < 0 || scanDelayMs > 5000)
     throw Error('Expected ONEPIC_SCAN_DELAY_MS between 0 and 5000')
@@ -251,6 +253,7 @@ export async function library(
     revision++
     previews?.reconcile()
     ocr.reconcile()
+    vision.reconcile()
     ready = true
   }
 
@@ -324,7 +327,29 @@ export async function library(
     return { handle, size: stat.size, type: row.type, paired: !!row.parent }
   }
   const registry = taskRegistry(db)
-  const ocr = createTextIndex(db, openMedia, recognizer, registry, mounts, workload)
+  const ocr = createTextIndex(db, openMedia, recognizer, registry, mounts, workload, ai)
+  const vision = createVision(db, openMedia, registry, mounts, workload, ai, previewOptions?.render)
+  // Track logical index bytes incrementally, including existing 0.10 results.
+  // Do not fetch every OCR preview or traverse the database on a monitor refresh.
+  db.exec(`CREATE TABLE IF NOT EXISTS plugin_usage(plugin TEXT PRIMARY KEY,bytes INTEGER NOT NULL);
+    INSERT OR IGNORE INTO plugin_usage VALUES('vision',0);
+    CREATE TRIGGER IF NOT EXISTS ocr_bytes_add AFTER INSERT ON ocr_hits BEGIN
+      UPDATE plugin_usage SET bytes=bytes+octet_length(NEW.text)+length(NEW.preview) WHERE plugin='ocr';
+    END;
+    CREATE TRIGGER IF NOT EXISTS ocr_bytes_del AFTER DELETE ON ocr_hits BEGIN
+      UPDATE plugin_usage SET bytes=bytes-octet_length(OLD.text)-length(OLD.preview) WHERE plugin='ocr';
+    END;
+    CREATE TRIGGER IF NOT EXISTS vector_bytes AFTER UPDATE OF embedding ON vision_jobs BEGIN
+      UPDATE plugin_usage SET bytes=bytes+length(NEW.embedding)-coalesce(length(OLD.embedding),0) WHERE plugin='vision';
+    END;
+    CREATE TRIGGER IF NOT EXISTS vector_del AFTER DELETE ON vision_jobs WHEN OLD.embedding IS NOT NULL BEGIN
+      UPDATE plugin_usage SET bytes=bytes-length(OLD.embedding) WHERE plugin='vision';
+    END;`)
+  if (!db.prepare("SELECT 1 FROM plugin_usage WHERE plugin='ocr'").get())
+    db.exec(
+      "INSERT INTO plugin_usage SELECT 'ocr',coalesce(sum(octet_length(text)+length(preview)),0) FROM ocr_hits",
+    )
+  const usage = db.prepare('SELECT * FROM plugin_usage')
   // Serialize scans and filesystem mutations to prevent stale scan commits.
   let tail = Promise.resolve()
   let closed = false
@@ -352,6 +377,9 @@ export async function library(
   }
   return {
     ocr,
+    vision,
+    pluginBytes: () => Object.fromEntries(usage.all().map((row) => [row.plugin, row.bytes])),
+    visionBatch: (data) => exclusive(() => vision.batch(data)),
     workload,
     batch: (data) => exclusive(() => ocr.batch(data)),
     previews,
@@ -403,12 +431,14 @@ export async function library(
           db.prepare('DELETE FROM media WHERE id=?').run(id)
           previews?.remove(id)
           ocr.reconcile()
+          vision.reconcile()
         }
       }),
     close() {
       closed = true
       previews?.close()
       ocr.close()
+      vision.close()
       registry.close()
       workload.close()
       db.close()

@@ -1,3 +1,5 @@
+import { useInference, usePictureSearch } from './Inference'
+import { Batch } from './Batch'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -270,6 +272,10 @@ function App() {
     return disk ? shared.contains(item) : containsMedia(favs, item)
   }
   const ocr = useOcr(disk && auth === 'ready' && !busy, lock)
+  const ai = useInference(disk && auth === 'ready' && !busy, ocr)
+  const hasVision = !!(ai.status?.configured && ai.status.installed)
+  const visual = disk && page === '智能搜索' && mode === '画面' && hasVision
+  const pictures = usePictureSearch(visual && !!ai.status?.counts.complete, q, lock)
   const lookup = disk && page === '智能搜索' && flags.ocr && (mode === '全部' || mode === '文字')
   const matches = useTextHits(lookup ? ocr : undefined, q)
   useEffect(() => {
@@ -436,7 +442,11 @@ function App() {
   const hits: Hit[] =
     page === '智能搜索'
       ? disk
-        ? all.map((item) => ({ item, channel: '文件名' }))
+        ? visual
+          ? pictures.media.map((item: Media) => ({ item, channel: '画面' }))
+          : names
+            ? all.map((item) => ({ item, channel: '文件名' }))
+            : []
         : search(all, q, mode, flags)
       : []
   const nameHits = hits.length
@@ -461,7 +471,7 @@ function App() {
   const totalVideo = disk ? catalog.videos : visible.filter((m) => m.video).length
   const totalItems = disk ? catalog.total : visible.length
   const reading = disk && (busy || (catalog.waiting && !all.length))
-  const totalHits = disk ? catalog.total + hits.length - nameHits : hits.length
+  const totalHits = visual ? hits.length : disk ? catalog.total + hits.length - nameHits : hits.length
   useEffect(() => {
     if (catalog.restarted) setFocus(null)
   }, [catalog.restarted])
@@ -1026,7 +1036,7 @@ function App() {
             </div>
             <div className="filters">
               {modeList
-                .filter((m) => !disk || m !== '画面')
+                .filter((m) => !disk || m !== '画面' || hasVision)
                 .map((m) => (
                   <button
                     key={m}
@@ -1041,20 +1051,37 @@ function App() {
                 ))}
             </div>
             <p className="intro">
-              {showDemo
-                ? '试试搜索画面内容或视频中的文字。点击片段可直接播放。'
-                : disk && ocr.status?.engine && flags.ocr
-                  ? (ocr.status.photos
-                      ? '可按文件名、照片或视频中的文字搜索。已识别 '
-                      : '可按文件名或视频里的文字搜索。已识别 ') +
-                    (ocr.status.counts?.complete ?? 0) +
-                    ' / ' +
-                    (ocr.status.photos ? mediaCount + ' 项。' : videoCount + ' 个视频。')
-                  : disk
-                    ? '当前仅支持文件名搜索。请在插件中心查看文字识别设置。'
-                    : '导入的文件可按文件名搜索。'}
+              {visual
+                ? '用中文或英文描述照片，按相似度展示最多 24 张。已索引 ' +
+                  (ai.status?.counts.complete ?? 0) +
+                  ' 张。'
+                : showDemo
+                  ? '试试搜索画面内容或视频中的文字。点击片段可直接播放。'
+                  : disk && ocr.status?.engine && flags.ocr
+                    ? (ocr.status.photos
+                        ? '可按文件名、照片或视频中的文字搜索。已识别 '
+                        : '可按文件名或视频里的文字搜索。已识别 ') +
+                      (ocr.status.counts?.complete ?? 0) +
+                      ' / ' +
+                      (ocr.status.photos ? mediaCount + ' 项。' : videoCount + ' 个视频。')
+                    : disk
+                      ? hasVision
+                        ? '切换到「画面」可以用中英文描述搜索照片。'
+                        : '当前仅支持文件名搜索。请在插件中心查看文字识别设置。'
+                      : '导入的文件可按文件名搜索。'}
               {personal.length > 0 && showDemo ? ' 个人文件仅支持文件名。' : ''}
             </p>
+            {visual && !ai.status?.counts.complete && (
+              <button className="textBtn" onClick={() => go('任务中心')}>
+                前往任务中心建立照片索引
+              </button>
+            )}
+            {pictures.loading && (
+              <p className="intro" role="status">
+                正在搜索相似画面…
+              </p>
+            )}
+            {pictures.error && <p role="alert">画面检索暂不可用，请检查本地推理服务后重试。</p>}
             {disk && ocr.problem && <p className="intro">{ocr.problem}</p>}
             {(disk ? !flags.ocr || !ocr.status?.engine : !flags.scenes || !flags.ocr || !flags.vision) && (
               <button className="textBtn" onClick={() => go('插件中心')}>
@@ -1081,6 +1108,9 @@ function App() {
             {lookup && matches.loading && !hits.length && <p className="intro">正在查询画面文字…</p>}
             {q.trim() &&
               !hits.length &&
+              !pictures.loading &&
+              !pictures.error &&
+              (!visual || !!ai.status?.counts.complete) &&
               !reading &&
               !catalog.error &&
               !(lookup && (matches.loading || matches.error)) && (
@@ -1119,6 +1149,7 @@ function App() {
         )}
         {page === '插件中心' && (
           <Plugins
+            ai={ai}
             tasks={() => go('任务中心')}
             items={demoItems}
             ocr={disk ? ocr : undefined}
@@ -1152,6 +1183,31 @@ function App() {
                   </button>
                 ))}
               </div>
+            )}
+            {!monitor && hasVision && (
+              <section className="tool tasks">
+                <div className="taskSummary">
+                  <div className="taskIntro">
+                    <div className="symbol blue">
+                      <Images size={24} />
+                    </div>
+                    <div>
+                      <h2>照片画面检索</h2>
+                      <p>已索引 {ai.status?.counts.complete ?? 0} 张照片 · 仅在本地处理</p>
+                    </div>
+                    <button
+                      className="textBtn"
+                      onClick={() => {
+                        go('智能搜索')
+                        setMode('画面')
+                      }}
+                    >
+                      搜索画面
+                    </button>
+                  </div>
+                  <Batch ocr={ocr} store={store} vision={ai} />
+                </div>
+              </section>
             )}
             {!showcase && monitor ? (
               <Resources ocr={ocr} hasPreviews={hasPreviews} />

@@ -1,0 +1,10 @@
+One Pic optional CPU inference service
+The following models are distributed under the Apache License, Version 2.0.
+Google SigLIP base patch16 256 multilingual
+https://huggingface.co/google/siglip-base-patch16-256-multilingual
+Quantized ONNX conversion by pulsejet, revision 443f7a60fb4cd33e220fcf9e6a9a1fdc948e8d82
+https://huggingface.co/pulsejet/siglip-base-patch16-256-multilingual-onnx
+PaddleOCR PP-OCRv4 models, Copyright PaddlePaddle Authors
+https://github.com/PaddlePaddle/PaddleOCR
+Distributed as ONNX files by RapidOCR, rapidocr-onnxruntime 1.4.4
+https://github.com/RapidAI/RapidOCR

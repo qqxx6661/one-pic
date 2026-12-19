@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { library, byteRange } from './library.mjs'
 import { rapidOCR } from './rapidocr.mjs'
+import { localInference } from './inference.mjs'
 import { offlineOCR } from './offline-ocr.mjs'
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
@@ -49,6 +50,7 @@ export async function createApp({
   scanDelayMs,
   previewOptions,
   livePhotos,
+  ai,
 }) {
   const external = origin === undefined ? null : parseOrigin(origin)
   const cookieFlags =
@@ -62,9 +64,9 @@ export async function createApp({
     throw Error('Set ONEPIC_PASSWORD to at least 12 characters before opening a private directory.')
   const index = await readFile(join(dist, 'index.html'), 'utf8')
   const catalog = directory
-    ? await library(directory, database, recognizer, scanDelayMs, previewOptions, livePhotos)
+    ? await library(directory, database, recognizer, scanDelayMs, previewOptions, livePhotos, ai)
     : null
-  const resources = catalog && resourceReport(database, catalog.workload.sample)
+  const resources = catalog && resourceReport(database, catalog.workload.sample, ai)
   const tokens = new Map()
   const failed = []
   const mode = catalog?.previews ? 'previews' : 'on'
@@ -151,7 +153,53 @@ export async function createApp({
           ...(await resources()),
           previews: previews?.status(),
           workload: catalog.workload.status(),
+          pluginBytes: catalog.pluginBytes(),
+          vision: ai ? catalog.vision.status() : undefined,
         })
+      }
+      if (
+        path === '/api/v1/inference' ||
+        path === '/api/v1/search/vision' ||
+        path === '/api/v1/vision/batch'
+      ) {
+        const { vision } = catalog
+        const state = async () => ({
+          configured: !!ai,
+          online: !!(await ai?.status()),
+          enhanced: ocr.enhanced,
+          ...vision.status(),
+        })
+        if (read && path === '/api/v1/inference') return json(await state())
+        if (!ai) return send(409)
+        if (req.method !== 'POST') return send(405)
+        if (req.headers['content-type'] !== 'application/json') return send(415)
+        const { data, error } = await readJson(req, 32 * 1024)
+        if (error || !data || typeof data !== 'object') return send(error || 400)
+        await catalog.prepare(true)
+        if (!(tokens.get(token) > Date.now())) return send(401)
+        try {
+          if (path === '/api/v1/search/vision') {
+            const stop = new AbortController()
+            res.once('close', () => stop.abort())
+            const results = await vision.search(data.query, stop.signal)
+            if (!(tokens.get(token) > Date.now())) return send(401)
+            return json({
+              media: results
+                .map(({ id, version }) => {
+                  const item = catalog.describe(id)
+                  return item?.version === version ? item : null
+                })
+                .filter(Boolean),
+            })
+          }
+          if (path === '/api/v1/vision/batch') return json(await catalog.visionBatch(data))
+          if (data.action === 'enhanced') {
+            if (!ocr.setEnhanced(data.enabled)) return send(400)
+          } else if (!vision.configure(data.action)) return send(400)
+          return json(await state())
+        } catch (err) {
+          return send([400, 403, 409].includes(err.status) ? err.status : 503)
+        }
       }
       const progress = () => ocr.status(req.headers['x-onepic-compact'] === '1' ? [] : undefined)
       if (path === '/api/v1/collections') {
@@ -392,6 +440,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
             delayMs: Number(process.env.ONEPIC_PREVIEW_DELAY_MS ?? 120),
           }
         : undefined,
+    ai: process.env.ONEPIC_LOCAL_AI === '1' ? localInference() : undefined,
     livePhotos: process.env.ONEPIC_LIVE_PHOTOS !== '0',
     scanDelayMs: Number(process.env.ONEPIC_SCAN_DELAY_MS ?? 0),
     mounts,

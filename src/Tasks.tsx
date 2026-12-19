@@ -68,7 +68,9 @@ export function Tasks({ store, focused, items, open, plugins, enabled, ocr, medi
     if (!ready) return ocr ? '请在插件中心开启画面文字。' : '请在插件中心开启视频分段和画面文字。'
     return ocr
       ? mixed
-        ? '识别完成后，可在智能搜索中查找画面里的文字。'
+        ? ocr.status?.enhanced
+          ? '增强模式 · 选择「仅照片」可重新识别轻量模式已完成的照片。'
+          : '识别完成后，可在智能搜索中查找画面里的文字。'
         : '按文件夹或全库识别视频，完成后可以按原文找到对应画面。'
       : '用示例视频体验暂停和继续，不会处理你的文件。'
   }

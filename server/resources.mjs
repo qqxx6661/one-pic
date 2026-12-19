@@ -118,7 +118,15 @@ const workers = new Map()
 let group
 export function trackWorker(child, kind) {
   if (!child.pid) return
-  const meter = workers.get(kind) ?? { elapsed: 0, active: new Map(), cpuMs: 0, partial: false }
+  const meter = workers.get(kind) ?? {
+    elapsed: 0,
+    active: new Map(),
+    cpuMs: 0,
+    partial: false,
+    peakRss: 0,
+    calls: 0,
+  }
+  meter.calls++
   workers.set(kind, meter)
   group ??= { begin: childCpu(), active: 0, meters: new Set() }
   group.active++
@@ -126,7 +134,17 @@ export function trackWorker(child, kind) {
   const time = performance.now()
   meter.startedAt = Date.now()
   meter.active.set(child.pid, time)
+  // Most decodes finish between two UI polls. Sample only live helpers.
+  function measurePeak() {
+    const kb = field(read('/proc/' + child.pid + '/status'), 'VmHWM:')
+    if (kb !== null) meter.peakRss = Math.max(meter.peakRss, kb * 1024)
+    probe = setTimeout(measurePeak, 500)
+    probe.unref()
+  }
+  let probe = setTimeout(measurePeak, 45)
+  probe.unref()
   child.once('exit', () => {
+    clearTimeout(probe)
     meter.elapsed += performance.now() - time
     meter.active.delete(child.pid)
     if (--group.active > 0) return
@@ -141,14 +159,26 @@ export function trackWorker(child, kind) {
 function snapshot(kind) {
   const meter = workers.get(kind)
   if (!meter) return { startedAt: null, cpuMs: null, busyMs: 0, running: false, rss: null }
+  let currentCpu = 0
   let busyMs = meter.elapsed,
     rss = null
   for (const [pid, start] of meter.active) {
     busyMs += performance.now() - start
-    const kb = field(read('/proc/' + pid + '/status'), 'VmRSS:')
+    const status = read('/proc/' + pid + '/status')
+    const kb = field(status, 'VmRSS:')
+    meter.peakRss = Math.max(meter.peakRss, (field(status, 'VmHWM:') ?? 0) * 1024)
+    const ticks = read('/proc/' + pid + '/stat')
+      .split(') ')
+      .at(-1)
+      .split(' ')
+    if (process.arch === 'x64' && ticks.length > 12)
+      currentCpu += (Number(ticks[11]) + Number(ticks[12])) * 10
     if (kb !== null) rss = (rss ?? 0) + kb * 1024
   }
   return {
+    currentCpu,
+    peakRss: meter.peakRss || null,
+    calls: meter.calls,
     startedAt: meter.startedAt,
     cpuMs: meter.cpuMs,
     partial: meter.partial,
@@ -164,7 +194,37 @@ function size(path) {
     return 0
   }
 }
-export function resourceReport(database, sample = loadSampler()) {
+// In-flight CPU time is used for the rate, but only completed helpers count
+// toward the cumulative core CPU counter. Keep client polling independent.
+export function resourceReport(database, sample = loadSampler(), ai) {
+  const readings = new Map()
+  function combine(kind, remote) {
+    const local = snapshot(kind)
+    const meter = remote ?? {}
+    const ticks = (local.cpuMs ?? 0) + (local.currentCpu ?? 0) + (meter.cpuMs ?? 0)
+    const now = performance.now()
+    const prev = readings.get(kind)
+    readings.set(kind, { ticks, now })
+    const rate =
+      prev && now - prev.now <= 15000 && prev.ticks <= ticks ? (ticks - prev.ticks) / (now - prev.now) : null
+    const startedAt = Math.max(local.startedAt ?? 0, meter.startedAt ?? 0) || null
+    return {
+      ...local,
+      startedAt,
+      rate,
+      loaded: meter.loaded ?? false,
+      running: local.running || !!meter.running,
+      rss: local.rss || meter.rss ? (local.rss ?? 0) + (meter.rss ?? 0) : null,
+      peakRss: Math.max(local.peakRss ?? 0, meter.peakRss ?? 0) || null,
+      busyMs: local.busyMs + (meter.busyMs ?? 0),
+      cpuMs: local.cpuMs === null && !meter.startedAt ? null : (local.cpuMs ?? 0) + (meter.cpuMs ?? 0),
+      tempBytes: ai && !remote && kind !== 'previews' ? null : (meter.tempBytes ?? 0),
+      tempFiles: meter.tempFiles ?? 0,
+      localRss: local.rss,
+      modelCalls: meter.calls,
+      modelFailures: meter.failures,
+    }
+  }
   sample()
   let cached,
     expires = 0
@@ -174,10 +234,14 @@ export function resourceReport(database, sample = loadSampler()) {
     cached = (async () => {
       const persistent = database && database !== ':memory:'
       const volume = persistent && (await statfs(dirname(database)).catch(() => null))
-      const workers = { previews: snapshot('previews'), ocr: snapshot('ocr') }
+      const remote = await ai?.status()
+      const workers = { previews: combine('previews'), ocr: combine('ocr', remote?.enhanced) }
+      if (ai) workers.vision = combine('vision', remote?.vision)
       return {
         ...sample(),
-        processRss: process.memoryUsage.rss() + (workers.previews.rss ?? 0) + (workers.ocr.rss ?? 0),
+        aiOnline: !!remote,
+        processRss:
+          process.memoryUsage.rss() + Object.values(workers).reduce((n, w) => n + (w.localRss ?? 0), 0),
         startedAt: Date.now() - Math.round(process.uptime() * 1000),
         uptime: Math.floor(process.uptime()),
         disk: volume

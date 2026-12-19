@@ -16,6 +16,7 @@ type Status = {
   counts?: Partial<Record<keyof typeof states, number>>
   current?: { id: string; done: number }
   automatic?: Rule | null
+  enhanced?: boolean
   bundled?: string
   photos?: boolean
   suspended?: boolean
@@ -138,7 +139,9 @@ export function useOcr(enabled: boolean, lock: () => void) {
     }
   }
   async function batch(
-    data: ({ action: 'plan' | 'start'; auto?: boolean } & Rule) | { action: 'disableAuto' },
+    data:
+      | ({ action: 'plan' | 'start'; auto?: boolean; upgrade?: boolean } & Rule)
+      | { action: 'disableAuto' },
     signal?: AbortSignal,
   ) {
     if (showcase || !enabled || !status?.engine) throw Error()
@@ -154,7 +157,18 @@ export function useOcr(enabled: boolean, lock: () => void) {
     if (data.action !== 'plan') refresh((n) => n + 1)
     return result
   }
-  return { status, problem, change, lock, watch, batch, suspend, configure, configuring }
+  return {
+    status,
+    problem,
+    change,
+    lock,
+    watch,
+    batch,
+    suspend,
+    configure,
+    configuring,
+    refresh: () => refresh((n) => n + 1),
+  }
 }
 export type Ocr = ReturnType<typeof useOcr>
 

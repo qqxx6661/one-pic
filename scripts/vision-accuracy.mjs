@@ -1,0 +1,52 @@
+// The 18 demo WebPs have numeric filenames and no tags. Match pixels only.
+import assert from 'node:assert/strict'
+import { setTimeout as wait } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
+import { resolve } from 'node:path'
+const { library } = await import(pathToFileURL(resolve('server/library.mjs')))
+const { localInference } = await import(pathToFileURL(resolve('server/inference.mjs')))
+const ai = localInference(process.env.ONEPIC_SOCKET)
+const catalog = await library(process.argv[2], ':memory:', undefined, 0, undefined, true, ai)
+const queries = [
+  ['一只狗', [6]],
+  ['a dog', [6]],
+  ['帐篷', [10, 17]],
+  ['a tent', [10, 17]],
+  ['海边的火车', [0]],
+  ['a train', [0]],
+  ['蓝色的花', [3]],
+  ['blue flowers', [3]],
+  ['咖啡', [1]],
+  ['coffee', [1]],
+  ['公路', [14]],
+  ['a winding road', [14]],
+]
+try {
+  await catalog.scan()
+  const { vision } = catalog
+  assert.ok(vision.configure('install'))
+  assert.deepEqual(vision.batch({ scope: 'all', action: 'start' }), { added: 18 })
+  const deadline = Date.now() + 180000
+  while (vision.status().counts.complete !== 18) {
+    assert.ok(
+      !vision.status().counts.failed && !vision.status().suspended && Date.now() < deadline,
+      JSON.stringify(vision.status()),
+    )
+    await wait(200)
+  }
+  assert.equal(catalog.pluginBytes().vision, 18 * 768 * 4)
+  let first = 0,
+    topThree = 0
+  for (const [query, expected] of queries) {
+    const hits = await vision.search(query, new AbortController().signal)
+    const ids = hits.slice(0, 3).map((hit) => parseInt(catalog.describe(hit.id).title, 10))
+    console.log(query, ids)
+    first += Number(expected.includes(ids[0]))
+    topThree += Number(ids.some((id) => expected.includes(id)))
+  }
+  console.log('Semantic search', JSON.stringify({ first, topThree, total: queries.length }))
+  assert.ok(first >= 8 && topThree >= 10)
+  console.log('Inference meters', JSON.stringify(await ai.status()))
+} finally {
+  catalog.close()
+}

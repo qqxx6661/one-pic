@@ -14,8 +14,9 @@ const formats = {
 
 // Pass only a verified descriptor. No filesystem paths or playlist protocols.
 export async function renderFrame({ handle, size, type, paired }, signal, kind, atMs = 0) {
-  const text = kind === 'text'
-  const edge = text ? 1120 : 480
+  const enhanced = kind === 'enhanced'
+  const text = kind === 'text' || enhanced
+  const edge = enhanced ? 2240 : text ? 1120 : 480
   const heif = type === 'image/heic' || type === 'image/heif'
   const motion = kind === 'motion'
   const video = type.startsWith('video/')
@@ -30,7 +31,7 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
     )
       return null
   }
-  const maxBytes = (motion ? 6144 : kind === 'display' ? 4096 : text ? 1536 : 256) * 1024
+  const maxBytes = (motion ? 6144 : kind === 'display' || enhanced ? 4096 : text ? 1536 : 256) * 1024
   const encode = motion
     ? [
         '-map',
@@ -130,7 +131,7 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
         ...(video && !motion && !text && size > 8 * 1024 * 1024
           ? ['-readrate', '12', '-readrate_initial_burst', '0.1']
           : []),
-        ...(type === 'image/jpeg' && size >= 131072 ? ['-lowres', '1'] : []),
+        ...(!enhanced && type === 'image/jpeg' && size >= 131072 ? ['-lowres', '1'] : []),
         '-fd',
         '3',
         '-i',
@@ -141,13 +142,19 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
       ]
   const child = spawn(
     '/bin/sh',
-    ['-c', 'ulimit -s 1024 && ulimit -d 98304 && exec nice -n 15 "$@"', 'onepic-preview', ...command],
+    [
+      '-c',
+      'ulimit -s 1024 && ulimit -d "$1" && shift && exec nice -n 15 "$@"',
+      'onepic-preview',
+      enhanced ? '147456' : '98304',
+      ...command,
+    ],
     {
       stdio: ['ignore', 'pipe', 'pipe', handle.fd],
       env: { PATH: process.env.PATH, MALLOC_ARENA_MAX: '1', OMP_NUM_THREADS: '1' },
     },
   )
-  trackWorker(child, kind === 'text' || kind === 'sample' ? 'ocr' : 'previews')
+  trackWorker(child, kind === 'vision' ? kind : text || kind === 'sample' ? 'ocr' : 'previews')
   const stop = () => child.kill('SIGKILL')
   signal.addEventListener('abort', stop, { once: true })
   const timer = setTimeout(stop, motion ? 15000 : heif ? 12000 : 8000)
