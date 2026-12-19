@@ -41,6 +41,7 @@ const recoveryHelp = (
     <code>node /app/server/recover.mjs</code>
   </details>
 )
+const minPasswordLength = 8
 function NewPassword({ temporary = false }: { temporary?: boolean }) {
   return (
     <>
@@ -50,10 +51,14 @@ function NewPassword({ temporary = false }: { temporary?: boolean }) {
           required
           type="password"
           autoComplete="new-password"
-          placeholder="至少 12 个字符"
+          placeholder={`至少 ${minPasswordLength} 个字符`}
           name="password"
-          minLength={12}
+          minLength={minPasswordLength}
           maxLength={256}
+          onInput={({ currentTarget: input }) => {
+            const short = [...input.value.trim()].length < minPasswordLength
+            input.setCustomValidity(short ? `至少输入 ${minPasswordLength} 个字符，首尾空格不计入长度。` : '')
+          }}
         />
       </label>
       <label>

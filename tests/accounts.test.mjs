@@ -74,6 +74,32 @@ async function fixture(t, options = {}) {
   }
   return { database, directory, setupFile, start, close, call, json, setup, reader, password, grant }
 }
+test('owner and reader passwords accept eight characters and reject seven across all password flows', async (t) => {
+  const { start, call, json, database, setupFile } = await fixture(t)
+  const password = () => randomUUID().slice(0, 8)
+  const short = password().slice(1)
+  await start()
+  const code = (await readFile(setupFile, 'utf8')).trim()
+  const owner = { username: 'owner', code }
+  for (const invalid of [short, ' ' + short, '😀'.repeat(7)]) {
+    assert.equal((await call(null, 'setup', { ...owner, password: invalid })).status, 400)
+  }
+  const admin = cookie(await call(null, 'setup', { ...owner, password: password() }))
+  const create = { action: 'create', username: 'reader' }
+  assert.equal((await call(admin, 'users', { ...create, password: short })).status, 400)
+  const initial = password()
+  await json(admin, 'users', { ...create, password: initial })
+  const key = cookie(await call(null, 'login', { username: 'reader', password: initial }))
+  assert.equal((await call(key, 'password', { current: initial, password: short })).status, 400)
+  assert.equal((await call(key, 'password', { current: initial, password: password() })).status, 204)
+  const { id, revision } = (await json(admin, 'users')).find((user) => user.role === 'reader')
+  const reset = { action: 'reset', id, revision }
+  assert.equal((await call(admin, 'users', { ...reset, password: short })).status, 400)
+  await json(admin, 'users', { ...reset, password: password() })
+  const recovery = issueRecovery(database)
+  assert.equal((await call(null, 'recover', { code: recovery, password: short })).status, 400)
+  assert.equal((await call(null, 'recover', { code: recovery, password: password() })).status, 204)
+})
 test('first owner requires local proof, is unique and persists. Device codes and recovery codes are single use', async (t) => {
   const { start, close, call, json, setupFile, setup, database, password } = await fixture(t)
   await start()

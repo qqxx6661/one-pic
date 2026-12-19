@@ -7,6 +7,7 @@ import { grantsFor, readerScope } from './access.mjs'
 
 const derive = promisify(scrypt)
 const sessionLife = 8 * 3600000
+export const minPasswordLength = 8
 function requireValid(ok, status = 400) {
   if (!ok) throw Object.assign(Error('Account request rejected'), { status })
 }
@@ -18,7 +19,10 @@ function accountName(value) {
 }
 function secret(value) {
   requireValid(
-    typeof value === 'string' && value.trim().length >= 12 && value.length <= 256 && !value.includes('\0'),
+    typeof value === 'string' &&
+      value.length <= 256 &&
+      [...value.trim()].length >= minPasswordLength &&
+      !value.includes('\0'),
   )
   return value
 }

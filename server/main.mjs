@@ -3,6 +3,7 @@ import { resourceReport, trendReading } from './resources.mjs'
 import { createServer } from 'node:http'
 import { existsSync } from 'node:fs'
 import { readerRoute } from './access.mjs'
+import { minPasswordLength } from './accounts.mjs'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -62,8 +63,14 @@ export async function createApp({
     directory = mounts.map(({ path, name, allowWrite }) => ({ path, name, allowWrite }))
   }
   if (external && !directory) throw Error('Network access requires a private directory')
-  if (directory && password !== undefined && (typeof password !== 'string' || password.length < 12))
-    throw Error('Set ONEPIC_PASSWORD to at least 12 characters before opening a private directory.')
+  if (
+    directory &&
+    password !== undefined &&
+    (typeof password !== 'string' || password.length < minPasswordLength)
+  )
+    throw Error(
+      `Set ONEPIC_PASSWORD to at least ${minPasswordLength} characters before opening a private directory.`,
+    )
   const index = await readFile(join(dist, 'index.html'), 'utf8')
   const fresh = !!database && !existsSync(database)
   const catalog = directory
