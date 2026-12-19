@@ -9,31 +9,58 @@ const leaf = (relative: string) => relative.split('/').at(-1)
 const label = (choice: Choice) => choice.relative || '整个目录'
 
 export function FolderPicker({ store, done }: Props) {
-  const [id, select] = useState(store.folders.length === 1 ? store.folders[0].id : '')
-  const root = store.folders.find((f) => f.id === id)
-  if (root)
-    return (
-      <Picker
-        key={root.revision}
-        root={root}
-        store={store}
-        done={done}
-        back={store.folders.length > 1 ? () => select('') : undefined}
-      />
-    )
+  const [id, select] = useState('')
+  const root = store.folders.find((f) => f.id === id) ?? store.folders[0]
+  const count = store.folders.reduce((sum, f) => sum + (f.selection?.length ?? 0), 0)
   return (
-    <div className="folderPanel">
-      <p>先选择一个已映射的目录，再勾选要加入图库的文件夹。</p>
-      {store.folders.map((f) => (
-        <button className="folderRow" key={f.id} onClick={() => select(f.id)}>
-          <Folder size={19} />
-          <strong>{f.name}</strong>
-          <small>{f.mode ? '已选 ' + f.selection?.length + ' 项' : '未添加'}</small>
-          <ChevronRight size={15} />
-        </button>
-      ))}
-      <MappingHelp />
-    </div>
+    <section className="tool folderPage">
+      <div className="heading">
+        <h1>图库文件夹</h1>
+      </div>
+      <p className="intro">
+        已配置 {store.folders.length} 个媒体映射，已选 {count} 个文件夹。One Pic
+        只扫描勾选的范围，包含子文件夹。
+      </p>
+      <div className="sourceGrid">
+        <section className="sourceList">
+          <h2>可用的媒体映射</h2>
+          <p>先在 Docker 映射目录，再在这里选择要浏览的内容。下方路径是容器内的位置。</p>
+          {store.folders.map((f) => (
+            <button key={f.id} aria-pressed={root === f} disabled={store.saving} onClick={() => select(f.id)}>
+              <Folder size={19} />
+              <span>
+                <strong>{f.name}</strong>
+                {f.containerPath && <code>{f.containerPath}</code>}
+                <small>
+                  {f.mode
+                    ? (f.mode === 'rw' ? '读写' : '只读') + ' · 已选 ' + (f.selection?.length ?? 0) + ' 项'
+                    : '尚未加入图库'}
+                </small>
+              </span>
+              <ChevronRight size={15} />
+            </button>
+          ))}
+          <MappingHelp />
+        </section>
+        {root && (
+          <section className="folderSelection">
+            <h2>选择文件夹</h2>
+            <Picker key={root.id + root.revision} root={root} store={store} done={done} />
+          </section>
+        )}
+      </div>
+      <section className="mappingExample">
+        <h3>从 NAS 到图库</h3>
+        <p>
+          例如，将 NAS 上的 <code>/share/Photos</code> 只读映射到容器的 <code>/photos</code>
+          ，在上方选中「旅行」后，图库就会读取这个子文件夹中的照片和视频。
+        </p>
+        <p>
+          每个入口对应一个已配置的媒体目录。添加其他映射时，还需要在 <code>ONEPIC_MOUNTS</code>{' '}
+          中登记容器路径并重建服务。One Pic 无法从容器反查 NAS 上的原路径。
+        </p>
+      </section>
+    </section>
   )
 }
 
@@ -49,7 +76,7 @@ function MappingHelp() {
   )
 }
 
-function Picker({ root, store, done, back }: Props & { root: FolderInfo; back?: () => void }) {
+function Picker({ root, store, done }: Props & { root: FolderInfo }) {
   const original = root.selection ?? []
   const [selected, setSelected] = useState<Choice[]>(original)
   const [mode, setMode] = useState(root.mode ?? 'ro')
@@ -128,11 +155,6 @@ function Picker({ root, store, done, back }: Props & { root: FolderInfo; back?: 
   const parent = location.relative.split('/').slice(0, -1).join('/')
   return (
     <section className="picker">
-      {back && (
-        <button className="textBtn" disabled={busy} onClick={back}>
-          返回映射列表
-        </button>
-      )}
       <p>点击名称进入下一层。勾选文件夹会包含所有子目录。</p>
       <div className="pickBox">
         <div className="pickPath">
@@ -193,7 +215,6 @@ function Picker({ root, store, done, back }: Props & { root: FolderInfo; back?: 
       {selected.some((c) => covers(c.relative, location.relative)) && page?.entries.length ? (
         <p className="scopeHint">当前目录已包含下方所有内容。单独勾选子目录会替换已选的上级目录。</p>
       ) : null}
-      <MappingHelp />
       <div className="row">
         <strong>已选 {selected.length} 项</strong>
         {!!selected.length && (

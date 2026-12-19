@@ -141,10 +141,11 @@ export function mountStore(db, configs, database) {
     verify(root)
     return root
   }
-  function status() {
+  function status(containerPaths = false) {
     const folders = roots.map((root) => ({
       id: root.id,
       name: root.name,
+      ...(containerPaths ? { containerPath: root.path } : {}),
       mode: root.mode,
       allowWrite: root.allowWrite,
       revision: scopeRevision(root),

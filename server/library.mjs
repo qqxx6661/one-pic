@@ -1,3 +1,4 @@
+import { builtin } from './utilities.mjs'
 import { maintenance, spaceGuard } from './maintenance.mjs'
 import { createVision } from './vision.mjs'
 import { createWorkload } from './workload.mjs'
@@ -285,7 +286,11 @@ export async function library(
       bytes,
       video,
       url,
-      poster: previews ? '/api/v1/previews/' + id + '/' + version + '.jpg' : video ? undefined : url,
+      poster: previews?.installed
+        ? '/api/v1/previews/' + id + '/' + version + '.jpg'
+        : video
+          ? undefined
+          : (display ?? url),
       ...(tags.length > 0 && { collections: tags }),
       ...(details && { camera: JSON.parse(details) }),
       ...(display && { display }),
@@ -415,6 +420,15 @@ export async function library(
     vision,
     pluginBytes: () => Object.fromEntries(usage.all().map((row) => [row.plugin, row.bytes])),
     schedule,
+    trends: builtin(db, 'onepic.trends'),
+    locations: () =>
+      mounts.roots.map((root) => ({
+        id: root.id,
+        name: root.name,
+        mode: root.mode,
+        selected: root.selection.map((f) => f.relative),
+        containerPath: options.containerPaths ? root.path : undefined,
+      })),
     visionBatch: (data) => exclusive(() => vision.batch(data)),
     workload,
     batch: (data) => exclusive(() => ocr.batch(data)),
@@ -439,7 +453,7 @@ export async function library(
         await scan()
         return list()
       }),
-    folders: mounts.status,
+    folders: () => mounts.status(options.containerPaths),
     browse: mounts.browse,
     mount: (id, data, includeList = true) =>
       exclusive(async () => {

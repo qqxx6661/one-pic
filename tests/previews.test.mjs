@@ -309,3 +309,93 @@ test('clearing during idle decode cancels it and prevents a late write', async (
   await sleep(20)
   assert.equal(lib.previews.status().count, 0)
 })
+
+test('uninstalling thumbnails preserves core browsing, video and HEIC conversion across restarts', async (t) => {
+  const { directory, file, open } = await setup(t)
+  await writeFile(join(directory, 'movie.mp4'), 'sample')
+  await writeFile(join(directory, 'apple.heic'), 'sample')
+  let renders = 0
+  const render = async () => {
+    renders++
+    return fake()
+  }
+  let lib = await open(render)
+  t.after(() => lib.close())
+  const rows = await lib.scan()
+  const jpg = rows.find((f) => f.title === '0.jpg')
+  const heic = rows.find((f) => f.display)
+  const movie = rows.find((f) => f.video)
+  assert.equal((await read(lib.previews, jpg)).cache, 'miss')
+  lib.previews.control('auto')
+  lib.previews.control('uninstall')
+  assert.equal(lib.previews.status().auto.enabled, false)
+  assert.equal((await read(lib.previews, jpg)).status, 204)
+  assert.equal(renders, 1)
+  lib.close()
+  lib = await open(render)
+  await lib.scan()
+  assert.equal(lib.previews.installed, false)
+  assert.equal(lib.describe(jpg.id).poster, jpg.url)
+  assert.equal(lib.describe(movie.id).poster, undefined)
+  assert.equal(lib.describe(heic.id).poster, heic.display)
+  assert.equal((await lib.previews.read(heic.id, heic.version, signal(), 'display')).cache, 'transient')
+  assert.equal(lib.previews.control('auto'), null)
+  lib.previews.control('install')
+  assert.equal((await read(lib.previews, jpg)).cache, 'hit')
+  lib.previews.control('uninstall', true)
+  assert.equal(lib.previews.status().count, 0)
+  assert.equal(await readFile(file, 'utf8'), 'sample')
+})
+
+test('only signed-in users can manage built-ins and see container paths, with confirmation before discarding', async (t) => {
+  const { directory, database } = await setup(t)
+  const password = randomUUID()
+  const app = await createApp({
+    directory,
+    database,
+    password,
+    previewOptions: { render: fake },
+    maintenanceOptions: { containerPaths: true },
+  })
+  await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve))
+  t.after(() => app.close())
+  const url = 'http://127.0.0.1:' + app.address().port
+  const api = '/api/v1/utilities'
+  const resources = '/api/v1/resources'
+  let cookie = ''
+  const call = (path, body, extra) =>
+    fetch(url + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { cookie, 'Content-Type': 'application/json', ...extra },
+      body: JSON.stringify(body),
+    })
+  const remove = { action: 'uninstall', confirm: 'uninstall', plugin: 'thumbnails', discard: true }
+  assert.equal((await call(api, remove)).status, 401)
+  assert.equal((await call(resources)).status, 401)
+  cookie = (await call('/api/login', { password })).headers.get('set-cookie').split(';')[0]
+  assert.deepEqual(await (await call(api)).json(), { trends: false, thumbnails: true })
+  const initial = await (await call(resources)).json()
+  assert.equal(initial.history, undefined)
+  assert.equal(initial.dataPath, join(database, '..'))
+  assert.equal(initial.libraryBytes, initial.databaseBytes + initial.journalBytes)
+  assert.equal(initial.locations[0].containerPath, directory)
+  assert.deepEqual(initial.locations[0].selected, [''])
+  assert.equal((await call(api, remove, { origin: 'https://other.invalid' })).status, 403)
+  assert.equal((await call('/api/v1/previews', remove)).status, 400)
+  assert.equal((await call(api, remove)).status, 400)
+  assert.equal((await call(api, { ...remove, confirmDiscard: true, discard: 'false' })).status, 400)
+  assert.equal((await call(api, { ...remove, confirmDiscard: true, confirm: 'install' })).status, 400)
+  assert.deepEqual(await (await call(api, { ...remove, confirmDiscard: true })).json(), {
+    trends: false,
+    thumbnails: false,
+  })
+  const install = { action: 'install', plugin: 'trends', confirm: 'install' }
+  assert.equal((await call(api, install)).status, 200)
+  await sleep(50)
+  const report = await (await call(resources, { mode: 'full' })).json()
+  assert.equal(report.history.length, 1)
+  assert.ok(report.history[0].disk >= 0)
+  assert.equal(report.workload.mode, 'full')
+  assert.equal((await call(api, { ...remove, plugin: 'trends', discard: false })).status, 200)
+  assert.equal((await (await call(resources)).json()).history, undefined)
+})

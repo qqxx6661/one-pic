@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Activity, Cpu, HardDrive, ScanText, Images } from 'lucide-react'
+import { Activity, Cpu, HardDrive, ScanText, Images, Folder, Database, ChartLine } from 'lucide-react'
 import type { Ocr } from './Ocr'
 import { PreviewSettings } from './Previews'
 
@@ -22,6 +22,7 @@ type Worker = {
 }
 const reasons = {
   waiting: '正在采样，暂时逐项处理',
+  full: '全速处理，仍受容器配额和内存余量限制',
   fallback: '资源信息不完整，暂时逐项处理',
   eco: '保持单任务，减少对其他服务的影响',
   memory: '可用内存不足，暂缓文字识别和后台预览',
@@ -30,7 +31,22 @@ const reasons = {
   normal: '按可用额度逐项处理',
   fast: '资源充足，正在加快处理',
 }
-type Mode = 'auto' | 'eco'
+type Mode = 'auto' | 'eco' | 'full'
+type Sample = {
+  time: number
+  cpu: number | null
+  memory: number | null
+  hostCpu: number | null
+  hostMemory: number | null
+  disk: number | null
+}
+type Source = {
+  id: string
+  name: string
+  mode: 'ro' | 'rw' | null
+  selected: string[]
+  containerPath?: string
+}
 type Workload = {
   diskLow: boolean
   mode: Mode
@@ -50,7 +66,12 @@ type Report = {
   container: Meter & { cpuCores: number | null; isolated: boolean }
   disk: (Size & { available: number }) | null
   libraryBytes: number | null
-  previews?: { bytes: number; paused: boolean; count: number }
+  databaseBytes: number | null
+  journalBytes: number | null
+  locations: Source[]
+  dataPath?: string
+  history?: Sample[]
+  previews?: { installed: boolean; bytes: number; paused: boolean; count: number }
   startedAt: number
   uptime: number
   aiOnline: boolean
@@ -158,7 +179,17 @@ function Work({
     </section>
   )
 }
-export function Resources({ ocr, hasPreviews }: { ocr: Ocr; hasPreviews: boolean }) {
+export function Resources({
+  ocr,
+  hasPreviews,
+  folders,
+  plugins,
+}: {
+  ocr: Ocr
+  hasPreviews: boolean
+  folders: () => void
+  plugins: () => void
+}) {
   const [data, set] = useState<Report>()
   const [error, fail] = useState(false)
   const [pending, busy] = useState(false)
@@ -221,56 +252,35 @@ export function Resources({ ocr, hasPreviews }: { ocr: Ocr; hasPreviews: boolean
         <Activity size={16} />
         {error ? '数据更新失败，正在重试' : '运行 ' + duration(data.uptime)} · {date(data.startedAt)} 启动
       </p>
-      <section className="policy maintenance" aria-label="定时扫描">
-        <div className="policyHead">
-          <h3>定时扫描</h3>
-          <select
-            aria-label="定时扫描间隔"
-            disabled={pending}
-            value={data.schedule.minutes}
-            onChange={(e) => void save({ minutes: Number(e.target.value) })}
-          >
-            <option value={0}>仅手动扫描</option>
-            <option value={15}>每 15 分钟</option>
-            <option value={60}>每小时</option>
-            <option value={360}>每 6 小时</option>
-            <option value={1440}>每天</option>
-          </select>
-        </div>
-        <p>只检查已选文件夹，复用未变化的文件信息。可在任务队列为文字和画面分别开启自动加入。</p>
-        {data.schedule.state === 'failed' && <p role="alert">上次后台扫描未完成，请检查挂载和文件夹权限。</p>}
-        <small>
-          {data.schedule.state === 'scanning'
-            ? '正在扫描'
-            : data.schedule.next
-              ? '下次检查 ' + date(data.schedule.next)
-              : '定时扫描已关闭'}
-          {data.schedule.last ? ' · 上次完成 ' + date(data.schedule.last) : ''}
-        </small>
-        <p role={workload.diskLow ? 'alert' : undefined}>
-          {workload.diskLow
-            ? '存储空间不足或暂时不可读，已暂缓后台扫描、索引和缓存写入。'
-            : '可用空间低于 ' + bytes(data.schedule.reserve) + ' 时暂停后台工作，空间恢复后继续。'}
-        </p>
-      </section>
       <section className="policy" aria-label="资源策略">
         <div className="policyHead">
-          <h3>处理速度</h3>
+          <h3>全局处理模式</h3>
           <div className="speeds">
-            {(['auto', 'eco'] as const).map((mode) => (
+            {(['eco', 'auto', 'full'] as const).map((mode) => (
               <button
                 key={mode}
                 aria-pressed={workload.mode === mode}
                 disabled={pending}
                 onClick={() => save({ mode })}
               >
-                {mode === 'auto' ? '自动调节' : '低占用'}
+                {{ eco: '低占用', auto: '自动调节', full: '全速' }[mode]}
               </button>
             ))}
           </div>
         </div>
         <p>
-          {reasons[workload.state]}。{workload.active > workload.slots ? '等待已启动的任务结束。' : ''}
+          {
+            {
+              eco: '每次只处理一项，优先给其他服务留出资源。',
+              auto: '根据整机负载自动调整并发和间隔。',
+              full: '适合机器闲置时集中处理，可能影响其他服务。',
+            }[workload.mode]
+          }
+          统一调度目录扫描、缩略图、文字识别和画面索引。
+        </p>
+        <p className="livePolicy">
+          {workload.diskLow ? '可用空间不足，后台写入已暂缓' : reasons[workload.state]}。
+          {workload.active > workload.slots ? '等待已启动的任务结束。' : ''}
         </p>
         <div className="policyStats">
           <span>
@@ -301,6 +311,19 @@ export function Resources({ ocr, hasPreviews }: { ocr: Ocr; hasPreviews: boolean
         </details>
         {saveError && <p role="alert">设置未保存，请重试。</p>}
       </section>
+      {data.history ? (
+        <Trends data={data} points={data.history} />
+      ) : (
+        <div className="trendInvite">
+          <span>
+            <ChartLine size={17} />
+            当前用量 · 每 3 秒更新
+          </span>
+          <button className="textBtn" onClick={plugins}>
+            前往插件中心安装资源曲线
+          </button>
+        </div>
+      )}
       <div className="meters">
         <section>
           <h3>
@@ -363,19 +386,59 @@ export function Resources({ ocr, hasPreviews }: { ocr: Ocr; hasPreviews: boolean
         </section>
       </div>
       <p>
-        每 3 秒更新。{!container.isolated && '无法独立读取容器配额，显示应用和工作进程的用量估算。'}
+        主服务数据与推理容器分别统计。
+        {!container.isolated && '无法独立读取容器配额，显示应用和工作进程的用量估算。'}
         宿主机数据以容器可见的系统统计为准。磁盘统计 One Pic 数据目录所在的卷，包含同卷其他文件。
       </p>
+      <Storage data={data} folders={folders} />
+      <section className="policy maintenance" aria-label="定时扫描">
+        <div className="policyHead">
+          <h3>定时扫描</h3>
+          <select
+            aria-label="定时扫描间隔"
+            disabled={pending}
+            value={data.schedule.minutes}
+            onChange={(e) => void save({ minutes: Number(e.target.value) })}
+          >
+            <option value={0}>仅手动扫描</option>
+            <option value={15}>每 15 分钟</option>
+            <option value={60}>每小时</option>
+            <option value={360}>每 6 小时</option>
+            <option value={1440}>每天</option>
+          </select>
+        </div>
+        <p>只检查已选文件夹，复用未变化的文件信息。可在任务队列为文字和画面分别开启自动加入。</p>
+        {data.schedule.state === 'failed' && <p role="alert">上次后台扫描未完成，请检查挂载和文件夹权限。</p>}
+        <small>
+          {data.schedule.state === 'scanning'
+            ? '正在扫描'
+            : data.schedule.next
+              ? '下次检查 ' + date(data.schedule.next)
+              : '定时扫描已关闭'}
+          {data.schedule.last ? ' · 上次完成 ' + date(data.schedule.last) : ''}
+        </small>
+        <p role={workload.diskLow ? 'alert' : undefined}>
+          {workload.diskLow
+            ? '存储空间不足或暂时不可读，已暂缓后台扫描、索引和缓存写入。'
+            : '可用空间低于 ' + bytes(data.schedule.reserve) + ' 时暂停后台工作，空间恢复后继续。'}
+        </p>
+      </section>
       <h2>插件与后台服务</h2>
       {data.vision && (
         <p>本地推理容器{data.aiOnline ? '在线，空闲约 45 秒释放模型。' : '离线，当前仅显示图库进程数据。'}</p>
       )}
       {previews && (
         <Work
-          name="媒体预览"
+          name="缩略图与预览"
           meter={workers.previews}
           storage={previews.bytes}
-          note={previews.paused ? '缩略图已暂停' : previews.count + ' 张缓存'}
+          note={
+            !previews.installed
+              ? '缩略图已卸载'
+              : previews.paused
+                ? '缩略图已暂停'
+                : previews.count + ' 张缓存'
+          }
         />
       )}
       <Work
@@ -406,7 +469,209 @@ export function Resources({ ocr, hasPreviews }: { ocr: Ocr; hasPreviews: boolean
       <p>
         临时文件只统计插件专用目录。预览和轻量识别通过内存传递画面。索引内容包含文字和命中小图，或照片向量，已计入图库数据库。推理调用仅统计本地推理容器。
       </p>
-      {hasPreviews && <PreviewSettings />}
+      {hasPreviews && previews?.installed && <PreviewSettings />}
+    </section>
+  )
+}
+
+function Storage({ data, folders }: { data: Report; folders: () => void }) {
+  const selected = data.locations.reduce((n, root) => n + root.selected.length, 0)
+  const used = data.libraryBytes === null ? null : data.libraryBytes + (data.previews?.bytes ?? 0)
+  const paths = data.locations.filter((f) => f.mode)
+  return (
+    <>
+      <div className="storageTitle">
+        <h2>文件与存储位置</h2>
+        <button className="textBtn" onClick={folders}>
+          管理图库文件夹
+        </button>
+      </div>
+      <section className="storageMap">
+        <article>
+          <h3>
+            <Folder size={18} />
+            原片 · {data.locations.length} 个媒体映射
+          </h3>
+          <p>
+            已使用 {paths.length} 个映射，选中 {selected} 个文件夹。挂载不会复制照片和视频。
+          </p>
+          {data.locations.map((root) => (
+            <details key={root.id} className="mapEntry">
+              <summary>
+                {root.name} {root.containerPath && <code>{root.containerPath}</code>} ·{' '}
+                {root.mode ? (root.mode === 'rw' ? '读写' : '只读') : '未启用'} · {root.selected.length} 项
+              </summary>
+              {root.selected.length ? (
+                root.selected.map((path) => <small key={path}>{path || '整个映射目录'}</small>)
+              ) : (
+                <small>还没有选择文件夹</small>
+              )}
+              {root.mode === 'rw' && <small>回收站在原文件同级的隐藏目录，移入后仍占原盘空间。</small>}
+            </details>
+          ))}
+          <p>容器内的路径对应哪个 NAS 目录，可在 Container Station 的卷设置中核对。</p>
+        </article>
+        <article>
+          <h3>
+            <Database size={18} />
+            应用数据 · 1 个目录
+          </h3>
+          <div className="usageTotal">
+            <code>{data.dataPath ?? '私有数据目录'}</code>
+            <strong>{bytes(used)}</strong>
+          </div>
+          <div className="diskSizes">
+            <div className="row">
+              图库与索引 · library.sqlite<strong>{bytes(data.databaseBytes)}</strong>
+            </div>
+            <div className="row">
+              数据库日志与共享文件<strong>{bytes(data.journalBytes)}</strong>
+            </div>
+            {data.previews && (
+              <div className="row">
+                小图 · previews.sqlite<strong>{bytes(data.previews.bytes)}</strong>
+              </div>
+            )}
+          </div>
+          <p>
+            合计按数据库文件和缓存页大小计算，已包含文字、命中小图和画面索引。原件、Docker
+            镜像、容器日志和备份另计。
+          </p>
+          {data.vision && (
+            <p>
+              默认推理配置另用 1 个通信卷 <code>/run/onepic-ai</code>，临时目录 <code>/tmp</code> 使用最多 16
+              MiB 内存。模型随镜像安装。
+            </p>
+          )}
+        </article>
+      </section>
+    </>
+  )
+}
+
+const series = {
+  CPU: ['cpu', 'hostCpu'],
+  内存: ['memory', 'hostMemory'],
+  磁盘: ['disk'],
+} as const
+const stamp = (t: number) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
+function Trends({ data, points }: { data: Report; points: Sample[] }) {
+  const [metric, setMetric] = useState<keyof typeof series>('CPU')
+  const [cursor, setCursor] = useState<number>()
+  const end = points.at(-1)?.time ?? Date.now()
+  const start = Math.min(end - 30000, points[0]?.time ?? end)
+  const x = (v: number) => ((v - start) * 800) / (end - start)
+  const y = (v: number) => 144 - Math.max(0, Math.min(1, v)) * 140
+  const focused =
+    cursor === undefined
+      ? points.at(-1)
+      : points.reduce<Sample | undefined>(
+          (best, p) => (!best || Math.abs(p.time - cursor) < Math.abs(best.time - cursor) ? p : best),
+          undefined,
+        )
+  const colors = ['#3169eb', '#098e78']
+  const fields = series[metric]
+  function line(key: (typeof fields)[number]) {
+    let prev = 0
+    return points
+      .map((p) => {
+        const value = p[key]
+        if (value == null) {
+          prev = 0
+          return ''
+        }
+        const cmd = prev && p.time - prev < 10000 ? 'L' : 'M'
+        prev = p.time
+        return cmd + x(p.time).toFixed(1) + ' ' + y(value).toFixed(1)
+      })
+      .join(' ')
+  }
+  return (
+    <section className="historyChart">
+      <div className="policyHead">
+        <h3>
+          <ChartLine size={18} />
+          资源曲线
+        </h3>
+        <div className="speeds">
+          {(Object.keys(series) as Array<keyof typeof series>).map((key) => (
+            <button key={key} aria-pressed={key === metric} onClick={() => setMetric(key)}>
+              {key}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="legend">
+        {fields.map((key, i) => (
+          <span key={key}>
+            <i style={{ background: colors[i] }} />
+            {key === 'disk'
+              ? '应用数据所在卷'
+              : i
+                ? '宿主机'
+                : key === 'cpu' && data.container.cores
+                  ? '主容器配额'
+                  : key === 'memory' && data.container.memory
+                    ? '主容器内存'
+                    : '主服务占整机'}{' '}
+            <strong>{percent(focused?.[key] ?? null)}</strong>
+          </span>
+        ))}
+        {focused && <time>{stamp(focused.time)}</time>}
+      </div>
+      <div className="plot">
+        <div className="ticks">
+          <span>100%</span>
+          <span>50%</span>
+          <span>0%</span>
+        </div>
+        <svg
+          viewBox="0 0 800 148"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label={metric + '使用率历史'}
+          onPointerMove={(e) => {
+            const bounds = e.currentTarget.getBoundingClientRect()
+            setCursor(start + ((end - start) * (e.clientX - bounds.left)) / bounds.width)
+          }}
+          onPointerLeave={() => setCursor(undefined)}
+        >
+          {[4, 39, 74, 109, 144].map((y) => (
+            <line key={y} x1="0" x2="800" y1={y} y2={y} stroke="#e3eaf5" strokeDasharray="4 4" />
+          ))}
+          {fields.map((key, i) => (
+            <path
+              key={key}
+              d={line(key)}
+              fill="none"
+              stroke={colors[i]}
+              strokeWidth="2.5"
+              vectorEffect="non-scaling-stroke"
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+          ))}
+          {focused && cursor !== undefined && (
+            <line x1={x(focused.time)} x2={x(focused.time)} y1="0" y2="148" stroke="#a4b5d4" />
+          )}
+          {fields.map(
+            (key, i) =>
+              focused &&
+              focused[key] != null && (
+                <circle key={key} cx={x(focused.time)} cy={y(focused[key])} r="3.5" fill={colors[i]} />
+              ),
+          )}
+        </svg>
+      </div>
+      <div className="axis">
+        <span>{stamp(start)}</span>
+        <span>{stamp((start + end) / 2)}</span>
+        <span>{stamp(end)}</span>
+      </div>
+      <small>
+        {points.length < 2 ? '正在收集样本。' : ''}每 5 秒采样，保留最近约 10
+        分钟。仅存内存，重启或卸载即清空。
+      </small>
     </section>
   )
 }

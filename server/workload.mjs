@@ -37,7 +37,7 @@ export function workloadPlan({ host, container }, mode = 'auto', scanMs = 50, pr
             3,
             quota,
             container.parallelism ?? host.cores,
-            host.cores * (1 - outside) - 1,
+            host.cores * (1 - outside) - (mode === 'full' ? 0 : 1),
             (ram.total / MiB - 128) / 192,
             (available - reserve) / 192,
             (remaining ?? available) / 160,
@@ -47,14 +47,16 @@ export function workloadPlan({ host, container }, mode = 'auto', scanMs = 50, pr
     : 1
   let state = 'normal'
   if (memory) state = 'memory'
+  else if (mode === 'full' && trusted && !tight && outside < 0.75) state = 'full'
   else if (busy) state = 'busy'
   else if (mode === 'eco') state = 'eco'
   else if (!measured) state = 'waiting'
   else if (tight || outside >= 0.5) state = 'limited'
   else if (!trusted) state = 'fallback'
   else if (capacity > 1) state = 'fast'
-  const slots = state === 'fast' ? capacity : 1
+  const slots = state === 'fast' || state === 'full' ? capacity : 1
   const factor = {
+    full: 0,
     memory: 4,
     busy: 3,
     eco: 1,
@@ -70,6 +72,7 @@ export function workloadPlan({ host, container }, mode = 'auto', scanMs = 50, pr
   let warm
   if (memory) warm = ['memory', 30000]
   else if (!measured) warm = ['waiting', 15000]
+  else if (state === 'full') warm = ['idle', 100]
   else if (load >= 0.65 || tight) warm = ['busy', 30000]
   else if (load >= 0.3) warm = ['slow', state === 'fast' ? 2000 : 12000]
   else warm = ['idle', state === 'fast' ? 300 : state === 'normal' ? 1200 : 3000]
@@ -79,7 +82,8 @@ export function workloadPlan({ host, container }, mode = 'auto', scanMs = 50, pr
     slots,
     scanMs: delay(scanMs),
     previewMs: delay(previewMs),
-    ocrMs: Math.round(350 * factor),
+    // Leave a short gap for the next item of a running model batch.
+    ocrMs: state === 'full' ? 25 : Math.round(350 * factor),
     warm,
   }
 }
@@ -239,7 +243,7 @@ export function createWorkload(
     status: () => ({ ...plan(), active, peak, waiting: pending.length }),
     occupied: () => active >= plan().slots || pending.length > 0,
     set(value) {
-      if (!['eco', 'auto'].includes(value)) return false
+      if (!['eco', 'auto', 'full'].includes(value)) return false
       db.prepare('INSERT OR REPLACE INTO resource_settings VALUES(1,?)').run(value)
       mode = value
       pump()

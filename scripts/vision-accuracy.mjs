@@ -1,4 +1,4 @@
-// The 18 demo WebPs have numeric filenames and no tags. Match pixels only.
+// Search an untagged mix of 18 demo WebPs and OCR test cards by pixels alone.
 import assert from 'node:assert/strict'
 import { setTimeout as wait } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
@@ -22,29 +22,33 @@ const queries = [
   ['a winding road', [14]],
 ]
 try {
-  await catalog.scan()
+  const files = await catalog.scan()
+  const count = files.length
+  assert.equal(files.filter((f) => f.title.endsWith('.webp')).length, 18)
   const { vision } = catalog
   assert.ok(vision.configure('install'))
-  assert.deepEqual(vision.batch({ scope: 'all', action: 'start' }), { added: 18 })
+  assert.deepEqual(vision.batch({ scope: 'all', action: 'start' }), { added: count })
   const deadline = Date.now() + 180000
-  while (vision.status().counts.complete !== 18) {
+  while (vision.status().counts.complete !== count) {
     assert.ok(
       !vision.status().counts.failed && !vision.status().suspended && Date.now() < deadline,
       JSON.stringify(vision.status()),
     )
     await wait(200)
   }
-  assert.equal(catalog.pluginBytes().vision, 18 * 768 * 4)
+  assert.equal(catalog.pluginBytes().vision, count * 768 * 4)
   let first = 0,
     topThree = 0
   for (const [query, expected] of queries) {
     const hits = await vision.search(query, new AbortController().signal)
+    if (query === '一只狗' || query === '蓝色的花')
+      assert.ok(hits.every((hit) => catalog.describe(hit.id).title.endsWith('.webp')))
     const ids = hits.slice(0, 3).map((hit) => parseInt(catalog.describe(hit.id).title, 10))
     console.log(query, ids)
     first += Number(expected.includes(ids[0]))
     topThree += Number(ids.some((id) => expected.includes(id)))
   }
-  console.log('Semantic search', JSON.stringify({ first, topThree, total: queries.length }))
+  console.log('Semantic search', JSON.stringify({ first, topThree, total: queries.length, count }))
   assert.ok(first >= 8 && topThree >= 10)
   // No related subjects in the travel demo. A nearest-neighbor list alone
   // would always return every photo, even when there isn't a single match.

@@ -143,6 +143,7 @@ const reasons = {
   full: '缓存空间不足，已停止预生成',
 }
 type Cache = {
+  installed: boolean
   auto: { enabled: boolean; state: keyof typeof reasons; skipped: number; generated: number }
   bytes: number
   limit: number
@@ -213,6 +214,7 @@ export function PreviewSettings() {
     }
   }
 
+  if (state && !state.installed) return null
   return (
     <section className="previewSettings" aria-label="预览缓存">
       <h3>

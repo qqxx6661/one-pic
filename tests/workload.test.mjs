@@ -279,3 +279,26 @@ test('model turns are bounded and serial, and a foreground search takes the next
   await Promise.all([vision, ...backlog])
   assert.deepEqual(order, ['enhanced', 'query', ...Array(11).fill('enhanced'), 'vision', 'enhanced'])
 })
+
+test('full speed releases spare capacity without overriding hard limits or missing counters', () => {
+  const stats = nas()
+  Object.assign(stats.container, { cores: 3 })
+  const auto = workloadPlan(stats)
+  const full = workloadPlan(stats, 'full')
+  assert.equal(full.state, 'full')
+  assert.equal(full.slots, 3)
+  assert.ok(full.slots > auto.slots)
+  assert.equal(full.previewMs, 0)
+  assert.equal(full.scanMs, 0)
+  assert.ok(full.ocrMs < auto.ocrMs)
+  assert.ok(full.warm[1] < auto.warm[1])
+  stats.container.cores = 0.5
+  assert.equal(workloadPlan(stats, 'full').slots, 1)
+  stats.host.cpu = 0.98
+  assert.equal(workloadPlan(stats, 'full').state, 'busy')
+  stats.host.cpu = 0.2
+  stats.container.memory = memory(768, 710)
+  assert.equal(workloadPlan(stats, 'full').state, 'memory')
+  stats.container.memory = null
+  assert.equal(workloadPlan(stats, 'full').state, 'fallback')
+})

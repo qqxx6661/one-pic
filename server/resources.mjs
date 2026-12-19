@@ -194,6 +194,29 @@ function size(path) {
     return 0
   }
 }
+async function diskUsage(database) {
+  if (!database || database === ':memory:') return null
+  const volume = await statfs(dirname(database)).catch(() => null)
+  return volume
+    ? {
+        total: volume.blocks * volume.bsize,
+        used: (volume.blocks - volume.bfree) * volume.bsize,
+        available: volume.bavail * volume.bsize,
+      }
+    : null
+}
+
+// Trend sampling must not wake the AI companion or reset per-plugin CPU rates.
+export async function trendReading(database, sample) {
+  const disk = await diskUsage(database)
+  const { host, container } = sample()
+  let processRss = process.memoryUsage.rss()
+  if (!container.memory) {
+    for (const kind of workers.keys()) processRss += snapshot(kind).rss ?? 0
+  }
+  return { host, container, processRss, disk }
+}
+
 // In-flight CPU time is used for the rate, but only completed helpers count
 // toward the cumulative core CPU counter. Keep client polling independent.
 export function resourceReport(database, sample = loadSampler(), ai) {
@@ -233,25 +256,25 @@ export function resourceReport(database, sample = loadSampler(), ai) {
     expires = performance.now() + 1000
     cached = (async () => {
       const persistent = database && database !== ':memory:'
-      const volume = persistent && (await statfs(dirname(database)).catch(() => null))
+      const disk = await diskUsage(database)
       const remote = await ai?.status()
       const workers = { previews: combine('previews'), ocr: combine('ocr', remote?.enhanced) }
       if (ai) workers.vision = combine('vision', remote?.vision)
+      const databaseBytes = persistent ? size(database) : null
+      const journalBytes = persistent
+        ? size(database + '-wal') + size(database + '-shm') + size(database + '-journal')
+        : null
       return {
+        databaseBytes,
+        journalBytes,
         ...sample(),
         aiOnline: !!remote,
         processRss:
           process.memoryUsage.rss() + Object.values(workers).reduce((n, w) => n + (w.localRss ?? 0), 0),
         startedAt: Date.now() - Math.round(process.uptime() * 1000),
         uptime: Math.floor(process.uptime()),
-        disk: volume
-          ? {
-              total: volume.blocks * volume.bsize,
-              used: (volume.blocks - volume.bfree) * volume.bsize,
-              available: volume.bavail * volume.bsize,
-            }
-          : null,
-        libraryBytes: persistent ? size(database) + size(database + '-wal') + size(database + '-shm') : null,
+        disk,
+        libraryBytes: persistent ? databaseBytes + journalBytes : null,
         workers,
       }
     })()

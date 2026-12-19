@@ -28,6 +28,8 @@ def check(root):
         for variant in (1, 3):
             name = f"{lang}-{variant}.jpg"
             shutil.copyfile(charts / name, both / name)
+    for chart in charts.glob("*.jpg"):
+        shutil.copyfile(chart, samples / chart.name)
     for n in range(18):
         shutil.copyfile(ROOT / f"public/demo/{n}.webp", samples / f"{n}.webp")
     env = dict(os.environ, ONEPIC_IMAGE="onepic:0.12-nas", ONEPIC_AI_IMAGE="onepic:0.12-ai",

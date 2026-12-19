@@ -520,3 +520,331 @@ main,
 .uninstallOption {
   margin: 10px 0 16px;
 }
+
+.appVersion {
+  display: block;
+  padding: 10px 12px 0 45px;
+  color: #64748b;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.sourceGrid,
+.storageMap,
+.modeChoices {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.sourceGrid {
+  grid-template-columns: minmax(235px, 1fr) minmax(0, 2fr);
+  align-items: start;
+  margin-top: 24px;
+}
+.sourceGrid > section,
+.mappingExample,
+.storageMap article,
+.historyChart {
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  padding: 20px;
+  background: white;
+  min-width: 0;
+}
+.sourceGrid .sourceList h2,
+.sourceGrid .folderSelection h2 {
+  margin: 0 0 12px;
+  font-size: 17px;
+}
+.folderPage p,
+.mappingExample p,
+.storageMap p,
+.pluginPage .enhance p {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #60708b;
+}
+.sourceList > button {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 12px;
+  text-align: left;
+  border: 1px solid var(--line);
+  padding: 14px;
+  margin: 12px 0;
+  border-radius: 12px;
+}
+.sourceList > button span {
+  flex: 1;
+  min-width: 0;
+}
+.sourceList > button[aria-pressed='true'] {
+  color: #2359c8;
+  background: #f2f6ff;
+  border-color: #acbff4;
+}
+.sourceList > button small,
+.sourceList > button code,
+.mapEntry small {
+  display: block;
+  font-size: 13px;
+  color: #5d6e89;
+  margin-top: 6px;
+}
+.sourceList > button svg {
+  flex-shrink: 0;
+}
+.mappingExample,
+.storageMap {
+  margin: 18px 0;
+}
+.mappingExample h3,
+.mappingExample p {
+  margin: 6px 0;
+}
+.sourceList .mappingHelp {
+  font-size: 13px;
+  margin-top: 18px;
+}
+.folderPage code,
+.storageMap code {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.folderPage .pickList {
+  max-height: min(39dvh, 410px);
+}
+.folderPage .folderButtons {
+  margin-top: 16px;
+}
+.folderPage .picker .pickLock {
+  margin-block: 10px;
+}
+.pluginPage .centerTabs button {
+  gap: 6px;
+}
+.pluginPage .centerTabs button span {
+  background: #eff2f8;
+  border-radius: 7px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+.pluginPage .centerTabs .active span {
+  color: #2058cd;
+  background: #e3edff;
+}
+.pluginPage .offlinePlugin {
+  margin: 12px 0;
+}
+.pluginPage .offlinePlugin p {
+  line-height: 1.7;
+}
+.pluginPage .offlinePlugin > .row {
+  gap: 10px;
+}
+.pluginPage .uninstallOption {
+  margin: 18px 0;
+}
+.pluginPage .enhance {
+  padding-top: 16px;
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.pluginPage .enhance p {
+  margin: 9px 0 0;
+}
+.modeChoices {
+  margin: 12px 0;
+}
+.modeChoices > div {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 14px;
+}
+.modeChoices .current {
+  background: #f4f7ff;
+  border-color: #aec7ff;
+  color: #2157c6;
+}
+.pluginEmpty {
+  background: #f7f9fc;
+  border-radius: 14px;
+  padding: 28px;
+  font-size: 14px;
+  text-align: center;
+  color: var(--muted);
+}
+.resources .livePolicy {
+  font-weight: 500;
+  color: #30539b;
+}
+.resourcePage .heading,
+.folderPage .heading {
+  margin-bottom: 12px;
+}
+.storageTitle,
+.trendInvite,
+.trendInvite span,
+.legend,
+.legend > span,
+.usageTotal,
+.axis {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.storageTitle,
+.trendInvite,
+.usageTotal,
+.axis {
+  justify-content: space-between;
+}
+.storageTitle {
+  margin-top: 24px;
+}
+.resources .storageTitle h2 {
+  margin: 0;
+}
+.resources .storageMap article {
+  padding: 18px 20px;
+  overflow-wrap: anywhere;
+}
+.storageMap .usageTotal {
+  margin: 14px 0;
+}
+.usageTotal strong {
+  font-size: 19px;
+  color: #205bd5;
+}
+.storageMap .mapEntry {
+  font-size: 14px;
+  color: #29466e;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin: 12px 0;
+}
+.mapEntry summary {
+  cursor: pointer;
+}
+.storageMap .diskSizes .row {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.resources .maintenance {
+  background: white;
+  border-color: var(--line);
+}
+.trendInvite {
+  margin: 22px 0 12px;
+  color: #637494;
+  font-size: 13px;
+}
+.historyChart {
+  margin: 16px 0;
+  font-variant-numeric: tabular-nums;
+}
+.historyChart h3 svg,
+.storageMap h3 svg {
+  color: #376cdf;
+}
+.historyChart small,
+.axis,
+.ticks {
+  color: #697997;
+  font-size: 12px;
+}
+.legend {
+  gap: 10px 22px;
+  margin: 14px 0;
+  color: #354762;
+  font-size: 13px;
+}
+.legend time {
+  margin-left: auto;
+  color: var(--muted);
+}
+.plot {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+}
+.ticks {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: right;
+  min-width: 38px;
+}
+.plot svg {
+  flex: 1 1 0;
+  width: 100%;
+  height: 148px;
+  cursor: crosshair;
+  min-width: 0;
+  overflow: visible;
+}
+.axis {
+  padding-left: 48px;
+  margin: 6px 0 14px;
+}
+@media (max-height: 730px) {
+  .rail {
+    padding-top: 14px;
+    padding-bottom: 12px;
+  }
+  nav button {
+    height: 40px;
+    margin-bottom: 3px;
+  }
+  .sideFoot {
+    padding-top: 12px;
+  }
+  .navLabel {
+    padding-top: 12px;
+    margin: 10px 15px;
+  }
+}
+@media (max-width: 900px) {
+  .storageMap,
+  .sourceGrid,
+  .modeChoices {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .sourceGrid > section,
+  .mappingExample,
+  .resources .storageMap article,
+  .historyChart {
+    padding: 15px;
+  }
+  .modeChoices {
+    gap: 8px;
+  }
+  .appVersion {
+    padding-left: 12px;
+  }
+}
+@media (max-width: 550px) {
+  .resources .speeds {
+    max-width: 100%;
+  }
+  .resources .speeds button {
+    padding: 8px 10px;
+    font-size: 13px;
+  }
+  .pluginPage .centerTabs {
+    gap: 12px;
+  }
+  .pluginPage .centerTabs button {
+    gap: 4px;
+    font-size: 14px;
+    padding-inline: 0;
+  }
+  .legend {
+    gap: 8px 14px;
+  }
+  .legend time {
+    margin-left: 0;
+  }
+}

@@ -1,9 +1,10 @@
-import { resourceReport } from './resources.mjs'
+import { trendRecorder } from './utilities.mjs'
+import { resourceReport, trendReading } from './resources.mjs'
 import { createServer } from 'node:http'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { library, byteRange } from './library.mjs'
 import { rapidOCR } from './rapidocr.mjs'
@@ -77,6 +78,8 @@ export async function createApp({
       )
     : null
   const resources = catalog && resourceReport(database, catalog.workload.sample, ai)
+  const trends =
+    catalog && trendRecorder(catalog.trends, () => trendReading(database, catalog.workload.sample))
   const tokens = new Map()
   const failed = []
   const mode = catalog?.previews ? 'previews' : 'on'
@@ -150,6 +153,25 @@ export async function createApp({
     if (path.startsWith('/api/v1/')) {
       const { ocr, previews } = catalog
       const json = (data) => send(200, JSON.stringify(data), 'application/json')
+      if (path === '/api/v1/utilities') {
+        if (!read) {
+          if (req.method !== 'POST') return send(405)
+          if (req.headers['content-type'] !== 'application/json') return send(415)
+          const { data, error } = await readJson(req)
+          if (error) return send(error)
+          if (!(tokens.get(token) > Date.now())) return send(401)
+          if (!['install', 'uninstall'].includes(data?.action) || data.confirm !== data.action)
+            return send(400)
+          if (data.discard !== undefined && typeof data.discard !== 'boolean') return send(400)
+          if (data.plugin === 'trends') trends.set(data.action === 'install')
+          else if (data.plugin === 'thumbnails' && previews) {
+            if (data.discard && (data.action !== 'uninstall' || data.confirmDiscard !== true))
+              return send(400)
+            previews.control(data.action, data.discard)
+          } else return send(400)
+        }
+        return json({ trends: catalog.trends.installed, thumbnails: previews?.installed })
+      }
       if (path === '/api/v1/resources') {
         if (!read) {
           if (req.method !== 'POST') return send(405)
@@ -163,6 +185,9 @@ export async function createApp({
         }
         return json({
           ...(await resources()),
+          locations: catalog.locations(),
+          history: trends.samples(),
+          dataPath: maintenanceOptions?.containerPaths ? dirname(database) : undefined,
           previews: previews?.status(),
           workload: catalog.workload.status(),
           schedule: catalog.schedule.status(),
@@ -254,6 +279,7 @@ export async function createApp({
         const { data, error } = await readJson(req)
         if (error) return send(error)
         if (data?.action === 'clear' && data.confirm !== true) return send(400)
+        if (['install', 'uninstall'].includes(data?.action)) return send(400)
         const state = previews.control(data?.action)
         return state ? json(state) : send(400)
       }
@@ -431,7 +457,10 @@ export async function createApp({
       res.end()
     }),
   )
-  app.once('close', () => catalog?.close())
+  app.once('close', () => {
+    trends?.close()
+    catalog?.close()
+  })
   return app
 }
 
@@ -459,7 +488,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           }
         : undefined,
     ai: process.env.ONEPIC_LOCAL_AI === '1' ? localInference() : undefined,
-    maintenanceOptions: { reserveMiB: Number(process.env.ONEPIC_RESERVE_MB ?? 512) },
+    maintenanceOptions: {
+      containerPaths: process.argv.includes('--nas'),
+      reserveMiB: Number(process.env.ONEPIC_RESERVE_MB ?? 512),
+    },
     livePhotos: process.env.ONEPIC_LIVE_PHOTOS !== '0',
     scanDelayMs: Number(process.env.ONEPIC_SCAN_DELAY_MS ?? 0),
     mounts,

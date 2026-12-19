@@ -187,6 +187,9 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
   // Bounded top-k scan. Never load the whole library into the Node heap.
   const chunk = db.prepare(`SELECT rowid,id,version,embedding FROM vision_jobs
     WHERE rowid>? AND model=? AND embedding IS NOT NULL ORDER BY rowid LIMIT 128`)
+  // Cache just two generic prompts. Some images (notably plain text on white)
+  // score highly for many unrelated queries in the same language.
+  const reference = new Map()
   async function search(query, signal, broad = false) {
     if (!enabled() || searching) throw Object.assign(Error(), { status: 409 })
     if (
@@ -199,9 +202,13 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
       throw Object.assign(Error(), { status: 400 })
     searching = true
     try {
-      const embedding = vector(
-        await workload.run('query', signal, () => ai.run('text', Buffer.from(query.trim()), signal)),
-      )
+      const label = /\p{Script=Han}/u.test(query) ? '一张图片' : 'an image'
+      const embedding = await workload.run('query', signal, async () => {
+        if (!broad && !reference.has(label))
+          reference.set(label, vector(await ai.run('text', Buffer.from(label), signal)))
+        return vector(await ai.run('text', Buffer.from(query.trim()), signal))
+      })
+      const baseline = broad ? null : reference.get(label)
       let cursor = 0
       const top = []
       while (enabled()) {
@@ -218,7 +225,12 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
           let score = 0
           for (let i = 0; i < dimension; i++) score += values[i] * embedding[i]
           // Calibrated for this quantized SigLIP model. Cosines are not probabilities.
-          if (!Number.isFinite(score) || score < (broad ? 0.035 : 0.055)) continue
+          if (!Number.isFinite(score) || score < (broad ? 0.035 : 0.05)) continue
+          if (baseline) {
+            let generic = 0
+            for (let i = 0; i < dimension; i++) generic += values[i] * baseline[i]
+            if (score - 0.5 * generic < 0.04) continue
+          }
           if (top.length < 24 || score > top.at(-1).score) {
             top.push({ id: row.id, version: row.version, score })
             top.sort((a, b) => b.score - a.score)

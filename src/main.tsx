@@ -1,8 +1,10 @@
+import { version as appVersion } from '../package.json'
 import { useInference, usePictureSearch } from './Inference'
 import { Batch } from './Batch'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
+  Activity,
   Images,
   Heart,
   Video,
@@ -76,12 +78,14 @@ const nav = [
   ['视频', Video],
   ['收藏', Heart],
   ['相册', Albums],
+  ['图库文件夹', Folder],
   ['智能搜索', Sparkles],
   ['任务中心', ListChecks],
+  ['资源监控', Activity],
   ['插件中心', Puzzle],
 ] as const
 type Page = (typeof nav)[number][0]
-type Sheet = 'folders' | 'settings' | 'import' | 'album' | 'delete' | 'manage' | 'filter' | null
+type Sheet = 'settings' | 'import' | 'album' | 'delete' | 'manage' | 'filter' | null
 const disk = !showcase && !!document.querySelector('meta[name="disk"]')
 const hasPreviews = disk && !!document.querySelector('meta[name="disk"][content="previews"]')
 const scope = disk ? 'disk-' : 'demo-'
@@ -228,6 +232,7 @@ function demoPage(): Page {
 }
 function App() {
   const [page, setPage] = useState<Page>(demoPage)
+  const [findPlugin, setFindPlugin] = useState(false)
   const [drawer, setDrawer] = useState(false)
   const [sheet, setSheet] = useState<Sheet>(showcase && location.hash === '#folders' ? 'settings' : null)
   const [showDemo, setShowDemo] = useState(!disk && persisted('showDemo', true))
@@ -247,7 +252,6 @@ function App() {
   const [small, setSmall] = useState(() => persisted('small', false))
   const [reverse, setReverse] = useState(false)
   const [jumped, setJumped] = useState<{ key: string; month: string }>()
-  const [monitor, setMonitor] = useState(false)
   const [sortOpen, setSortOpen] = useState(false)
   const [focus, setFocus] = useState<{ item: Media; at: number; order: Media[] } | null>(null)
   const [flags, setFlags] = useState<Features>(() => persisted('flags', initialFeatures))
@@ -335,7 +339,7 @@ function App() {
       if (!res.ok) {
         await store.refresh()
         setAuth('ready')
-        setSheet('folders')
+        go('图库文件夹')
         toast('无法扫描图库，请检查所选文件夹及读取权限')
         return
       }
@@ -406,7 +410,7 @@ function App() {
   }, [current?.id, album])
   const jumpKey = JSON.stringify([page, album, selection, reverse, generation])
   const startMonth = jumped?.key === jumpKey ? jumped.month : undefined
-  const tasks = !monitor && page === '任务中心' && (import.meta.env.MODE !== 'nas' || !!ocr.status?.engine)
+  const tasks = page === '任务中心' && (import.meta.env.MODE !== 'nas' || !!ocr.status?.engine)
   const names = page === '智能搜索' && !!q.trim() && (mode === '文件名' || mode === '全部')
   const list = page === '图库' || page === '视频' || page === '收藏' || !!current
   const filter =
@@ -495,13 +499,13 @@ function App() {
   useEffect(() => {
     if (catalog.restarted) setFocus(null)
   }, [catalog.restarted])
-  function go(next: Page) {
+  function go(next: Page, discover = false) {
     setDrawer(false)
-    setMonitor(false)
     setJumped(undefined)
     if (disk && (next === '相册' || next === '收藏')) shared.sync()
     setSelection({})
     if (page !== next) setTaskFilter('全部')
+    setFindPlugin(discover)
     setPage(next)
     if (showcase)
       history.replaceState(
@@ -784,26 +788,17 @@ function App() {
           </button>
         </div>
         <nav>
-          {nav.map(([name, Icon], i) => (
-            <div key={name}>
-              {i === 4 && disk && (
-                <button
-                  onClick={() => {
-                    setDrawer(false)
-                    setSheet('folders')
-                  }}
-                >
-                  <Folder size={20} />
-                  图库文件夹
+          {nav
+            .filter(([name]) => disk || !['图库文件夹', '资源监控'].includes(name))
+            .map(([name, Icon]) => (
+              <div key={name}>
+                {name === '智能搜索' && <div className="navLabel">工具</div>}
+                <button className={name === page ? 'selected' : ''} onClick={() => go(name)}>
+                  <Icon size={20} strokeWidth={name === page ? 2.15 : 1.8} />
+                  {name}
                 </button>
-              )}
-              {i === 4 && <div className="navLabel">工具</div>}
-              <button className={name === page ? 'selected' : ''} onClick={() => go(name)}>
-                <Icon size={20} strokeWidth={name === page ? 2.15 : 1.8} />
-                {name}
-              </button>
-            </div>
-          ))}
+              </div>
+            ))}
         </nav>
         <div className="sideFoot">
           <button className="storage" onClick={() => setSheet('settings')}>
@@ -825,6 +820,7 @@ function App() {
             </div>
             <Settings2 size={17} />
           </button>
+          <small className="appVersion">One Pic · v{appVersion}</small>
         </div>
       </aside>
       <main className={gallery && months && months.length > 1 ? 'withTimeline' : undefined}>
@@ -955,7 +951,7 @@ function App() {
                 <button
                   className="soft"
                   onClick={() =>
-                    showcase || page !== '图库' ? go('图库') : disk ? setSheet('folders') : setSheet('import')
+                    showcase || page !== '图库' ? go('图库') : disk ? go('图库文件夹') : setSheet('import')
                   }
                 >
                   {showcase || page !== '图库' ? '浏览图库' : disk ? '选择文件夹' : '导入文件'}
@@ -1180,9 +1176,35 @@ function App() {
             {lookup && matches.more}
           </section>
         )}
+        {page === '图库文件夹' && disk && (
+          <FolderPicker
+            store={store}
+            done={async (text) => {
+              setSheet(null)
+              setSelection({})
+              go('图库')
+              await changed(text)
+            }}
+          />
+        )}
+        {disk && !showcase && page === '资源监控' && (
+          <section className="tool">
+            <div className="heading">
+              <h1>资源监控</h1>
+            </div>
+            <Resources
+              ocr={ocr}
+              hasPreviews={hasPreviews}
+              folders={() => go('图库文件夹')}
+              plugins={() => go('插件中心', true)}
+            />
+          </section>
+        )}
         {page === '插件中心' && (
           <Plugins
+            findPlugin={findPlugin}
             ai={ai}
+            monitor={() => go('资源监控')}
             tasks={() => go('任务中心')}
             items={demoItems}
             ocr={disk ? ocr : undefined}
@@ -1200,24 +1222,7 @@ function App() {
               <h1>任务中心</h1>
               {!disk && <span className="chip">示例</span>}
             </div>
-            {disk && (
-              <div className="filters centerTabs">
-                {['任务队列', '资源监控'].map((name, i) => (
-                  <button
-                    key={name}
-                    aria-pressed={monitor === !!i}
-                    className={monitor === !!i ? 'active' : ''}
-                    onClick={() => {
-                      setMonitor(!!i)
-                      setTaskFilter('全部')
-                    }}
-                  >
-                    {name}
-                  </button>
-                ))}
-              </div>
-            )}
-            {!monitor && hasVision && (
+            {hasVision && (
               <section className="tool tasks">
                 <div className="taskSummary">
                   <div className="taskIntro">
@@ -1242,21 +1247,17 @@ function App() {
                 </div>
               </section>
             )}
-            {!showcase && monitor ? (
-              <Resources ocr={ocr} hasPreviews={hasPreviews} />
-            ) : (
-              <Tasks
-                store={disk ? store : undefined}
-                focused={!!focus}
-                mediaCount={disk ? (ocr.status?.photos ? mediaCount : videoCount) : undefined}
-                onFilter={setTaskFilter}
-                ocr={disk ? ocr : undefined}
-                enabled={flags.ocr && (disk || flags.scenes)}
-                items={taskItems}
-                plugins={() => go('插件中心')}
-                open={(m) => open(m, 0, taskItems)}
-              />
-            )}
+            <Tasks
+              store={disk ? store : undefined}
+              focused={!!focus}
+              mediaCount={disk ? (ocr.status?.photos ? mediaCount : videoCount) : undefined}
+              onFilter={setTaskFilter}
+              ocr={disk ? ocr : undefined}
+              enabled={flags.ocr && (disk || flags.scenes)}
+              items={taskItems}
+              plugins={() => go('插件中心')}
+              open={(m) => open(m, 0, taskItems)}
+            />
             {catalog.more}
           </>
         )}
@@ -1285,7 +1286,6 @@ function App() {
         <Modal
           title={
             {
-              folders: '选择文件夹',
               settings: '图库设置',
               filter: '筛选图库',
               manage: '管理相册',
@@ -1332,19 +1332,8 @@ function App() {
               </span>
             </div>
           )}
-          {sheet === 'folders' && disk && (
-            <FolderPicker
-              store={store}
-              done={async (text) => {
-                setSheet(null)
-                setSelection({})
-                go('图库')
-                await changed(text)
-              }}
-            />
-          )}
           {sheet === 'settings' && (showcase || disk) && (
-            <Folders store={store} changed={changed} openPicker={() => setSheet('folders')} />
+            <Folders store={store} changed={changed} openPicker={() => go('图库文件夹')} />
           )}
           {sheet === 'settings' && !showcase && (
             <>

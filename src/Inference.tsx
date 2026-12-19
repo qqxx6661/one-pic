@@ -105,12 +105,11 @@ export function useInference(enabled: boolean, ocr: Ocr) {
 }
 export type Inference = ReturnType<typeof useInference>
 
-export function LocalPlugins({ ai, ocr, tasks }: { ai: Inference; ocr: Ocr; tasks: () => void }) {
+export function VisionPlugin({ ai, tasks }: { ai: Inference; tasks: () => void }) {
   const s = ai.status
   const [discard, setDiscard] = useState(false)
   return (
     <>
-      <h2>本地 AI</h2>
       <article className="panel offlinePlugin">
         <div className="row">
           <div className="offlineTitle">
@@ -152,42 +151,67 @@ export function LocalPlugins({ ai, ocr, tasks }: { ai: Inference; ocr: Ocr; task
             卸载时同时清除全库画面索引和进度
           </label>
         )}
-        <div className="lineRow">
-          <div>
-            <h3>增强文字识别</h3>
-            <p>使用 PP-OCRv4 识别照片与视频。新任务按当前选择处理。已完成的照片可在任务中心重新识别。</p>
-          </div>
-          {s?.configured && ocr.status?.engine && (
-            <button
-              role="switch"
-              aria-label="增强文字识别"
-              className={'switch ' + (s.enhanced ? 'on' : '')}
-              aria-checked={s.enhanced}
-              disabled={ai.pending || (!s.online && !s.enhanced)}
-              onClick={() => void ai.change('enhanced', !s.enhanced)}
-            >
-              <span />
-            </button>
-          )}
-        </div>
         {!s ? (
           <p>正在检查本地推理服务…</p>
         ) : !s.configured ? (
           <p>
-            这两项功能需要在 NAS 部署可选的推理容器。使用 <code>compose.ai.yaml</code>{' '}
+            需要部署本地推理容器。使用 <code>compose.ai.yaml</code>{' '}
             与原配置一起启动，已有图库和轻量识别仍可使用。
           </p>
         ) : !s.online ? (
           <p role="alert">推理容器未连接。连接恢复后自动续跑，手动暂停的任务保持暂停。</p>
         ) : (
-          <p>
-            推理服务在线 · 模型按需加载，空闲约 45 秒释放。
-            {!ocr.status?.engine ? '请先安装「画面文字」开启增强识别。' : ''}
-          </p>
+          <p>推理服务在线 · 模型按需加载，空闲约 45 秒释放。</p>
         )}
         {ai.error && <p role="alert">{ai.error}</p>}
       </article>
     </>
+  )
+}
+
+export function EnhancedText({ ai }: { ai: Inference }) {
+  const s = ai.status
+  return (
+    <section className="enhance">
+      <div className="row">
+        <h3>增强文字识别</h3>
+        {s?.configured && (
+          <button
+            role="switch"
+            aria-label="增强文字识别"
+            className={'switch ' + (s.enhanced ? 'on' : '')}
+            aria-checked={s.enhanced}
+            disabled={ai.pending || (!s.online && !s.enhanced)}
+            onClick={() => void ai.change('enhanced', !s.enhanced)}
+          >
+            <span />
+          </button>
+        )}
+      </div>
+      <div className="modeChoices">
+        <div className={!s?.enhanced ? 'current' : ''}>
+          <strong>关闭 · 轻量模式</strong>
+          <p>内置 Tesseract。内存需求较低，适合清晰的印刷文字。小字、倾斜和中英混排更容易漏读。</p>
+        </div>
+        <div className={s?.enhanced ? 'current' : ''}>
+          <strong>开启 · 增强模式</strong>
+          <p>PP-OCRv4 更擅长中文、小字和复杂背景，会增加 CPU 和内存负载，英文空格仍可能丢失。</p>
+        </div>
+      </div>
+      <p>
+        增强模式和画面检索共用一个推理镜像，首次拉取约 438
+        MiB，解压后占用更多磁盘。已部署时切换无需再下载，关闭也不会删除镜像。两种模式都会保存识别结果和命中小图。
+      </p>
+      <p>
+        {!s?.configured
+          ? '需要先部署 compose.ai.yaml 中的本地推理容器。'
+          : !s.online
+            ? '推理容器未连接。'
+            : '默认推理上限为 1 核、896 MiB，空闲约 45 秒释放模型。'}
+        切换只影响新任务，旧照片可到任务中心重新识别。
+      </p>
+      {ai.error && <p role="alert">{ai.error}</p>}
+    </section>
   )
 }
 

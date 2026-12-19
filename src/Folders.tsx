@@ -10,6 +10,7 @@ export type FolderInfo = {
   name: string
   mode: Mode | null
   allowWrite: boolean
+  containerPath?: string
   revision?: string
   selection?: Choice[]
 }

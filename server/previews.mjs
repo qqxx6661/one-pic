@@ -1,3 +1,4 @@
+import { builtin } from './utilities.mjs'
 import { prewarm } from './prewarm.mjs'
 import { renderFrame } from './preview-worker.mjs'
 
@@ -58,6 +59,7 @@ export function createPreviews(
   let running = 0
   let closed = false
 
+  const plugin = builtin(db, 'onepic.thumbnails', true)
   const warmer = prewarm(db, {
     workload,
     schedule,
@@ -66,6 +68,7 @@ export function createPreviews(
   })
   function status() {
     return {
+      installed: plugin.installed,
       paused,
       auto: warmer.status(),
       limit,
@@ -155,7 +158,7 @@ export function createPreviews(
     const file = await source(id, version)
     if (!file) return { status: 404 }
     await file.handle.close()
-    if (closed || signal.aborted) return { status: 204 }
+    if (closed || signal.aborted || (kind === 'thumb' && !plugin.installed)) return { status: 204 }
     if (!accepts(file, kind)) return { status: 404 }
     const hit = kind === 'thumb' && lookup.get(id, version)
     if (hit) {
@@ -206,7 +209,24 @@ export function createPreviews(
   return {
     read,
     status,
-    control(action) {
+    get installed() {
+      return plugin.installed
+    },
+    control(action, discard = false) {
+      if (action === 'install' || action === 'uninstall') {
+        plugin.set(action === 'install')
+        if (!plugin.installed) {
+          warmer.set(false)
+          for (const job of jobs.values()) if (job.kind === 'thumb') cancel(job)
+          if (discard === true) {
+            failed.clear()
+            db.exec('DELETE FROM previews.frames')
+          }
+        }
+        warmer.reset(!plugin.installed || paused)
+        return status()
+      }
+      if (!plugin.installed && action !== 'clear') return null
       if (action === 'pause' || action === 'resume') {
         const value = action === 'pause'
         db.prepare('INSERT OR REPLACE INTO preview_settings VALUES (1,?)').run(Number(value))
@@ -226,7 +246,7 @@ export function createPreviews(
     },
     reconcile() {
       prune.run()
-      warmer.reconcile(paused)
+      warmer.reconcile(!plugin.installed || paused)
     },
     remove(id) {
       forget.run(id)
