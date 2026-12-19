@@ -102,7 +102,16 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
       let done = lease.done,
         total
       const schedule = engine.adaptive
-        ? (work) => workload.run(high ? 'enhanced' : 'ocr', signal, work, () => lease.heartbeat(done))
+        ? (work) =>
+            workload.run(
+              high ? 'enhanced' : 'ocr',
+              signal,
+              () => {
+                if (!lease.yieldIfNeeded()) return work()
+              },
+              () => lease.heartbeat(done),
+              lease.priority,
+            )
         : undefined
       for await (const event of engine.run(
         file.handle.fd,
@@ -139,6 +148,7 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
         )
           throw Error('Rejected progress')
         done++
+        if (done < total && lease.yieldIfNeeded()) return
       }
       if (done !== total) throw Error('Incomplete video')
     } catch (error) {
@@ -212,6 +222,7 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
       } else if (action === 'uninstall' && installed) {
         db.exec('BEGIN IMMEDIATE')
         try {
+          db.prepare('UPDATE tasks SET priority=0 WHERE plugin=? AND priority>0').run(plugin)
           db.prepare('DELETE FROM plugin_installs WHERE plugin=?').run(plugin)
           batches.clear()
           if (discard === true) db.exec('DELETE FROM ocr_jobs')

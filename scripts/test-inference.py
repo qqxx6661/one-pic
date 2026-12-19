@@ -53,7 +53,8 @@ for(let i=0;i<50;i++){
 }
 throw Error('Inference socket unavailable')
 """)
-        for suite, path in [("ocr-accuracy", "charts"), ("vision-accuracy", "samples"), ("mixed-queue", "mixed-queue")]:
+        for suite, path in [("ocr-accuracy", "charts"), ("vision-accuracy", "samples"),
+                            ("video-vision", "samples"), ("mixed-queue", "mixed-queue")]:
             result = compose("exec", "-T", "onepic", "node", "--input-type=module", "-", "/photos/" + path,
                              input=(ROOT / f"scripts/{suite}.mjs").read_bytes(),
                              stdout=subprocess.PIPE, timeout=300)

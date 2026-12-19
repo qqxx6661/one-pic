@@ -1,5 +1,6 @@
 // One SQLite owner per service. Only trusted host adapters get a lease, never a
 // database handle or permission to run a write supplied by a remote worker.
+import { priorities } from './priority.mjs'
 import { randomUUID } from 'node:crypto'
 
 export function taskRegistry(db, now = Date.now) {
@@ -11,9 +12,11 @@ export function taskRegistry(db, now = Date.now) {
     PRIMARY KEY(plugin,id));
     CREATE INDEX IF NOT EXISTS pending_tasks ON tasks(plugin,state);
     UPDATE tasks SET state='queued',lease=NULL,deadline=NULL,worker=NULL WHERE state='running';`)
+  const priority = priorities(db)
+  const higher = db.prepare("SELECT 1 FROM tasks WHERE plugin=? AND state='queued' AND priority>? LIMIT 1")
   const channels = new Map()
   const next = db.prepare(`UPDATE tasks SET state='running',lease=?,deadline=?,worker=?
-    WHERE rowid=(SELECT rowid FROM tasks WHERE plugin=? AND state='queued' ORDER BY rowid LIMIT 1)
+    WHERE rowid=(SELECT rowid FROM tasks WHERE plugin=? AND state='queued' ORDER BY priority DESC,rowid LIMIT 1)
     AND state='queued' RETURNING id,done`)
   const read = db.prepare('SELECT * FROM tasks WHERE plugin=? AND id=?')
   const start = db.prepare(`INSERT INTO tasks(plugin,id,state) VALUES (?,?,'queued')
@@ -130,6 +133,12 @@ export function taskRegistry(db, now = Date.now) {
           ...row,
           signal: active.controller.signal,
           valid,
+          priority: () => read.get(plugin, id)?.priority ?? 0,
+          yieldIfNeeded() {
+            if (!valid() || !higher.get(plugin, this.priority())) return false
+            release(slot, 'queued')
+            return true
+          },
           heartbeat: (done) => commit(done),
           checkpoint: (done, save) => commit(done, save),
         }
@@ -157,6 +166,7 @@ export function taskRegistry(db, now = Date.now) {
       schedule()
     }
     const api = {
+      prioritize: (scope, kind, selection) => priority.mark(plugin, scope, kind, selection),
       connect(name, run, available) {
         if (
           closed ||
@@ -219,6 +229,7 @@ export function taskRegistry(db, now = Date.now) {
   }
   return {
     register,
+    priority,
     close() {
       closed = true
       for (const api of channels.values()) api.disable()

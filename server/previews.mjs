@@ -82,6 +82,7 @@ export function createPreviews(
   // A cache hit still needs the current mount, path, inode and version.
   const source = (id, version) => open(id, version).catch(() => null)
   function accepts(file, kind) {
+    if (kind === 'videoVision') return !file.paired && file.type.startsWith('video/')
     if (kind === 'motion') return file.paired && file.type.startsWith('video/')
     if (kind === 'display') return file.type === 'image/heic' || file.type === 'image/heif'
     return kind === 'thumb'
@@ -99,7 +100,7 @@ export function createPreviews(
     try {
       if (signal.aborted) return { status: 204 }
       if (!accepts(file, job.kind)) return { status: 404 }
-      frame = await render(file, signal, job.kind).catch(() => null)
+      frame = await render(file, signal, job.kind, job.atMs).catch(() => null)
     } finally {
       await file.handle.close()
     }
@@ -154,7 +155,7 @@ export function createPreviews(
     job.resolve({ status: 204 })
   }
 
-  async function read(id, version, signal, kind = 'thumb', background = false) {
+  async function read(id, version, signal, kind = 'thumb', background = false, atMs = 0) {
     const file = await source(id, version)
     if (!file) return { status: 404 }
     await file.handle.close()
@@ -173,7 +174,7 @@ export function createPreviews(
       return { ...hit, cache: 'hit' }
     }
     if (paused && kind === 'thumb') return { status: 204 }
-    const key = kind + id + version
+    const key = kind + id + version + '/' + atMs
     if (failed.get(key) > Date.now()) return { status: 422 }
     failed.delete(key)
     let job = jobs.get(key)
@@ -186,6 +187,7 @@ export function createPreviews(
         version,
         kind,
         background,
+        atMs,
         users: 0,
         controller: new AbortController(),
         ...Promise.withResolvers(),
@@ -209,6 +211,9 @@ export function createPreviews(
   return {
     read,
     status,
+    get mode() {
+      return !plugin.installed ? 'off' : paused ? 'paused' : warmer.status().enabled ? 'idle' : 'demand'
+    },
     get installed() {
       return plugin.installed
     },

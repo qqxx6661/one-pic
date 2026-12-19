@@ -136,6 +136,19 @@ test('authenticated page API scans once, supports explicit refresh and keeps fil
   const head = await fetch(base + '/api/media', { method: 'HEAD', headers: { cookie } })
   assert.equal(Number(head.headers.get('X-OnePic-Videos')), 129)
   assert.equal((await head.text()).length, 0)
+  const sync = JSON.parse(head.headers.get('X-OnePic-Sync'))
+  assert.equal(sync.stats.added, 1)
+  assert.equal(sync.stats.reused, 258)
+  assert.ok(sync.retryAt > sync.serverTime)
+  const repeat = await fetch(base + '/api/media', { method: 'HEAD', headers: { cookie } })
+  assert.equal(repeat.status, 429)
+  assert.ok(Number(repeat.headers.get('retry-after')) > 0)
+  const cached = await fetch(base + '/api/media', {
+    method: 'HEAD',
+    headers: { cookie, 'X-OnePic-Catalog': 'cached' },
+  })
+  assert.equal(cached.status, 200)
+  assert.equal(JSON.parse(cached.headers.get('X-OnePic-Sync')).at, sync.at)
   assert.equal((await post({ cursor: next.nextCursor })).status, 409)
   assert.equal((await (await post({ query: 'later' })).json()).items[0].title, 'later.png')
 })

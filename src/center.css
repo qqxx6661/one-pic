@@ -523,7 +523,7 @@ main,
 
 .appVersion {
   display: block;
-  padding: 10px 12px 0 45px;
+  padding: 10px 0 0 32px;
   color: #64748b;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -846,5 +846,170 @@ main,
   }
   .legend time {
     margin-left: 0;
+  }
+}
+
+.syncStatus {
+  position: relative;
+  flex: none;
+}
+.syncTrigger,
+.priorityList h2,
+.priorityRow .textBtn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.syncTrigger {
+  padding: 5px 9px;
+  font-size: 14px;
+  border-radius: 10px;
+  text-align: left;
+  white-space: nowrap;
+  min-height: 40px;
+  font-weight: 500;
+}
+.syncTrigger:hover,
+.syncTrigger[aria-expanded='true'] {
+  background: var(--pale);
+}
+.syncTrigger small,
+.priorityRow small {
+  display: block;
+  font-size: 12px;
+  color: #64738b;
+  font-weight: 400;
+}
+.syncDetails {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 295px;
+  background: #fff;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  padding: 18px;
+  box-shadow: 0 12px 38px #24395b22;
+  max-height: calc(100dvh - 85px);
+  overflow-y: auto;
+}
+.syncDetails p,
+.priorityList p {
+  font-size: 13px;
+  color: #556780;
+  line-height: 1.7;
+  margin: 6px 0 0;
+}
+.syncRules {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 12px;
+  font-size: 14px;
+}
+.syncRules .textBtn {
+  margin: 8px 0 0;
+  padding: 0;
+  font-size: 13px;
+}
+.syncDetails .soft {
+  margin: 14px 0 0;
+  width: 100%;
+  justify-content: center;
+}
+.priorityList {
+  max-width: 980px;
+  border-radius: 16px;
+  padding: 18px 24px;
+  border: 1px solid var(--line);
+  margin-top: 22px;
+}
+.priorityList h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.priorityList h2 svg,
+.priorityRow > span {
+  color: var(--blue);
+}
+.priorityList h2 small {
+  font-weight: 400;
+  color: #566582;
+}
+.priorityRow {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.priorityList p + .priorityRow {
+  margin-top: 14px;
+}
+.priorityRow > span {
+  border-radius: 8px;
+  background: #edf3ff;
+  line-height: 26px;
+  text-align: center;
+  font-weight: 600;
+}
+.priorityRow > div:last-child {
+  display: flex;
+  gap: 16px;
+}
+.priorityRow .textBtn {
+  margin: 0;
+  font-size: 13px;
+  gap: 4px;
+  min-height: 34px;
+}
+.priorityRow .textBtn:last-child {
+  color: #596b86;
+}
+.batchStart .prioritize {
+  color: #244fbf;
+  border: 1px solid #c5d7ff;
+  background: white;
+}
+@media (max-width: 1024px) {
+  .syncTrigger small {
+    display: none;
+  }
+  .syncTrigger {
+    padding: 3px 5px;
+    font-size: 13px;
+    gap: 5px;
+  }
+}
+@media (max-width: 860px) {
+  .syncDetails {
+    position: fixed;
+    top: 54px;
+    right: max(var(--pad), env(safe-area-inset-right));
+    max-width: calc(100vw - 32px);
+  }
+}
+@media (max-width: 520px) {
+  .priorityList {
+    padding: 16px;
+  }
+  .priorityRow {
+    grid-template-columns: 24px minmax(0, 1fr);
+    gap: 6px 10px;
+    padding: 10px 0 4px;
+  }
+  .priorityRow > div:last-child {
+    grid-column: 2;
+    justify-self: end;
+  }
+}
+@media (max-width: 365px) {
+  .syncTrigger svg:last-child {
+    display: none;
+  }
+  .syncTrigger {
+    padding: 0;
   }
 }

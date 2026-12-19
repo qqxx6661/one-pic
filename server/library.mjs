@@ -103,7 +103,11 @@ export async function library(
   let ready = false
   let revision = 0
   let backgroundRevision = 0
-  let lastScan
+  let lastScan,
+    syncedAt = null,
+    scanFailed = false,
+    walking = false,
+    retryAt = 0
   // Resolve each path again when serving a file. Never accept a user-supplied path.
   async function access(root, path) {
     if ((await realpath(path)) !== path || !inside(root.path, path)) throw Error('Outside library')
@@ -118,6 +122,19 @@ export async function library(
     }
   }
   async function scan(changedRoot, scheduled = false) {
+    walking = true
+    try {
+      await walk(changedRoot, scheduled)
+      scanFailed = !!lastScan?.unavailable
+      if (!scanFailed) syncedAt = Date.now()
+    } catch (err) {
+      scanFailed = true
+      throw err
+    } finally {
+      walking = false
+    }
+  }
+  async function walk(changedRoot, scheduled) {
     const entries = []
     const stats = { added: 0, updated: 0, removed: 0, reused: 0, live: 0 }
     let walked = 0,
@@ -208,6 +225,7 @@ export async function library(
         } catch (error) {
           if (scheduled || root === changedRoot) throw error
           // Never fall back to scanning a parent or a replacement directory.
+          stats.unavailable = (stats.unavailable ?? 0) + 1
           continue
         }
         await visit(root, folder)
@@ -262,7 +280,7 @@ export async function library(
     // Background scans must not invalidate an in-progress page on a quiet library.
     if (!scheduled || stats.added || stats.updated || stats.removed) {
       revision++
-      if (scheduled) backgroundRevision = revision
+      backgroundRevision = revision
     }
     if (!scheduled) schedule.prepared()
     previews?.reconcile()
@@ -351,6 +369,13 @@ export async function library(
   // Do not fetch every OCR preview or traverse the database on a monitor refresh.
   db.exec(`CREATE TABLE IF NOT EXISTS plugin_usage(plugin TEXT PRIMARY KEY,bytes INTEGER NOT NULL);
     INSERT OR IGNORE INTO plugin_usage VALUES('vision',0);
+    INSERT OR IGNORE INTO plugin_usage VALUES('video',0);
+    CREATE TRIGGER IF NOT EXISTS video_bytes_add AFTER INSERT ON video_vectors BEGIN
+      UPDATE plugin_usage SET bytes=bytes+length(NEW.embedding) WHERE plugin='video';
+    END;
+    CREATE TRIGGER IF NOT EXISTS video_bytes_del AFTER DELETE ON video_vectors BEGIN
+      UPDATE plugin_usage SET bytes=bytes-length(OLD.embedding) WHERE plugin='video';
+    END;
     CREATE TRIGGER IF NOT EXISTS ocr_bytes_add AFTER INSERT ON ocr_hits BEGIN
       UPDATE plugin_usage SET bytes=bytes+octet_length(NEW.text)+length(NEW.preview) WHERE plugin='ocr';
     END;
@@ -429,7 +454,28 @@ export async function library(
         selected: root.selection.map((f) => f.relative),
         containerPath: options.containerPaths ? root.path : undefined,
       })),
-    visionBatch: (data) => exclusive(() => vision.batch(data)),
+    priorities: registry.priority.list,
+    reorder: (data) => exclusive(() => registry.priority.change(data)),
+    visionBatch: (data) => exclusive(() => (data.target === 'video' ? vision.video : vision).batch(data)),
+    sync: () => ({
+      previews: previews?.mode,
+      at: syncedAt,
+      serverTime: Date.now(),
+      failed: scanFailed,
+      scanning: walking,
+      stats: lastScan,
+      retryAt,
+      next: schedule.status().next,
+    }),
+    async manual() {
+      if (!preparing && (walking || Date.now() < retryAt)) return false
+      try {
+        await prepare(false)
+        return true
+      } finally {
+        retryAt = Date.now() + 15000
+      }
+    },
     workload,
     batch: (data) => exclusive(() => ocr.batch(data)),
     previews,

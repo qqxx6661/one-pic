@@ -201,3 +201,181 @@ test('semantic ranking discounts high generic similarity even above the raw cuto
   assert.deepEqual(await search(false), ['a.jpg'])
   assert.deepEqual(await search(true), ['b.jpg', 'a.jpg'])
 })
+
+test('priorities persist for selected jobs only, including previously queued work and excluding manual pauses', async (t) => {
+  const { directory, database } = await fixture(t)
+  await mkdir(join(directory, 'trip'))
+  await writeFile(join(directory, 'trip', 'a.mp4'), 'trip')
+  const engine = { id: 'basic', photos: true, stepMs: 2000 }
+  const make = () => library(directory, database, engine, 0, previewOptions, true, ai)
+  let lib = await make()
+  t.after(() => lib.close())
+  const items = await lib.scan()
+  const mount = lib.folders().folders[0].id
+  const scope = { mount, ...(await lib.browse(mount, { relative: 'trip' })).current }
+  for (const target of [lib.vision, lib.vision.video]) {
+    target.configure('install')
+    target.configure('pause')
+  }
+  lib.ocr.suspend(true)
+  const start = { action: 'start', scope: 'all', auto: false }
+  const text = { ...start, kind: 'photo' }
+  await assert.rejects(lib.batch({ ...text, priority: 2 }), { status: 400 })
+  assert.equal((await lib.batch(text)).added, 2)
+  assert.ok(lib.ocr.change(items.find((m) => m.title === 'a.jpg').id, 'pause'))
+  assert.deepEqual(await lib.batch({ ...text, priority: true }), { added: 0, prioritized: 1 })
+  assert.deepEqual(await lib.visionBatch({ ...start, priority: true, auto: true }), {
+    added: 2,
+    prioritized: 2,
+  })
+  assert.equal((await lib.visionBatch({ ...start, target: 'video' })).added, 2)
+  assert.equal((await lib.visionBatch({ action: 'plan', scope, target: 'video' })).pending, 1)
+  assert.deepEqual(await lib.visionBatch({ ...start, target: 'video', scope, priority: true, auto: true }), {
+    added: 0,
+    prioritized: 1,
+  })
+  const order = () => lib.priorities().map((b) => [b.plugin, b.remaining])
+  assert.deepEqual(order(), [
+    ['onepic.video', 1],
+    ['onepic.vision', 2],
+    ['onepic.ocr', 1],
+  ])
+  const [clip, picture, ocr] = lib.priorities()
+  assert.deepEqual(clip.scope, { mount, relative: 'trip' })
+  await lib.reorder({ action: 'top', id: ocr.id })
+  await assert.rejects(lib.reorder({ action: 'top', id: ocr.id }), { status: 409 })
+  await lib.reorder({ action: 'normal', id: picture.id })
+  lib.close()
+  lib = await make()
+  await writeFile(join(directory, 'trip', 'new.mp4'), 'video')
+  await writeFile(join(directory, 'other.mp4'), 'outside')
+  await writeFile(join(directory, 'new.jpg'), 'new photo')
+  await lib.scan()
+  assert.deepEqual(lib.ocr.status([]).counts, { queued: 1, paused: 1 })
+  assert.deepEqual(lib.vision.video.status().counts, { queued: 3 })
+  assert.deepEqual(lib.vision.status().counts, { queued: 3 })
+  assert.deepEqual(order(), [
+    ['onepic.ocr', 1],
+    ['onepic.video', 1],
+  ])
+  await writeFile(join(directory, 'trip', 'a.mp4'), 'replaced')
+  await lib.scan()
+  assert.deepEqual(order(), [['onepic.ocr', 1]])
+  assert.equal(lib.vision.video.status().counts.queued, 3)
+  await lib.reorder({ action: 'normal', id: lib.priorities()[0].id })
+  assert.deepEqual(order(), [])
+  assert.equal(lib.ocr.status([]).suspended, true)
+  await lib.visionBatch({ ...start, target: 'video', priority: true })
+  lib.vision.video.configure('uninstall')
+  assert.deepEqual(order(), [])
+})
+
+test('a video gives way at a committed frame, resumes, and returns one best timestamp per clip', async (t) => {
+  const { directory, database } = await fixture(t)
+  const entered = Promise.withResolvers(),
+    gate = Promise.withResolvers()
+  const order = []
+  const render = async ({ handle }, signal, kind, atMs) => {
+    assert.equal(kind, 'videoVision')
+    const name = (await handle.readFile()).toString()
+    order.push([name, atMs])
+    if (!atMs && name === 'video') {
+      entered.resolve()
+      await gate.promise
+    }
+    return { seconds: name === 'video' ? 11 : 1, jpeg: Buffer.from(atMs === 10000 ? 'tree' : 'dog') }
+  }
+  const lib = await library(directory, database, undefined, 0, { render }, true, ai)
+  t.after(() => {
+    gate.resolve()
+    lib.close()
+  })
+  await lib.scan()
+  lib.vision.video.configure('install')
+  const start = { target: 'video', action: 'start', scope: 'all' }
+  await lib.visionBatch(start)
+  await entered.promise
+  await mkdir(join(directory, 'trip'))
+  await writeFile(join(directory, 'trip', 'next.mov'), 'priority')
+  await lib.scan()
+  const mount = lib.folders().folders[0].id
+  const scope = { mount, ...(await lib.browse(mount, { relative: 'trip' })).current }
+  assert.equal((await lib.visionBatch({ ...start, priority: true, scope })).prioritized, 1)
+  gate.resolve()
+  await until(() => lib.vision.video.status().counts.complete === 2)
+  assert.deepEqual(order, [
+    ['video', 0],
+    ['priority', 0],
+    ['video', 5000],
+    ['video', 10000],
+  ])
+  assert.deepEqual(lib.priorities(), [])
+  assert.equal(lib.pluginBytes().video, 4 * 3072)
+  assert.equal(lib.pluginBytes().vision, 0)
+  const search = (q) => lib.vision.search(q, new AbortController().signal, true)
+  const [hit] = await search('tree')
+  assert.equal(hit.atMs, 10000)
+  assert.equal(lib.vision.hasFrame(hit.id, hit.version, 5001), false)
+  assert.equal((await search('dog')).length, 2)
+  lib.vision.video.configure('uninstall')
+  await assert.rejects(search('tree'), { status: 409 })
+  lib.vision.video.configure('install')
+  assert.equal((await search('tree')).length, 1)
+  await writeFile(join(directory, 'c.mp4'), 'replacement')
+  assert.equal((await search('tree')).length, 0)
+  await lib.scan()
+  assert.equal(lib.pluginBytes().video, 3072)
+  lib.vision.video.configure('uninstall', true)
+  assert.equal(lib.pluginBytes().video, 0)
+})
+
+test('video-only API authenticates reordering and serves only indexed timestamps of the current file', async (t) => {
+  const config = await fixture(t)
+  const render = async (_file, _signal, kind, ms) => {
+    assert.equal(kind, 'videoVision')
+    return { jpeg: Buffer.from(ms === 5000 ? 'tree' : 'dog'), seconds: 7 }
+  }
+  const app = await createApp({ ...config, ai, previewOptions: { render } })
+  await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve))
+  t.after(() => app.close())
+  const base = 'http://127.0.0.1:' + app.address().port
+  let cookie = ''
+  const post = (path, body, headers = {}) =>
+    fetch(base + '/api/' + path, {
+      method: 'POST',
+      headers: { cookie, 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    })
+  assert.equal((await post('v1/priority', {})).status, 401)
+  cookie = (await post('login', { password: config.password })).headers.get('set-cookie').split(';')[0]
+  const target = 'video'
+  const configure = (action) => post('v1/inference', { action, target })
+  assert.equal((await configure('install')).status, 200)
+  await configure('pause')
+  const start = { target, scope: 'all', action: 'start', priority: true }
+  assert.deepEqual(await (await post('v1/vision/batch', start)).json(), { added: 1, prioritized: 1 })
+  const state = await (await post('v1/ocr/status', { ids: [] })).json()
+  const id = state.priority[0].id
+  const top = { action: 'top', id }
+  assert.equal((await post('v1/priority', top, { origin: 'https://example.invalid' })).status, 403)
+  assert.equal((await post('v1/priority', { ...top, id: -1 })).status, 400)
+  assert.equal((await post('v1/priority', top)).status, 200)
+  assert.equal((await post('v1/priority', top)).status, 409)
+  await configure('resume')
+  await until(
+    async () =>
+      (await (await fetch(base + '/api/v1/inference', { headers: { cookie } })).json()).video.counts
+        .complete === 1,
+  )
+  const hit = (await (await post('v1/search/vision', { query: 'tree' })).json()).media[0]
+  assert.equal(hit.atMs, 5000)
+  assert.ok(hit.poster.endsWith('/5000.jpg'))
+  const image = (url) => fetch(base + url, { headers: { cookie } })
+  assert.equal((await fetch(base + hit.poster)).status, 401)
+  assert.equal((await image(hit.poster.replace('/5000.jpg', '/4999.jpg'))).status, 404)
+  assert.equal(await (await image(hit.poster)).text(), 'tree')
+  await writeFile(join(config.directory, 'c.mp4'), 'changed')
+  assert.equal((await image(hit.poster)).status, 404)
+  await configure('uninstall')
+  assert.equal((await image(hit.poster)).status, 404)
+})

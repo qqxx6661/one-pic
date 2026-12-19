@@ -302,3 +302,27 @@ test('full speed releases spare capacity without overriding hard limits or missi
   stats.container.memory = null
   assert.equal(workloadPlan(stats, 'full').state, 'fallback')
 })
+
+test('fresh ranks beat model affinity, respect pressure, and let waiting ordinary work through', async (t) => {
+  const { workload, data, advance } = fixture(t)
+  data.host.memory = memory(8192, 7970)
+  advance(2000)
+  const order = []
+  const submit = (kind, label, rank) =>
+    workload.run(kind, new AbortController().signal, async () => order.push(label), undefined, rank)
+  let urgent = 1
+  const all = [submit('enhanced', 'regular'), submit('vision', 'photo', () => 2)]
+  for (let n = 0; n < 13; n++) all.push(submit('vision', 'video', () => urgent))
+  assert.deepEqual(order, [])
+  urgent = 3
+  data.host.memory = memory(8192, 5000)
+  all.push(submit('query', 'interactive'))
+  await sleep(0)
+  for (let n = 0; n < 15; n++) {
+    advance(100)
+    workload.set('auto')
+    await sleep(0)
+  }
+  await Promise.all(all)
+  assert.deepEqual(order, ['interactive', ...Array(12).fill('video'), 'regular', 'video', 'photo'])
+})

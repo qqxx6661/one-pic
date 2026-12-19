@@ -80,7 +80,8 @@ type Report = {
     suspended: boolean
     counts: { complete?: number; queued?: number; running?: number }
   }
-  pluginBytes: { ocr: number; vision: number }
+  videoVision?: Report['vision']
+  pluginBytes: { ocr: number; vision: number; video?: number }
   workers: { previews: Worker; ocr: Worker; vision?: Worker }
 }
 function bytes(n: number | null) {
@@ -451,14 +452,20 @@ export function Resources({
         <Work
           name="画面检索"
           meter={workers.vision}
-          storage={data.pluginBytes.vision}
-          note={
-            !data.vision.installed
-              ? '未启用'
-              : data.vision.suspended
-                ? '已暂停'
-                : (data.vision.counts.complete ?? 0) + ' 张已索引'
-          }
+          storage={data.pluginBytes.vision + (data.pluginBytes.video ?? 0)}
+          note={(
+            [
+              ['照片', data.vision, '张'],
+              ['视频', data.videoVision, '个'],
+            ] as const
+          )
+            .map(
+              ([label, s, unit]) =>
+                label +
+                ' ' +
+                (!s?.installed ? '未启用' : s.suspended ? '已暂停' : (s.counts.complete ?? 0) + String(unit)),
+            )
+            .join(' · ')}
         />
       )}
       <p>
@@ -467,7 +474,7 @@ export function Resources({
         时间略过，用「≥」标明下限。各容器重启后分别重新计时。
       </p>
       <p>
-        临时文件只统计插件专用目录。预览和轻量识别通过内存传递画面。索引内容包含文字和命中小图，或照片向量，已计入图库数据库。推理调用仅统计本地推理容器。
+        临时文件只统计插件专用目录。预览和轻量识别通过内存传递画面。索引内容包含文字和命中小图，或照片和视频帧向量。两种画面检索共享推理进程，占用合并统计，已计入图库数据库。推理调用仅统计本地推理容器。
       </p>
       {hasPreviews && previews?.installed && <PreviewSettings />}
     </section>

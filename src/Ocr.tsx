@@ -1,3 +1,4 @@
+import type { PriorityBatch, SyncInfo } from './Queue'
 import { useEffect, useState } from 'react'
 import { ScanText, Trash2 } from 'lucide-react'
 import { showcase, time, type Media } from './library'
@@ -19,6 +20,8 @@ export type Manage = {
   total: number
 }
 type Status = {
+  sync?: SyncInfo
+  priority?: PriorityBatch[]
   backgroundRevision?: number
   waiting?: boolean
   counts?: Partial<Record<keyof typeof states, number>>
@@ -76,7 +79,11 @@ export function useOcr(enabled: boolean, lock: () => void) {
         setProblem('')
         timer = window.setTimeout(
           update,
-          !next.suspended && (next.counts?.queued || next.counts?.running) ? 1000 : 10000,
+          !next.suspended && (next.counts?.queued || next.counts?.running)
+            ? 1000
+            : next.priority?.length || next.sync?.scanning
+              ? 2500
+              : 10000,
         )
       } catch {
         if (!abort.signal.aborted) {
@@ -151,7 +158,7 @@ export function useOcr(enabled: boolean, lock: () => void) {
   }
   async function batch(
     data:
-      | ({ action: 'plan' | 'start'; auto?: boolean; upgrade?: boolean } & Rule)
+      | ({ action: 'plan' | 'start'; auto?: boolean; upgrade?: boolean; priority?: boolean } & Rule)
       | (Manage & Rule)
       | { action: 'disableAuto' },
     signal?: AbortSignal,

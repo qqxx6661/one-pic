@@ -153,6 +153,19 @@ export async function createApp({
     if (path.startsWith('/api/v1/')) {
       const { ocr, previews } = catalog
       const json = (data) => send(200, JSON.stringify(data), 'application/json')
+      if (path === '/api/v1/priority') {
+        if (req.method !== 'POST') return send(405)
+        if (req.headers['content-type'] !== 'application/json') return send(415)
+        const { data, error } = await readJson(req)
+        if (error || !data) return send(error || 400)
+        if (!(tokens.get(token) > Date.now())) return send(401)
+        try {
+          await catalog.reorder(data)
+          return json(catalog.priorities())
+        } catch (err) {
+          return send(err.status || 409)
+        }
+      }
       if (path === '/api/v1/utilities') {
         if (!read) {
           if (req.method !== 'POST') return send(405)
@@ -193,6 +206,7 @@ export async function createApp({
           schedule: catalog.schedule.status(),
           pluginBytes: catalog.pluginBytes(),
           vision: ai ? catalog.vision.status() : undefined,
+          videoVision: ai ? catalog.vision.video.status() : undefined,
         })
       }
       if (
@@ -206,6 +220,7 @@ export async function createApp({
           online: !!(await ai?.status()),
           enhanced: ocr.enhanced,
           ...vision.status(),
+          video: vision.video.status(),
         })
         if (read && path === '/api/v1/inference') return json(await state())
         if (!ai) return send(409)
@@ -213,6 +228,7 @@ export async function createApp({
         if (req.headers['content-type'] !== 'application/json') return send(415)
         const { data, error } = await readJson(req, 32 * 1024)
         if (error || !data || typeof data !== 'object') return send(error || 400)
+        if (data.target !== undefined && !['photo', 'video'].includes(data.target)) return send(400)
         await catalog.prepare(true)
         if (!(tokens.get(token) > Date.now())) return send(401)
         try {
@@ -223,19 +239,29 @@ export async function createApp({
             if (!(tokens.get(token) > Date.now())) return send(401)
             return json({
               media: results
-                .map(({ id, version }) => {
+                .map(({ id, version, atMs }) => {
                   const item = catalog.describe(id)
-                  return item?.version === version ? item : null
+                  if (item?.version !== version) return null
+                  return atMs == null
+                    ? item
+                    : {
+                        ...item,
+                        atMs,
+                        poster: previews
+                          ? '/api/v1/video-frame/' + id + '/' + version + '/' + atMs + '.jpg'
+                          : item.poster,
+                      }
                 })
                 .filter(Boolean),
             })
           }
           if (path === '/api/v1/vision/batch') return json(await catalog.visionBatch(data))
           if (data.action === 'enhanced') {
-            if (!ocr.setEnhanced(data.enabled)) return send(400)
+            if (data.target === 'video' || !ocr.setEnhanced(data.enabled)) return send(400)
           } else {
             if (data.discard && (data.action !== 'uninstall' || data.confirm !== 'discard')) return send(400)
-            if (!vision.configure(data.action, data.discard)) return send(400)
+            if (!(data.target === 'video' ? vision.video : vision).configure(data.action, data.discard))
+              return send(400)
           }
           return json(await state())
         } catch (err) {
@@ -282,6 +308,22 @@ export async function createApp({
         if (['install', 'uninstall'].includes(data?.action)) return send(400)
         const state = previews.control(data?.action)
         return state ? json(state) : send(400)
+      }
+      const matchFrame = path.match(
+        /^\/api\/v1\/video-frame\/([a-f0-9]{64})\/([a-f0-9]{64})\/(\d{1,8})\.jpg$/,
+      )
+      if (previews && matchFrame) {
+        if (req.method !== 'GET') return send(405)
+        const [, id, version, ms] = matchFrame
+        const active = () => catalog.vision.hasFrame(id, version, Number(ms))
+        if (!active()) return send(404)
+        const controller = new AbortController()
+        res.once('close', () => controller.abort())
+        const frame = await previews.read(id, version, controller.signal, 'videoVision', false, Number(ms))
+        if (res.destroyed) return
+        if (!(tokens.get(token) > Date.now())) return send(401)
+        if (!active()) return send(404)
+        return frame.status ? send(frame.status) : send(200, frame.jpeg, 'image/jpeg')
       }
       const cover = path.match(
         /^\/api\/v1\/(previews|display|motion)\/([a-f0-9]{64})\/([a-f0-9]{64})\.(jpg|mp4)$/,
@@ -354,7 +396,12 @@ export async function createApp({
             ids.some((id) => typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id))
           )
             return send(400)
-          return json({ ...ocr.status(ids), backgroundRevision: catalog.backgroundRevision() })
+          return json({
+            ...ocr.status(ids),
+            sync: catalog.sync(),
+            priority: catalog.priorities(),
+            backgroundRevision: catalog.backgroundRevision(),
+          })
         }
         if (!ocr.enabled) return send(404)
         try {
@@ -413,7 +460,16 @@ export async function createApp({
     if (!read) return send(405)
     if (path === '/api/media') {
       const cached = req.headers['x-onepic-catalog'] === 'cached'
-      await catalog.prepare(cached)
+      if (req.method === 'HEAD' && !cached) {
+        if (!(await catalog.manual())) {
+          res.setHeader(
+            'Retry-After',
+            String(Math.max(1, Math.ceil((catalog.sync().retryAt - Date.now()) / 1000))),
+          )
+          return send(429)
+        }
+      } else await catalog.prepare(cached)
+      res.setHeader('X-OnePic-Sync', JSON.stringify(catalog.sync()))
       res.setHeader('X-OnePic-Background', String(catalog.backgroundRevision()))
       res.setHeader('X-OnePic-Scan', JSON.stringify(catalog.scanStats()))
       res.setHeader('Content-Type', 'application/json')

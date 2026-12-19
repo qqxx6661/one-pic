@@ -1,4 +1,4 @@
-import type { Inference } from './Inference'
+import type { VisionControl } from './Inference'
 import { useEffect, useState } from 'react'
 import { Pause, Play } from 'lucide-react'
 import type { Choice, useFolders } from './Folders'
@@ -8,10 +8,11 @@ const size = (n: number) => (n < 1048576 ? (n / 1024).toFixed(0) + ' KiB' : (n /
 const kinds = { all: '照片和视频', photo: '仅照片', video: '仅视频' }
 type Folder = Exclude<Scope, 'all'>
 type Store = ReturnType<typeof useFolders>
-export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?: Inference }) {
+export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?: VisionControl }) {
   const { photos } = ocr.status ?? {}
   const automatic = vision ? vision.status?.automatic : ocr.status?.automatic
-  const automaticKind = vision ? 'photo' : ocr.status?.automatic?.kind
+  const mediaKind = vision?.video ? 'video' : 'photo'
+  const automaticKind = vision ? mediaKind : ocr.status?.automatic?.kind
   const waiting = vision ? vision.status?.waiting : ocr.status?.waiting
   const { counts, suspended } = vision?.status ?? ocr.status ?? {}
   const [again, setAgain] = useState(false)
@@ -38,6 +39,7 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
   const [message, report] = useState('')
   const [plan, setPlan] = useState<{
     count: number
+    pending: number
     estimateBytes: number
     videos?: number
     total: number
@@ -49,6 +51,7 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
   const scope = folder ?? 'all'
   const jobCount = Object.values(counts ?? {}).reduce((sum, n) => sum + n, 0)
   const queued = counts?.queued ?? 0
+  const active = !!(queued || counts?.running)
   useEffect(() => {
     if (!folder) return
     const controller = new AbortController()
@@ -80,7 +83,7 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
         if (!controller.signal.aborted) report('无法核对范围，请重新扫描。')
       })
     return () => controller.abort()
-  }, [scope, kind, version, jobCount, upgrade, ocr.status?.backgroundRevision])
+  }, [scope, kind, version, jobCount, active, upgrade, ocr.status?.backgroundRevision])
   function select(next: Folder[]) {
     setTrail(next)
     setChildren([])
@@ -90,18 +93,24 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
     report('')
     setPlan(undefined)
   }
-  async function start(disable = false) {
+  async function start(disable = false, priority?: boolean) {
     busy(true)
     try {
       const result = vision
-        ? await vision.batch(disable ? { action: 'disableAuto', scope } : { action: 'start', scope, auto })
+        ? await vision.batch(
+            disable ? { action: 'disableAuto', scope } : { action: 'start', scope, auto, priority },
+          )
         : await ocr.batch(
-            disable ? { action: 'disableAuto' } : { action: 'start', scope, kind, auto, upgrade },
+            disable ? { action: 'disableAuto' } : { action: 'start', scope, kind, auto, upgrade, priority },
           )
       report(
         disable
           ? '已关闭自动加入，已有任务保留。'
-          : '已加入 ' + result.added + ' 项。' + (suspended ? '恢复识别后继续处理。' : ''),
+          : (priority
+              ? '已优先安排 ' + result.prioritized + ' 项，其中新增 ' + result.added + ' 项。'
+              : '已加入 ' + result.added + ' 项。') +
+              (auto ? '以后按普通顺序自动加入。' : '') +
+              (suspended ? '恢复后继续处理。' : ''),
       )
       setAuto(false)
       refresh((n) => n + 1)
@@ -114,7 +123,7 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
   async function manage(action: Manage['action']) {
     if (!plan || pending || upgrade) return
     const label = vision ? '画面索引' : '文字索引及命中小图'
-    const range = name(scope) + ' · ' + (vision ? '仅照片' : kinds[kind])
+    const range = name(scope) + ' · ' + (vision ? kinds[mediaKind] : kinds[kind])
     const rebuild = action === 'rebuild'
     if (
       !window.confirm(
@@ -158,7 +167,7 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
     <div className="batch">
       <div className="batchFields">
         <label>
-          {vision ? '索引范围' : '识别范围'}
+          {vision ? (vision.video ? '视频索引范围' : '照片索引范围') : '识别范围'}
           <select
             disabled={pending}
             value={folder?.token ?? ''}
@@ -177,7 +186,7 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
           <label>
             缩小范围
             <select
-              aria-label={vision ? '索引子文件夹' : '选择子文件夹'}
+              aria-label={vision ? (vision.video ? '视频索引子文件夹' : '照片索引子文件夹') : '选择子文件夹'}
               value=""
               disabled={pending}
               onChange={(e) => {
@@ -271,7 +280,11 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
       {plan && plan.count > 0 && (
         <small className="estimate">
           {vision ? (
-            '画面索引预计增加 ' + size(plan.estimateBytes) + '。'
+            vision.video ? (
+              '每 5 秒采样一次，每分钟视频约增加 36 KiB 索引。'
+            ) : (
+              '画面索引预计增加 ' + size(plan.estimateBytes) + '。'
+            )
           ) : (
             <>
               {plan.estimateBytes > 0 ? '照片按每张 24 KiB 估算，约 ' + size(plan.estimateBytes) + '。' : ''}
@@ -285,13 +298,7 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
       <div className="batchStart">
         <button
           className="primary"
-          disabled={
-            pending ||
-            (!!vision && !vision.status?.online) ||
-            count === undefined ||
-            (!count && !auto) ||
-            folderError
-          }
+          disabled={pending || count === undefined || (!count && !auto) || folderError}
           onClick={() => start()}
         >
           <Play size={15} />
@@ -299,9 +306,20 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
             ? '正在提交…'
             : count === 0 && auto
               ? '保存自动规则'
-              : (vision ? '建立索引' : upgrade ? '增强重识别' : suspended ? '批量排队' : '批量开始') +
-                (count !== undefined ? ' · ' + count + ' 项' : '')}
+              : count === 0 && !!plan?.pending
+                ? '已在队列中'
+                : (vision ? '建立索引' : upgrade ? '增强重识别' : suspended ? '批量排队' : '批量开始') +
+                  (count !== undefined ? ' · ' + count + ' 项' : '')}
         </button>
+        {!upgrade && plan && (plan.count > 0 || plan.pending > 0) && (
+          <button
+            className="soft prioritize"
+            disabled={pending || folderError}
+            onClick={() => start(false, true)}
+          >
+            优先处理
+          </button>
+        )}
         {(suspended || !!queued || !!counts?.running) && (
           <button
             className="soft"
@@ -325,7 +343,7 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
         <details className="manageIndex">
           <summary>管理当前范围的索引 · {plan.stored} 项</summary>
           <p>
-            {name(scope)} · {vision ? '仅照片' : kinds[kind]}
+            {name(scope)} · {vision ? kinds[mediaKind] : kinds[kind]}
             。包含子文件夹和未完成任务，保留媒体原件。清理后数据库会复用空间。
           </p>
           <div className="batchStart">
@@ -352,7 +370,7 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
           message ||
           (vision
             ? vision.status?.online
-              ? '只加入尚未建立索引的照片。'
+              ? '只加入尚未建立索引的' + (vision.video ? '视频' : '照片') + '。'
               : '推理服务离线，连接后自动继续。'
             : upgrade
               ? '有新文字后才替换原结果。'

@@ -109,6 +109,7 @@ export function createWorkload(
   // but yield to lookups immediately and to the other queue after a bounded turn.
   const grouped = (kind) => kind === 'enhanced' || kind === 'vision'
   const usesModel = (kind) => grouped(kind) || kind === 'query'
+  let urgentRun = 0
   let modelBusy = false,
     recent,
     streak = 0,
@@ -150,6 +151,9 @@ export function createWorkload(
       }
     }
     while (active < target.slots && pending.length) {
+      // Re-read priorities when a slot opens: users can reorder work that
+      // is already waiting. Periodically give regular work a turn.
+      const ranks = pending.map((item) => item.rank?.() ?? 0)
       let best = -1,
         priority = Infinity
       for (const [i, item] of pending.entries()) {
@@ -169,14 +173,25 @@ export function createWorkload(
         }
         // Reserve first choice for detail views. Age a waiting OCR frame
         // ahead of thumbnails so continuous scrolling can't starve it.
+        const rank = ranks[i]
         const score =
-          kind === 'detail' || kind === 'query' ? 0 : background ? (now - item.since > 2000 ? 1 : 3) : 2
+          kind === 'detail' || kind === 'query'
+            ? 0
+            : rank > 0
+              ? urgentRun >= 12
+                ? 5
+                : 1
+              : background
+                ? now - item.since > 2000
+                  ? 2
+                  : 4
+                : 3
         if (grouped(kind) && recent) {
           const rotate = streak >= 12 || now - since >= 15000
-          const other = pending.some((p) => grouped(p.kind) && p.kind !== kind)
+          const other = pending.some((p, j) => ranks[j] === rank && grouped(p.kind) && p.kind !== kind)
           if (other && (kind === recent) === rotate) continue
         }
-        if (score < priority) {
+        if (score < priority || (score === priority && rank > ranks[best])) {
           best = i
           priority = score
         }
@@ -184,6 +199,7 @@ export function createWorkload(
       if (best === -1) break
       const [item] = pending.splice(best, 1)
       item.detach()
+      urgentRun = ranks[best] > 0 ? urgentRun + 1 : 0
       if (usesModel(item.kind)) modelBusy = true
       if (grouped(item.kind)) {
         if (item.kind !== recent || streak >= 12 || now - since >= 15000) {
@@ -212,7 +228,7 @@ export function createWorkload(
       pump()
     }
   }
-  function run(kind, signal, work, renew) {
+  function run(kind, signal, work, renew, rank) {
     if (closed || signal.aborted) return Promise.reject(signal.reason ?? Error('Library closed'))
     const since = clock()
     const item = {
@@ -220,6 +236,7 @@ export function createWorkload(
       work,
       since,
       renew,
+      rank,
       beat: since,
       ...Promise.withResolvers(),
       detach: () => signal.removeEventListener('abort', cancel),

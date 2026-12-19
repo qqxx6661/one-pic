@@ -1,5 +1,6 @@
 import { version as appVersion } from '../package.json'
 import { useInference, usePictureSearch } from './Inference'
+import { Priorities, SyncStatus, type SyncInfo } from './Queue'
 import { Batch } from './Batch'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -32,7 +33,6 @@ import {
   Film,
   Album as Albums,
   ChevronRight,
-  RefreshCw,
   CircleDot,
   SlidersHorizontal,
   Ellipsis,
@@ -258,6 +258,7 @@ function App() {
   const [message, setMessage] = useState('')
   const [auth, setAuth] = useState<'waiting' | 'login' | 'ready'>(disk ? 'waiting' : 'ready')
   const [busy, setBusy] = useState(false)
+  const [lastSync, setLastSync] = useState<SyncInfo>()
   const input = useRef<HTMLInputElement>(null)
   const timer = useRef(0)
   const lock = useCallback(() => {
@@ -277,11 +278,19 @@ function App() {
   }
   const ocr = useOcr(disk && auth === 'ready' && !busy, lock)
   const ai = useInference(disk && auth === 'ready' && !busy, ocr)
-  const hasVision = !!(ai.status?.configured && ai.status.installed)
+  const hasVision = !!(ai.status?.configured && (ai.status.installed || ai.clips.status?.installed))
+  const photoIndex = ai.status?.installed ? (ai.status.counts.complete ?? 0) : 0
+  const videoIndex = ai.clips.status?.installed ? (ai.clips.status.counts.complete ?? 0) : 0
   const visual = disk && page === '智能搜索' && mode === '画面' && hasVision
   const [broad, setBroad] = useState(false)
-  const searchable = !!(ai.status?.online && ai.status.counts.complete)
-  const pictures = usePictureSearch(visual && searchable, q, lock, broad)
+  const searchable = !!(ai.status?.online && (photoIndex + videoIndex > 0 || ai.clips.status?.current?.done))
+  const pictures = usePictureSearch(
+    visual && searchable,
+    q,
+    lock,
+    broad,
+    [ai.status?.installed, ai.clips.status?.installed].join(),
+  )
   const lookup = disk && page === '智能搜索' && flags.ocr && (mode === '全部' || mode === '文字')
   const matches = useTextHits(lookup ? ocr : undefined, q)
   useEffect(() => {
@@ -336,6 +345,10 @@ function App() {
         lock()
         return
       }
+      if (res.status === 429) {
+        toast('扫描正在进行或刚刚结束，请稍后再试')
+        return
+      }
       if (!res.ok) {
         await store.refresh()
         setAuth('ready')
@@ -346,6 +359,7 @@ function App() {
       await store.refresh()
       if (disk && auth === 'ready') shared.rescan()
       seenBackground.current = Number(res.headers.get('X-OnePic-Background'))
+      setLastSync(JSON.parse(res.headers.get('X-OnePic-Sync') ?? 'null'))
       setVideoCount(Number(res.headers.get('X-OnePic-Videos')))
       setMediaCount(Number(res.headers.get('X-OnePic-Items')))
       const changes = res.headers.get('X-OnePic-Scan')
@@ -467,7 +481,11 @@ function App() {
     page === '智能搜索'
       ? disk
         ? visual
-          ? pictures.media.map((item: Media) => ({ item, channel: '画面' }))
+          ? pictures.media.map((item: Media) => ({
+              item,
+              channel: '画面',
+              at: item.atMs == null ? undefined : item.atMs / 1000,
+            }))
           : names
             ? all.map((item) => ({ item, channel: '文件名' }))
             : []
@@ -760,10 +778,16 @@ function App() {
               <span>播放示例</span>
             </button>
           ) : disk ? (
-            <button className="primary import" disabled={busy} onClick={() => scan(true)}>
-              <RefreshCw size={18} />
-              <span>{busy ? '正在扫描…' : '重新扫描'}</span>
-            </button>
+            <SyncStatus
+              ocr={ocr}
+              ai={ai}
+              tasks={() => go('任务中心')}
+              state={ocr.status?.sync ?? lastSync}
+              busy={busy}
+              photos={mediaCount - videoCount}
+              videos={videoCount}
+              scan={() => void scan(true)}
+            />
           ) : (
             <button className="primary import" onClick={() => setSheet('import')} title="导入">
               <Upload size={18} />
@@ -1068,9 +1092,12 @@ function App() {
             </div>
             <p className="intro">
               {visual
-                ? '用中文或英文描述照片，按相似度展示最多 24 张。已索引 ' +
-                  (ai.status?.counts.complete ?? 0) +
-                  ' 张。'
+                ? '用中英文描述画面，最多展示 24 项。已索引 ' +
+                  photoIndex +
+                  ' 张照片、' +
+                  videoIndex +
+                  ' 个视频。' +
+                  (ai.clips.status?.installed ? '点击视频跳到最匹配的片段。' : '')
                 : showDemo
                   ? '试试搜索画面内容或视频中的文字。点击片段可直接播放。'
                   : disk && ocr.status?.engine && flags.ocr
@@ -1082,7 +1109,7 @@ function App() {
                       (ocr.status.photos ? mediaCount + ' 项。' : videoCount + ' 个视频。')
                     : disk
                       ? hasVision
-                        ? '切换到「画面」可以用中英文描述搜索照片。'
+                        ? '切换到「画面」可以用中英文描述搜索画面。'
                         : '当前仅支持文件名搜索。请在插件中心查看文字识别设置。'
                       : '导入的文件可按文件名搜索。'}
               {personal.length > 0 && showDemo ? ' 个人文件仅支持文件名。' : ''}
@@ -1093,12 +1120,12 @@ function App() {
             {visual && searchable && (
               <label className="batchAuto searchBreadth">
                 <input type="checkbox" checked={broad} onChange={(e) => setBroad(e.target.checked)} />
-                放宽画面匹配范围{broad ? '，可能包含无关照片' : ''}
+                放宽画面匹配范围{broad ? '，可能包含无关结果' : ''}
               </label>
             )}
-            {visual && ai.status?.online && !ai.status.counts.complete && (
+            {visual && ai.status?.online && !searchable && (
               <button className="textBtn" onClick={() => go('任务中心')}>
-                前往任务中心建立照片索引
+                前往任务中心建立画面索引
               </button>
             )}
             {pictures.loading && (
@@ -1141,7 +1168,7 @@ function App() {
               !(lookup && (matches.loading || matches.error)) && (
                 <div className="empty">
                   <Search />
-                  <h2>{visual ? '已索引的照片中没有匹配画面' : '没有匹配结果'}</h2>
+                  <h2>{visual ? '已建立的索引中没有匹配画面' : '没有匹配结果'}</h2>
                   <p>
                     {visual && !broad
                       ? '可以放宽匹配范围，或尝试其他描述。'
@@ -1150,18 +1177,24 @@ function App() {
                 </div>
               )}
             <div className="results">
-              {hits.map(({ item, scene, channel }) => (
+              {hits.map(({ item, scene, channel, at }) => (
                 <button
                   key={item.id + '-' + scene?.at}
                   className="result"
-                  onClick={() => open(item, scene?.at, hitOrder)}
+                  onClick={() => open(item, scene?.at ?? at, hitOrder)}
                 >
                   <div className="resultPic">
                     {scene || item.poster ? <Poster url={scene?.image ?? item.poster!} /> : <Film />}
                     {item.video && (
                       <span className="duration">
                         <Play fill="white" size={12} />
-                        {scene ? time(scene.at) : item.seconds ? time(item.seconds) : '视频'}
+                        {scene
+                          ? time(scene.at)
+                          : at != null
+                            ? time(at)
+                            : item.seconds
+                              ? time(item.seconds)
+                              : '视频'}
                       </span>
                     )}
                   </div>
@@ -1222,31 +1255,46 @@ function App() {
               <h1>任务中心</h1>
               {!disk && <span className="chip">示例</span>}
             </div>
-            {hasVision && (
-              <section className="tool tasks">
-                <div className="taskSummary">
-                  <div className="taskIntro">
-                    <div className="symbol blue">
-                      <Images size={24} />
-                    </div>
-                    <div>
-                      <h2>照片画面检索</h2>
-                      <p>已索引 {ai.status?.counts.complete ?? 0} 张照片 · 仅在本地处理</p>
-                    </div>
-                    <button
-                      className="textBtn"
-                      onClick={() => {
-                        go('智能搜索')
-                        setMode('画面')
-                      }}
-                    >
-                      搜索画面
-                    </button>
-                  </div>
-                  <Batch ocr={ocr} store={store} vision={ai} />
-                </div>
-              </section>
-            )}
+            {!showcase && disk && <Priorities ocr={ocr} ai={ai} store={store} />}
+            {hasVision &&
+              [ai.clips, ai].map(
+                (index) =>
+                  index.status?.installed && (
+                    <section className="tool tasks" key={index.title}>
+                      <div className="taskSummary">
+                        <div className="taskIntro">
+                          <div className="symbol blue">
+                            {index.video ? <Film size={24} /> : <Images size={24} />}
+                          </div>
+                          <div>
+                            <h2>{index.title}</h2>
+                            <p>
+                              已索引 {index.status.counts.complete ?? 0}{' '}
+                              {index.video ? '个视频 · 每 5 秒取一帧' : '张照片 · 仅在本地处理'}
+                              {index.status.current?.durationMs
+                                ? ' · 当前视频 ' +
+                                  index.status.current.done +
+                                  ' / ' +
+                                  Math.ceil(index.status.current.durationMs / (index.status.stepMs ?? 5000)) +
+                                  ' 帧'
+                                : ''}
+                            </p>
+                          </div>
+                          <button
+                            className="textBtn"
+                            onClick={() => {
+                              go('智能搜索')
+                              setMode('画面')
+                            }}
+                          >
+                            搜索画面
+                          </button>
+                        </div>
+                        <Batch ocr={ocr} store={store} vision={index} />
+                      </div>
+                    </section>
+                  ),
+              )}
             <Tasks
               store={disk ? store : undefined}
               focused={!!focus}

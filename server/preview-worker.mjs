@@ -20,6 +20,7 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
   const heif = type === 'image/heic' || type === 'image/heif'
   const motion = kind === 'motion'
   const video = type.startsWith('video/')
+  const semantic = kind === 'vision' || kind === 'videoVision'
   if (signal.aborted || !size || (!heif && !formats[type]) || (motion && !(paired && video))) return null
   if (heif) {
     // libvips auto-detects loaders. Refuse disguised files before invoking it.
@@ -125,10 +126,10 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
         'fd',
         '-f',
         formats[type],
-        ...(video && !motion && !text && kind !== 'sample' ? ['-skip_frame', 'nokey'] : []),
+        ...(video && !motion && !text && !semantic && kind !== 'sample' ? ['-skip_frame', 'nokey'] : []),
         ...(atMs ? ['-ss', String(atMs / 1000)] : []),
         // Slow read-ahead for long clips while the decoder produces its first frame.
-        ...(video && !motion && !text && size > 8 * 1024 * 1024
+        ...(video && !motion && !text && !semantic && size > 8 * 1024 * 1024
           ? ['-readrate', '12', '-readrate_initial_burst', '0.1']
           : []),
         ...(!enhanced && type === 'image/jpeg' && size >= 131072 ? ['-lowres', '1'] : []),
@@ -154,7 +155,7 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
       env: { PATH: process.env.PATH, MALLOC_ARENA_MAX: '1', OMP_NUM_THREADS: '1' },
     },
   )
-  trackWorker(child, kind === 'vision' ? kind : text || kind === 'sample' ? 'ocr' : 'previews')
+  trackWorker(child, semantic ? 'vision' : text || kind === 'sample' ? 'ocr' : 'previews')
   const stop = () => child.kill('SIGKILL')
   signal.addEventListener('abort', stop, { once: true })
   const timer = setTimeout(stop, motion ? 15000 : heif ? 12000 : 8000)

@@ -89,7 +89,8 @@ export function batchIndex(db, mounts, engine, queue, provider = () => engine.id
         (action === 'start' && typeof auto === 'boolean') ||
         (managing && !auto && !upgrade),
     )
-    const range = indexRange(db, 'ocr_jobs', select(data, false, true))
+    const whole = select(data, false, true)
+    const range = indexRange(db, 'ocr_jobs', whole)
     const selection = select({ scope, kind, upgrade }, false)
     requireValid(!(upgrade && auto))
     if (action === 'plan') {
@@ -98,10 +99,25 @@ export function batchIndex(db, mounts, engine, queue, provider = () => engine.id
           "SELECT count(*) AS count, count(*) FILTER (WHERE type GLOB 'video/*') AS videos" + selection.where,
         )
         .get(...selection.args)
-      return { count, videos, estimateBytes: (count - videos) * 24576, ...range.stats() }
+      const pendingCount = db
+        .prepare(
+          'SELECT count(*) AS n' +
+            whole.where +
+            " AND id IN (SELECT id FROM tasks WHERE plugin='onepic.ocr' AND state IN ('queued','running'))",
+        )
+        .get(...whole.args).n
+      return {
+        count,
+        pending: pendingCount,
+        videos,
+        estimateBytes: (count - videos) * 24576,
+        ...range.stats(),
+      }
     }
+    if (data.priority !== undefined)
+      requireValid(typeof data.priority === 'boolean' && action === 'start' && !upgrade)
     db.exec('BEGIN IMMEDIATE')
-    let added, removed
+    let added, removed, prioritized
     try {
       if (managing) {
         removed = range.remove(data)
@@ -115,6 +131,7 @@ export function batchIndex(db, mounts, engine, queue, provider = () => engine.id
           "UPDATE tasks SET state='queued',done=0 WHERE plugin='onepic.ocr' AND id IN upgrading; DROP TABLE upgrading",
         )
       } else added = enqueue(selection)
+      if (data.priority) prioritized = queue.prioritize(scope, kind, whole)
       if (auto) {
         const folder =
           scope === 'all' ? scope : { mount: scope.mount, relative: scope.relative, token: scope.token }
@@ -128,7 +145,7 @@ export function batchIndex(db, mounts, engine, queue, provider = () => engine.id
       throw err
     }
     queue.reconcile()
-    return managing ? { added, removed } : { added }
+    return managing ? { added, removed } : data.priority ? { added, prioritized } : { added }
   }
   // Called inside the scan transaction, while staging still identifies new
   // and replaced files. A manually cleared result stays cleared on rescan.

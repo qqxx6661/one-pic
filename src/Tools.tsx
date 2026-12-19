@@ -241,6 +241,7 @@ function OfflinePlugins(props: OfflineProps) {
       if (!r.ok) throw Error()
       update(await r.json())
       setClear(false)
+      if (plugin === 'thumbnails') ocr.refresh()
       if (plugin === 'thumbnails')
         window.dispatchEvent(new CustomEvent('preview-change', { detail: removing ? 'pause' : 'resume' }))
     } catch {
@@ -252,7 +253,8 @@ function OfflinePlugins(props: OfflineProps) {
   const installed = tab === '已安装'
   const ocrOn = !!ocr.status?.engine
   const visionOn = !!ai.status?.installed
-  const total = [state?.thumbnails, state?.trends, ocrOn, visionOn].filter((v) => v !== undefined)
+  const videoOn = !!ai.clips.status?.installed
+  const total = [state?.thumbnails, state?.trends, ocrOn, visionOn, videoOn].filter((v) => v !== undefined)
   const count = total.filter(Boolean).length
   function utility(key: keyof Utilities) {
     const thumb = key === 'thumbnails'
@@ -334,9 +336,12 @@ function OfflinePlugins(props: OfflineProps) {
               {utility('thumbnails')}
             </>
           )}
-          {(ocrOn === installed || visionOn === installed) && <h2>图像与文字识别</h2>}
+          {(ocrOn === installed || visionOn === installed || videoOn === installed) && (
+            <h2>画面与文字识别</h2>
+          )}
           {ocrOn === installed && <TextPlugin {...props} />}
           {visionOn === installed && <VisionPlugin ai={ai} tasks={tasks} />}
+          {videoOn === installed && <VisionPlugin ai={ai.clips} tasks={tasks} />}
           {state?.trends === installed && (
             <>
               <h2>监控</h2>

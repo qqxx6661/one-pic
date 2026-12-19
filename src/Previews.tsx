@@ -27,7 +27,8 @@ type Props = {
 }
 
 export function Poster(props: Props) {
-  return import.meta.env.MODE !== 'showcase' && props.url.startsWith(api + '/') ? (
+  return import.meta.env.MODE !== 'showcase' &&
+    (props.url.startsWith(api + '/') || props.url.startsWith('/api/v1/video-frame/')) ? (
     <PrivatePoster key={props.url} {...props} />
   ) : (
     <img loading="lazy" src={props.url} alt={props.alt ?? ''} onError={props.onError} />
@@ -84,6 +85,7 @@ function PrivatePoster({ url, alt, onDuration }: Props) {
       }
     }
     function change(event: Event) {
+      if (!url.startsWith(api + '/')) return
       const action = (event as CustomEvent<string>).detail
       if (action === 'resume') schedule()
       else if (!blob) {

@@ -1,5 +1,6 @@
 export type Scene = { at: number; text: string; image: string; tags: string }
 export type Media = {
+  atMs?: number
   id: string
   title: string
   url: string
@@ -47,7 +48,7 @@ export type Album = { id?: string; name: string; ids: string[] }
 export type Mode = '全部' | '画面' | '文字' | '文件名'
 export type Feature = 'scenes' | 'vision' | 'ocr' | 'summary'
 export type Features = Record<Feature, boolean>
-export type Hit = { item: Media; scene?: Scene; channel?: string }
+export type Hit = { item: Media; at?: number; scene?: Scene; channel?: string }
 export const modeList: Mode[] = ['全部', '画面', '文字', '文件名']
 
 declare global {

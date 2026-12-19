@@ -1,18 +1,18 @@
 import { useEffect, useState } from 'react'
 import { showcase, type Media } from './library'
 import type { Ocr, Scope, Manage } from './Ocr'
-import { Images } from 'lucide-react'
+import { Images, Film } from 'lucide-react'
 
-type State = {
-  configured: boolean
-  online: boolean
+type IndexStatus = {
+  stepMs?: number
+  current?: { done: number; durationMs?: number }
   installed: boolean
   suspended: boolean
   waiting?: boolean
   automatic?: { scope: Scope } | null
-  enhanced: boolean
   counts: Partial<Record<'queued' | 'running' | 'complete' | 'failed' | 'paused', number>>
 }
+type State = IndexStatus & { configured: boolean; online: boolean; enhanced: boolean; video: IndexStatus }
 type Action = 'install' | 'uninstall' | 'pause' | 'resume' | 'retry' | 'enhanced'
 
 export function useInference(enabled: boolean, ocr: Ocr) {
@@ -39,7 +39,15 @@ export function useInference(enabled: boolean, ocr: Ocr) {
         if (signal.aborted) return
         set(data)
         if (data.configured)
-          timer = window.setTimeout(poll, data.counts.running || data.counts.queued ? 2500 : 10000)
+          timer = window.setTimeout(
+            poll,
+            data.counts.running ||
+              data.counts.queued ||
+              data.video?.counts.running ||
+              data.video?.counts.queued
+              ? 2500
+              : 10000,
+          )
       } catch {
         if (!signal.aborted) timer = window.setTimeout(poll, 5000)
       }
@@ -62,50 +70,68 @@ export function useInference(enabled: boolean, ocr: Ocr) {
     if (!r.ok) throw Error()
     return r.json()
   }
-  async function change(action: Action, value?: boolean, discard = false) {
-    if (pending || !enabled) return
-    if (
-      action === 'uninstall' &&
-      !window.confirm(
-        discard
-          ? '卸载画面检索并清除全库画面索引及进度？无法撤销，原件保留。'
-          : '停用整座图库的画面检索？保留索引和进度，重装后可继续。',
+  function controls(video: boolean) {
+    const target = video ? 'video' : 'photo'
+    const title = video ? '视频画面检索' : '照片画面检索'
+    async function change(action: Action, value?: boolean, discard = false) {
+      if (pending || !enabled) return
+      if (
+        action === 'uninstall' &&
+        !window.confirm(
+          discard
+            ? '卸载' + title + '并清除该插件的全部索引及进度？无法撤销，原件保留。'
+            : '停用' + title + '？保留索引和进度，重装后可继续。',
+        )
       )
-    )
-      return
-    busy(true)
-    fail('')
-    try {
-      set(
-        await post('inference', {
-          action,
-          enabled: value,
-          discard,
-          confirm: discard ? 'discard' : undefined,
-        }),
-      )
-      ocr.refresh()
-    } catch {
-      fail('未能更新插件，请检查本地推理服务。')
-    } finally {
-      busy(false)
+        return
+      busy(true)
+      fail('')
+      try {
+        set(
+          await post('inference', {
+            target,
+            action,
+            enabled: value,
+            discard,
+            confirm: discard ? 'discard' : undefined,
+          }),
+        )
+        ocr.refresh()
+      } catch {
+        fail('未能更新插件，请检查本地推理服务。')
+      } finally {
+        busy(false)
+      }
+    }
+    async function batch(
+      data:
+        | { action: 'plan' | 'start' | 'disableAuto'; scope: Scope; auto?: boolean; priority?: boolean }
+        | (Manage & { scope: Scope }),
+      signal?: AbortSignal,
+    ) {
+      const result = await post('vision/batch', { ...data, target }, signal)
+      if (data.action !== 'plan') {
+        refresh((n) => n + 1)
+        ocr.refresh()
+      }
+      return result
+    }
+    return {
+      status: video ? status?.video && { ...status, ...status.video } : status,
+      video,
+      title,
+      pending,
+      error,
+      change,
+      batch,
     }
   }
-  async function batch(
-    data:
-      | { action: 'plan' | 'start' | 'disableAuto'; scope: Scope; auto?: boolean }
-      | (Manage & { scope: Scope }),
-    signal?: AbortSignal,
-  ) {
-    const result = await post('vision/batch', data, signal)
-    if (data.action !== 'plan') refresh((n) => n + 1)
-    return result
-  }
-  return { status, pending, error, change, batch }
+  return { ...controls(false), clips: controls(true) }
 }
 export type Inference = ReturnType<typeof useInference>
 
-export function VisionPlugin({ ai, tasks }: { ai: Inference; tasks: () => void }) {
+export type VisionControl = Inference['clips']
+export function VisionPlugin({ ai, tasks }: { ai: VisionControl; tasks: () => void }) {
   const s = ai.status
   const [discard, setDiscard] = useState(false)
   return (
@@ -113,12 +139,10 @@ export function VisionPlugin({ ai, tasks }: { ai: Inference; tasks: () => void }
       <article className="panel offlinePlugin">
         <div className="row">
           <div className="offlineTitle">
-            <div className="symbol blue">
-              <Images size={22} />
-            </div>
+            <div className="symbol blue">{ai.video ? <Film size={22} /> : <Images size={22} />}</div>
             <div>
-              <h3>画面检索</h3>
-              <small>中英文描述 · 照片</small>
+              <h3>{ai.title}</h3>
+              <small>中英文描述 · {ai.video ? '视频片段' : '照片'}</small>
             </div>
           </div>
           {s?.configured && (
@@ -130,14 +154,19 @@ export function VisionPlugin({ ai, tasks }: { ai: Inference; tasks: () => void }
                 setDiscard(false)
               }}
             >
-              {s.installed ? '卸载画面检索' : '安装画面检索'}
+              {s.installed ? '卸载' : '安装'}
+              {ai.title}
             </button>
           )}
         </div>
-        <p>在任务中心为照片建立索引，然后到「智能搜索 → 画面」输入“海边的火车”或 “a dog”。</p>
+        <p>
+          {ai.video
+            ? '每 5 秒抽取一帧，可从搜索结果跳到最匹配的片段。可能漏掉短暂画面。与照片检索共用本地模型，单独排队，可断点续跑。'
+            : '在任务中心为照片建立索引，然后到「智能搜索 → 画面」输入“海边的火车”或 “a dog”。'}
+        </p>
         {s?.installed && s.configured && (
           <button className="textBtn" onClick={tasks}>
-            管理照片索引 · 已完成 {s.counts.complete ?? 0} 张
+            管理索引 · 已完成 {s.counts.complete ?? 0} {ai.video ? '个视频' : '张照片'}
           </button>
         )}
         {s?.installed && (
@@ -148,7 +177,7 @@ export function VisionPlugin({ ai, tasks }: { ai: Inference; tasks: () => void }
               onChange={(e) => setDiscard(e.target.checked)}
               disabled={ai.pending}
             />
-            卸载时同时清除全库画面索引和进度
+            卸载时清除该插件的全部索引和进度
           </label>
         )}
         {!s ? (
@@ -215,10 +244,10 @@ export function EnhancedText({ ai }: { ai: Inference }) {
   )
 }
 
-export function usePictureSearch(on: boolean, q: string, lock: () => void, broad: boolean) {
+export function usePictureSearch(on: boolean, q: string, lock: () => void, broad: boolean, sources: string) {
   const [response, set] = useState<{ key: string; media: Media[]; error?: boolean }>()
   const query = on ? q.trim() : ''
-  const key = query ? JSON.stringify([query, broad]) : ''
+  const key = query ? JSON.stringify([query, broad, sources]) : ''
   useEffect(() => {
     set(undefined)
     if (showcase || !key) return
