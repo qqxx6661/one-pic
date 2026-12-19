@@ -1,4 +1,4 @@
-"""Smoke test the local onepic:0.12-nas image. No NAS or private media required."""
+"""Smoke test the local onepic:test-nas image. No NAS or private media required."""
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 import base64
@@ -33,7 +33,7 @@ def request(path, expected=200, *, cookie="", data=None, headers=None):
 
 def synthetic(size, *args):
     return subprocess.check_output([
-        "docker", "run", "--network", "none", "--rm", "--pull=never", "onepic:0.12-nas",
+        "docker", "run", "--network", "none", "--rm", "--pull=never", "onepic:test-nas",
         "ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=10",
         "-threads", "1", *args, "pipe:1",
     ])
@@ -67,7 +67,7 @@ def check(root):
     (photos / "clip.MOV").write_bytes(movie)
     for index in range(COUNT - len(targets)):
         (photos / f"sample-{index:05d}.jpg").touch()
-    env = dict(os.environ, ONEPIC_IMAGE="onepic:0.12-nas", ONEPIC_IP="127.0.0.1", ONEPIC_UID="1000", ONEPIC_GID="1000",
+    env = dict(os.environ, ONEPIC_IMAGE="onepic:test-nas", ONEPIC_IP="127.0.0.1", ONEPIC_UID="1000", ONEPIC_GID="1000",
                ONEPIC_PHOTOS=str(photos), ONEPIC_STATE=str(data))
     small = os.getenv("ONEPIC_TEST_SMALL") == "1"
     core_limit, memory_mib = (0.5, 256) if small else (2, 768)
@@ -76,7 +76,7 @@ def check(root):
     if small:
         env.update(ONEPIC_CPUS="0.50", ONEPIC_MEMORY="256m")
     cmd = ["docker", "compose", "--project-name", "onepic-test-" + secrets.token_hex(5),
-           "--file", str(ROOT / "compose.accounts.yaml")]
+           "--file", str(ROOT / "compose.yaml")]
 
     def compose(*args):
         return subprocess.check_output([*cmd, *args], env=env, text=True, cwd=ROOT).strip()

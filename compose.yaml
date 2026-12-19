@@ -1,8 +1,8 @@
 # Container Station 3: set paths, UID/GID and both LAN address entries.
-# To use a locally built image, override ONEPIC_IMAGE or edit image directly.
+# Override ONEPIC_IMAGE to select another build. Fresh installs use /data/setup-code.txt.
 services:
   onepic:
-    image: "${ONEPIC_IMAGE:-ghcr.io/qqxx6661/one-pic:latest}"
+    image: "${ONEPIC_IMAGE:-ghcr.io/qqxx6661/one-pic:0.13.0}"
     user: "${ONEPIC_UID:-1000}:${ONEPIC_GID:-1000}"
     restart: "on-failure:3"
     read_only: true
@@ -32,12 +32,6 @@ services:
       - type: bind
         source: ${ONEPIC_STATE:-/share/OnePic/data}
         target: /data
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${ONEPIC_SECRET:-/share/OnePic/password.txt}
-        target: /run/secrets/onepic
-        read_only: true
         bind:
           create_host_path: false
     logging:

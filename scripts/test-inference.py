@@ -29,11 +29,11 @@ def check(root):
         shutil.copyfile(chart, samples / chart.name)
     for n in range(18):
         shutil.copyfile(ROOT / f"public/demo/{n}.webp", samples / f"{n}.webp")
-    env = dict(os.environ, ONEPIC_IMAGE="onepic:0.12-nas", ONEPIC_AI_IMAGE="onepic:0.12-ai",
+    env = dict(os.environ, ONEPIC_IMAGE="onepic:test-nas", ONEPIC_AI_IMAGE="onepic:test-ai",
                ONEPIC_UID="1000", ONEPIC_GID="1000", ONEPIC_IP="127.0.0.1",
                ONEPIC_PHOTOS=str(photos), ONEPIC_STATE=str(data))
     cmd = ["docker", "compose", "-p", "ai-test-" + secrets.token_hex(5),
-           "-f", ROOT / "compose.accounts.yaml", "-f", ROOT / "compose.ai.yaml"]
+           "-f", ROOT / "compose.yaml", "-f", ROOT / "compose.ai.yaml"]
 
     def compose(*args, **opts):
         return subprocess.run(cmd + list(args), env=env, check=True, **opts)
