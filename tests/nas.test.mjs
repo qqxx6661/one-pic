@@ -16,7 +16,7 @@ async function fixture(t) {
   return { directory, database: join(root, 'catalog.sqlite'), password: randomUUID() }
 }
 
-test('external access needs a private library, exact origin and password', async (t) => {
+test('external access needs a private library and exact origin, and validates legacy credentials', async (t) => {
   const options = await fixture(t)
   const origin = 'https://photos.home.arpa:4183'
   await assert.rejects(createApp({ origin }), /private directory/)
@@ -44,7 +44,7 @@ test('external access needs a private library, exact origin and password', async
         {
           host: '127.0.0.1',
           port: app.address().port,
-          path: '/api/login',
+          path: '/api/setup',
           method: 'POST',
           headers: { host, origin, 'Content-Type': 'application/json', ...headers },
         },
@@ -54,7 +54,7 @@ test('external access needs a private library, exact origin and password', async
         },
       )
       req.on('error', reject)
-      req.end(JSON.stringify({ password: options.password }))
+      req.end(JSON.stringify({ username: 'owner', code: options.password, password: crypto.randomUUID() }))
     })
   const ok = await login()
   assert.equal(ok.statusCode, 204)

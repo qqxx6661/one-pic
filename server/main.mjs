@@ -1,7 +1,8 @@
 import { trendRecorder } from './utilities.mjs'
 import { resourceReport, trendReading } from './resources.mjs'
 import { createServer } from 'node:http'
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { readerRoute } from './access.mjs'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -12,7 +13,6 @@ import { localInference } from './inference.mjs'
 import { offlineOCR } from './offline-ocr.mjs'
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
-const hash = (s) => createHash('sha256').update(s).digest()
 
 async function readJson(req, limit = 4096) {
   let body = ''
@@ -62,9 +62,10 @@ export async function createApp({
     directory = mounts.map(({ path, name, allowWrite }) => ({ path, name, allowWrite }))
   }
   if (external && !directory) throw Error('Network access requires a private directory')
-  if (directory && (!password || password.length < 12))
+  if (directory && password !== undefined && (typeof password !== 'string' || password.length < 12))
     throw Error('Set ONEPIC_PASSWORD to at least 12 characters before opening a private directory.')
   const index = await readFile(join(dist, 'index.html'), 'utf8')
+  const fresh = !!database && !existsSync(database)
   const catalog = directory
     ? await library(
         directory,
@@ -80,8 +81,13 @@ export async function createApp({
   const resources = catalog && resourceReport(database, catalog.workload.sample, ai)
   const trends =
     catalog && trendRecorder(catalog.trends, () => trendReading(database, catalog.workload.sample))
-  const tokens = new Map()
-  const failed = []
+  let auth
+  try {
+    auth = catalog?.accounts({ fresh, password })
+  } catch (err) {
+    catalog?.close()
+    throw err
+  }
   const mode = catalog?.previews ? 'previews' : 'on'
   const html = catalog ? index.replace('<head>', '<head><meta name="disk" content="' + mode + '">') : index
   async function serve(req, res) {
@@ -125,40 +131,52 @@ export async function createApp({
       return send(206, bytes.subarray(part.start, part.end + 1), type)
     }
     if (!catalog || !path.startsWith('/api/')) return send(404)
-    const now = Date.now()
-    for (const [token, end] of tokens) if (end <= now) tokens.delete(token)
     const token = req.headers.cookie?.match(/(?:^|;\s*)onepic=([a-f0-9]{64})(?:;|$)/)?.[1]
-    if (req.method === 'POST' && path === '/api/login') {
-      while (failed.length && failed[0] < now - 60000) failed.shift()
-      if (failed.length >= 8) return send(429)
-      if (req.headers['content-type'] !== 'application/json') return send(415)
-      const { data, error } = await readJson(req)
-      if (error) return send(error)
-      const value = data?.password
-      if (typeof value !== 'string' || !timingSafeEqual(hash(value), hash(password))) {
-        failed.push(now)
-        return send(401)
+    const session = auth.session(token)
+    const json = (data) => send(200, JSON.stringify(data), 'application/json')
+    if (path === '/api/auth' && read) return json(auth.profile(session))
+    const action = path.slice(5)
+    if (['login', 'setup', 'recover', 'password', 'pair', 'logout', 'users'].includes(action)) {
+      if (action === 'logout' && req.method === 'POST') {
+        auth.drop(token)
+        res.setHeader('Set-Cookie', 'onepic=' + cookieFlags + '; Max-Age=0')
+        return send(204)
       }
-      const fresh = randomBytes(32).toString('hex')
-      tokens.set(fresh, now + 8 * 3600000)
-      res.setHeader('Set-Cookie', 'onepic=' + fresh + cookieFlags + '; Max-Age=28800')
-      return send(204)
+      if (action === 'users') {
+        if (!session) return send(401)
+        if (session.user.role !== 'admin') return send(403)
+        if (read) return json(auth.list())
+      }
+      if (req.method !== 'POST') return send(405)
+      if (req.headers['content-type'] !== 'application/json') return send(415)
+      const { data, error } = await readJson(req, action === 'users' ? 640 * 1024 : 4096)
+      if (error || !data || typeof data !== 'object' || Array.isArray(data)) return send(error || 400)
+      try {
+        if (action === 'users') return json(await auth.manage(session, data))
+        if (action === 'pair') return json(auth.pairing(token))
+        const freshToken = await auth.authenticate(action, data, token)
+        auth.drop(token)
+        res.setHeader('Set-Cookie', 'onepic=' + freshToken + cookieFlags + '; Max-Age=28800')
+        return send(204)
+      } catch (e) {
+        return send([400, 401, 403, 404, 409, 429].includes(e.status) ? e.status : 500)
+      }
     }
-    if (!token || !tokens.has(token)) return send(401)
-    if (req.method === 'POST' && path === '/api/logout') {
-      tokens.delete(token)
-      res.setHeader('Set-Cookie', 'onepic=' + cookieFlags + '; Max-Age=0')
-      return send(204)
-    }
+    if (!session) return send(401)
+    if (session.user.temporary) return send(403)
+    const reader = session.user.role === 'reader'
+    if (reader && !readerRoute(path, req.method)) return send(403)
+    const scope = session.scope()
+    const permitted = (id) => !scope || scope.allows(id)
+    const valid = () => session.valid() && (!scope || scope.unchanged())
     if (path.startsWith('/api/v1/')) {
       const { ocr, previews } = catalog
-      const json = (data) => send(200, JSON.stringify(data), 'application/json')
       if (path === '/api/v1/priority') {
         if (req.method !== 'POST') return send(405)
         if (req.headers['content-type'] !== 'application/json') return send(415)
         const { data, error } = await readJson(req)
         if (error || !data) return send(error || 400)
-        if (!(tokens.get(token) > Date.now())) return send(401)
+        if (!valid()) return send(401)
         try {
           await catalog.reorder(data)
           return json(catalog.priorities())
@@ -172,7 +190,7 @@ export async function createApp({
           if (req.headers['content-type'] !== 'application/json') return send(415)
           const { data, error } = await readJson(req)
           if (error) return send(error)
-          if (!(tokens.get(token) > Date.now())) return send(401)
+          if (!valid()) return send(401)
           if (!['install', 'uninstall'].includes(data?.action) || data.confirm !== data.action)
             return send(400)
           if (data.discard !== undefined && typeof data.discard !== 'boolean') return send(400)
@@ -191,7 +209,7 @@ export async function createApp({
           if (req.headers['content-type'] !== 'application/json') return send(415)
           const { data, error } = await readJson(req)
           if (error) return send(error)
-          if (!(tokens.get(token) > Date.now())) return send(401)
+          if (!valid()) return send(401)
           if (data?.minutes !== undefined) {
             if (!catalog.schedule.set(data.minutes)) return send(400)
           } else if (!catalog.workload.set(data?.mode)) return send(400)
@@ -222,7 +240,18 @@ export async function createApp({
           ...vision.status(),
           video: vision.video.status(),
         })
-        if (read && path === '/api/v1/inference') return json(await state())
+        if (read && path === '/api/v1/inference') {
+          const info = await state()
+          if (!valid()) return send(401)
+          if (!reader) return json(info)
+          const visible = (index) => ({ installed: index.installed, counts: {} })
+          return json({
+            configured: info.configured,
+            online: info.online,
+            ...visible(info),
+            video: visible(info.video),
+          })
+        }
         if (!ai) return send(409)
         if (req.method !== 'POST') return send(405)
         if (req.headers['content-type'] !== 'application/json') return send(415)
@@ -230,17 +259,17 @@ export async function createApp({
         if (error || !data || typeof data !== 'object') return send(error || 400)
         if (data.target !== undefined && !['photo', 'video'].includes(data.target)) return send(400)
         await catalog.prepare(true)
-        if (!(tokens.get(token) > Date.now())) return send(401)
+        if (!valid()) return send(401)
         try {
           if (path === '/api/v1/search/vision') {
             const stop = new AbortController()
             res.once('close', () => stop.abort())
-            const results = await vision.search(data.query, stop.signal, data.broad)
-            if (!(tokens.get(token) > Date.now())) return send(401)
+            const results = await vision.search(data.query, stop.signal, data.broad, scope)
+            if (!valid()) return send(401)
             return json({
               media: results
                 .map(({ id, version, atMs }) => {
-                  const item = catalog.describe(id)
+                  const item = catalog.describe(id, scope)
                   if (item?.version !== version) return null
                   return atMs == null
                     ? item
@@ -275,11 +304,11 @@ export async function createApp({
         const body = read ? null : await readJson(req, 1152 * 1024)
         if (body?.error) return send(body.error)
         await catalog.prepare(true)
-        if (!(tokens.get(token) > Date.now())) return send(401)
+        if (!valid()) return send(401)
         try {
-          return json(read ? catalog.collections.list() : catalog.collections.update(body.data))
+          return json(read ? catalog.collections.list(scope) : catalog.collections.update(body.data, scope))
         } catch (err) {
-          if ([400, 404, 409, 413].includes(err.status)) return send(err.status)
+          if ([400, 403, 404, 409, 413].includes(err.status)) return send(err.status)
           throw err
         }
       }
@@ -289,10 +318,10 @@ export async function createApp({
         const { data, error } = await readJson(req, 1152 * 1024)
         if (error) return send(error)
         await catalog.prepare(true)
-        if (!(tokens.get(token) > Date.now())) return send(401)
+        if (!valid()) return send(401)
         try {
           if (data?.ocr && !ocr.enabled) return send(404)
-          return json(catalog.page(data))
+          return json(catalog.page(data, scope))
         } catch (err) {
           if (err.status === 400 || err.status === 409) return send(err.status)
           throw err
@@ -315,13 +344,13 @@ export async function createApp({
       if (previews && matchFrame) {
         if (req.method !== 'GET') return send(405)
         const [, id, version, ms] = matchFrame
-        const active = () => catalog.vision.hasFrame(id, version, Number(ms))
+        const active = () => permitted(id) && catalog.vision.hasFrame(id, version, Number(ms))
         if (!active()) return send(404)
         const controller = new AbortController()
         res.once('close', () => controller.abort())
         const frame = await previews.read(id, version, controller.signal, 'videoVision', false, Number(ms))
         if (res.destroyed) return
-        if (!(tokens.get(token) > Date.now())) return send(401)
+        if (!valid()) return send(401)
         if (!active()) return send(404)
         return frame.status ? send(frame.status) : send(200, frame.jpeg, 'image/jpeg')
       }
@@ -329,6 +358,7 @@ export async function createApp({
         /^\/api\/v1\/(previews|display|motion)\/([a-f0-9]{64})\/([a-f0-9]{64})\.(jpg|mp4)$/,
       )
       if (previews && cover) {
+        if (!permitted(cover[2])) return send(404)
         if ((cover[1] === 'motion') !== (cover[4] === 'mp4')) return send(404)
         if (req.method !== 'GET') return send(405)
         const controller = new AbortController()
@@ -340,7 +370,8 @@ export async function createApp({
           cover[1] === 'previews' ? 'thumb' : cover[1],
         )
         if (res.destroyed) return
-        if (!(tokens.get(token) > Date.now())) return send(401)
+        if (!valid()) return send(401)
+        if (!permitted(cover[2])) return send(404)
         if (frame.status === 503) res.setHeader('Retry-After', '2')
         if (frame.status) return send(frame.status)
         res.setHeader('X-OnePic-Cache', frame.cache)
@@ -356,7 +387,7 @@ export async function createApp({
         if (error) return send(error)
         try {
           const entries = await catalog.browse(browse[1], data)
-          if (!(tokens.get(token) > Date.now())) return send(401)
+          if (!valid()) return send(401)
           return json(entries)
         } catch (err) {
           return send(err.status || (['EACCES', 'EPERM'].includes(err.code) ? 403 : 404))
@@ -370,7 +401,7 @@ export async function createApp({
         if (req.headers['content-type'] !== 'application/json') return send(415)
         const { data, error } = await readJson(req, folder ? 640 * 1024 : 4096)
         if (error) return send(error)
-        if (!(tokens.get(token) > Date.now())) return send(401)
+        if (!valid()) return send(401)
         try {
           if (folder) await catalog.mount(folder[1], data, false)
           else if (trash) await catalog.modify(trash[1], 'trash', data)
@@ -387,7 +418,7 @@ export async function createApp({
         if (req.headers['content-type'] !== 'application/json') return send(415)
         const { data, error } = await readJson(req, 32 * 1024)
         if (error) return send(error)
-        if (!(tokens.get(token) > Date.now())) return send(401)
+        if (!valid()) return send(401)
         if (path.endsWith('/status')) {
           const ids = data?.ids
           if (
@@ -396,6 +427,17 @@ export async function createApp({
             ids.some((id) => typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id))
           )
             return send(400)
+          if (reader) {
+            const info = ocr.status(ids.filter(scope.contains))
+            return json({
+              reader: true,
+              engine: info.engine,
+              photos: info.photos,
+              stepMs: info.stepMs,
+              jobs: info.jobs,
+              backgroundRevision: catalog.backgroundRevision(),
+            })
+          }
           return json({
             ...ocr.status(ids),
             sync: catalog.sync(),
@@ -415,7 +457,7 @@ export async function createApp({
         if (req.headers['content-type'] !== 'application/json') return send(415)
         const { data, error } = await readJson(req)
         if (error) return send(error)
-        if (!(tokens.get(token) > Date.now())) return send(401)
+        if (!valid()) return send(401)
         if (!['install', 'uninstall'].includes(data?.action) || data.confirm !== data.action) return send(400)
         if (data.discard && (data.action !== 'uninstall' || data.confirmDiscard !== true)) return send(400)
         return ocr.configure(data.action, data.discard) ? json(progress()) : send(409)
@@ -431,17 +473,22 @@ export async function createApp({
       if (req.method === 'POST' && path === '/api/v1/search/ocr') {
         const { data, error } = await readJson(req)
         if (error) return send(error)
-        const result = await ocr.search(data ?? {})
+        if (!valid()) return send(401)
+        const result = await ocr.search(data ?? {}, scope)
+        if (!valid()) return send(401)
         if (!result) return send(400)
         if (data.includeMedia === true) {
           const ids = new Set(result.hits.map((hit) => hit.mediaId))
-          result.media = Array.from(ids, catalog.describe).filter(Boolean)
+          result.media = Array.from(ids, (id) => catalog.describe(id, scope)).filter(Boolean)
         }
         return json(result)
       }
       const preview = path.match(/^\/api\/v1\/ocr\/([a-f0-9]{64})\/(\d{1,8})\.jpg$/)
       if (read && preview) {
+        if (!permitted(preview[1])) return send(404)
         const bytes = await ocr.preview(preview[1], Number(preview[2]))
+        if (!valid()) return send(401)
+        if (!permitted(preview[1])) return send(404)
         return bytes ? send(200, bytes, 'image/jpeg') : send(404)
       }
       const task = path.match(/^\/api\/v1\/ocr\/([a-f0-9]{64})(\/pause)?$/)
@@ -459,6 +506,16 @@ export async function createApp({
     }
     if (!read) return send(405)
     if (path === '/api/media') {
+      if (reader) {
+        if (req.headers['x-onepic-catalog'] !== 'cached') return send(403)
+        await catalog.prepare(true)
+        if (!valid()) return send(401)
+        const counts = catalog.page({ limit: 1 }, scope)
+        res.setHeader('X-OnePic-Background', String(catalog.backgroundRevision()))
+        res.setHeader('X-OnePic-Videos', String(counts.videos))
+        res.setHeader('X-OnePic-Items', String(counts.total))
+        return res.end()
+      }
       const cached = req.headers['x-onepic-catalog'] === 'cached'
       if (req.method === 'HEAD' && !cached) {
         if (!(await catalog.manual())) {
@@ -482,10 +539,14 @@ export async function createApp({
       return pipeline(catalog.json(), res)
     }
     if (!/^\/api\/file\/[a-f0-9]{64}$/.test(path)) return send(404)
+    if (!permitted(path.slice(10))) return send(404)
     const file = await catalog.open(path.slice(10)).catch(() => null)
     if (!file) return send(404)
     const { handle, size } = file
     try {
+      if (!valid()) return send(401)
+      if (!permitted(path.slice(10))) return send(404)
+      session.watch(res)
       res.setHeader('Accept-Ranges', 'bytes')
       const range = req.headers.range
       const part = range ? byteRange(range, size) : undefined
@@ -528,9 +589,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (process.argv.includes('--nas') && (!origin || process.getuid?.() === 0))
     throw Error('NAS mode requires ONEPIC_ORIGIN and a non-root user')
   let password = process.env.ONEPIC_PASSWORD
-  if (process.env.ONEPIC_PASSWORD_FILE) {
+  const legacyFile =
+    process.env.ONEPIC_PASSWORD_FILE ??
+    (process.argv.includes('--nas') && existsSync('/run/secrets/onepic') ? '/run/secrets/onepic' : undefined)
+  if (legacyFile) {
     if (password !== undefined) throw Error('Configure only one password source')
-    password = (await readFile(process.env.ONEPIC_PASSWORD_FILE, 'utf8')).replace(/\r?\n$/, '')
+    password = (await readFile(legacyFile, 'utf8')).replace(/\r?\n$/, '')
     if (/[\r\n\0]/.test(password) || password.length > 512) throw Error('Invalid ONEPIC_PASSWORD_FILE')
   }
   const app = await createApp({

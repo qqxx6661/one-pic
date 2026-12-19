@@ -275,7 +275,7 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
   const videoChunk = db.prepare(`SELECT v.rowid,v.id,j.version,v.atMs,v.embedding FROM video_vectors v
     JOIN video_jobs j ON v.id=j.id WHERE v.rowid>? AND j.model=? ORDER BY v.rowid LIMIT 128`)
   const reference = new Map()
-  async function search(query, signal, broad = false) {
+  async function search(query, signal, broad = false, scope) {
     if (!enabled() || searching) throw Object.assign(Error(), { status: 409 })
     if (
       typeof broad !== 'boolean' ||
@@ -304,8 +304,15 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
           signal.throwIfAborted()
           const rows = chunk.all(cursor, model)
           if (!rows.length) break
+          // Filter before scoring. Keep at most one frame batch of permission
+          // decisions, even if the reader can see the entire library.
+          const allowed = scope ? new Map() : null
           for (const row of rows) {
             cursor = row.rowid
+            if (allowed) {
+              if (!allowed.has(row.id)) allowed.set(row.id, scope.contains(row.id))
+              if (!allowed.get(row.id)) continue
+            }
             const bytes = row.embedding
             if (bytes.byteLength !== dimension * 4) continue
             const values = new Float32Array(

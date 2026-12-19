@@ -20,6 +20,7 @@ export type Manage = {
   total: number
 }
 type Status = {
+  reader?: boolean
   sync?: SyncInfo
   priority?: PriorityBatch[]
   backgroundRevision?: number
@@ -346,7 +347,7 @@ export function MediaText({
                 : '识别后可以搜索照片中的文字。'
               : '请在插件中心开启画面文字。'}
           </p>
-          <OcrActions ocr={ocr} item={item} job={job} enabled={enabled} />
+          {!ocr.status?.reader && <OcrActions ocr={ocr} item={item} job={job} enabled={enabled} />}
           {matches.error && <p>暂时无法读取识别结果。</p>}
           {enabled &&
             job?.state === 'complete' &&
@@ -381,7 +382,13 @@ export function MediaText({
           {matches.more}
         </>
       ) : (
-        <p>{ocr.status ? '请在插件中心查看文字识别的设置。' : '正在读取插件状态…'}</p>
+        <p>
+          {ocr.status?.reader
+            ? '尚未启用文字识别。'
+            : ocr.status
+              ? '请在插件中心查看文字识别的设置。'
+              : '正在读取插件状态…'}
+        </p>
       )}
     </>
   )

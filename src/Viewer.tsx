@@ -92,7 +92,7 @@ type Props = {
   close: () => void
   step: (dir: number) => void
   canStep: boolean
-  album: () => void
+  album?: () => void
   remove: () => void
 }
 export function Viewer({
@@ -146,9 +146,11 @@ export function Viewer({
           <button disabled={saving} aria-pressed={liked} title={liked ? '取消收藏' : '收藏'} onClick={like}>
             <Heart size={21} fill={liked ? '#ff647c' : 'none'} color={liked ? '#ff647c' : 'currentColor'} />
           </button>
-          <button title="添加到相册" onClick={album}>
-            <FolderPlus size={21} />
-          </button>
+          {album && (
+            <button title="添加到相册" onClick={album}>
+              <FolderPlus size={21} />
+            </button>
+          )}
           {!item.video && !playing && (
             <button title={zoom ? '缩小' : '放大'} onClick={() => setZoom(!zoom)}>
               {zoom ? <ZoomOut size={21} /> : <ZoomIn size={21} />}
@@ -261,7 +263,8 @@ export function Viewer({
           {item.origin !== 'sample' && (
             <p>
               {item.origin === 'disk'
-                ? item.folder + (item.live ? ' · 实况保护' : item.writable ? ' · 读写' : ' · 只读')
+                ? (item.folder ?? '共享图库') +
+                  (item.live ? ' · 实况保护' : item.writable ? ' · 读写' : ' · 只读')
                 : '浏览器本地副本'}{' '}
               · {((item.bytes ?? 0) / 1048576).toFixed(2)} MB
               {item.origin === 'browser' && ' · 未分析'}

@@ -54,7 +54,7 @@ test(
       })
     const get = async (path) => (await call(path)).json()
     assert.equal((await call('v1/folders')).status, 401)
-    const auth = await call('login', { password })
+    const auth = await call('setup', { username: 'owner', code: password, password: crypto.randomUUID() })
     cookie = auth.headers.get('set-cookie').split(';')[0]
     assert.deepEqual(await get('media'), [])
     const state = await get('v1/folders')

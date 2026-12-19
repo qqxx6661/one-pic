@@ -41,7 +41,7 @@ test('preview endpoints require a session, check stale paths even on hits, and e
       body: data ? JSON.stringify(data) : undefined,
     })
   assert.equal((await call(api)).status, 401)
-  const login = await call('/api/login', { password })
+  const login = await call('/api/setup', { username: 'owner', code: password, password: crypto.randomUUID() })
   cookie = login.headers.get('set-cookie').split(';')[0]
   const [row] = await (await call('/api/media')).json()
   assert.ok(row.poster.includes(row.version))
@@ -372,7 +372,11 @@ test('only signed-in users can manage built-ins and see container paths, with co
   const remove = { action: 'uninstall', confirm: 'uninstall', plugin: 'thumbnails', discard: true }
   assert.equal((await call(api, remove)).status, 401)
   assert.equal((await call(resources)).status, 401)
-  cookie = (await call('/api/login', { password })).headers.get('set-cookie').split(';')[0]
+  cookie = (
+    await call('/api/setup', { username: 'owner', code: password, password: crypto.randomUUID() })
+  ).headers
+    .get('set-cookie')
+    .split(';')[0]
   assert.deepEqual(await (await call(api)).json(), { trends: false, thumbnails: true })
   const initial = await (await call(resources)).json()
   assert.equal(initial.history, undefined)

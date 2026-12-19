@@ -147,7 +147,11 @@ test('model API enforces sign-in and origin, reports temporary storage without d
       headers: { 'Content-Type': 'application/json', cookie, ...headers },
     })
   assert.equal((await post('v1/inference', { action: 'install' })).status, 401)
-  cookie = (await post('login', { password: config.password })).headers.get('set-cookie').split(';')[0]
+  cookie = (
+    await post('setup', { username: 'owner', code: config.password, password: crypto.randomUUID() })
+  ).headers
+    .get('set-cookie')
+    .split(';')[0]
   assert.equal(
     (await post('v1/inference', { action: 'install' }, { origin: 'https://invalid.example' })).status,
     403,
@@ -347,7 +351,11 @@ test('video-only API authenticates reordering and serves only indexed timestamps
       body: JSON.stringify(body),
     })
   assert.equal((await post('v1/priority', {})).status, 401)
-  cookie = (await post('login', { password: config.password })).headers.get('set-cookie').split(';')[0]
+  cookie = (
+    await post('setup', { username: 'owner', code: config.password, password: crypto.randomUUID() })
+  ).headers
+    .get('set-cookie')
+    .split(';')[0]
   const target = 'video'
   const configure = (action) => post('v1/inference', { action, target })
   assert.equal((await configure('install')).status, 200)

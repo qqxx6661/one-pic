@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Activity,
+  Users,
   Images,
   Heart,
   Video,
@@ -72,6 +73,7 @@ import { Timeline, localMonths, monthName } from './Timeline'
 import { Resources } from './Resources'
 import './styles.css'
 import './center.css'
+import { Accounts, AccountGate, MyAccount, type User } from './Accounts'
 
 const nav = [
   ['图库', Images],
@@ -83,6 +85,7 @@ const nav = [
   ['任务中心', ListChecks],
   ['资源监控', Activity],
   ['插件中心', Puzzle],
+  ['账号管理', Users],
 ] as const
 type Page = (typeof nav)[number][0]
 type Sheet = 'settings' | 'import' | 'album' | 'delete' | 'manage' | 'filter' | null
@@ -230,7 +233,8 @@ function demoPage(): Page {
   if (showcase && ['#plugins', '#colab'].includes(location.hash)) return '插件中心'
   return '图库'
 }
-function App() {
+function App({ user }: { user?: User }) {
+  const reader = user?.role === 'reader'
   const [page, setPage] = useState<Page>(demoPage)
   const [findPlugin, setFindPlugin] = useState(false)
   const [drawer, setDrawer] = useState(false)
@@ -269,6 +273,7 @@ function App() {
     setAlbum('')
     setSelection({})
     setAuth('login')
+    location.reload()
   }, [])
   const store = useFolders(lock, toast)
   const shared = useCollections(disk && auth === 'ready', lock, toast, () => setGeneration((n) => n + 1))
@@ -283,7 +288,10 @@ function App() {
   const videoIndex = ai.clips.status?.installed ? (ai.clips.status.counts.complete ?? 0) : 0
   const visual = disk && page === '智能搜索' && mode === '画面' && hasVision
   const [broad, setBroad] = useState(false)
-  const searchable = !!(ai.status?.online && (photoIndex + videoIndex > 0 || ai.clips.status?.current?.done))
+  const searchable = !!(
+    ai.status?.online &&
+    (reader || photoIndex + videoIndex > 0 || ai.clips.status?.current?.done)
+  )
   const pictures = usePictureSearch(
     visual && searchable,
     q,
@@ -350,13 +358,18 @@ function App() {
         return
       }
       if (!res.ok) {
+        if (reader) {
+          setAuth('ready')
+          toast('暂时无法打开图库，请联系管理员')
+          return
+        }
         await store.refresh()
         setAuth('ready')
         go('图库文件夹')
         toast('无法扫描图库，请检查所选文件夹及读取权限')
         return
       }
-      await store.refresh()
+      if (!reader) await store.refresh()
       if (disk && auth === 'ready') shared.rescan()
       seenBackground.current = Number(res.headers.get('X-OnePic-Background'))
       setLastSync(JSON.parse(res.headers.get('X-OnePic-Sync') ?? 'null'))
@@ -376,7 +389,7 @@ function App() {
       return true
     } catch {
       toast('暂时无法打开图库，请稍后重试')
-      lock()
+      setAuth('ready')
     } finally {
       setBusy(false)
     }
@@ -673,39 +686,9 @@ function App() {
     return (
       <div className="login">
         {banner}
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault()
-            const password = new FormData(e.currentTarget).get('password')
-            try {
-              const res = await fetch('/api/login', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ password }),
-              })
-              if (!res.ok) toast(res.status === 429 ? '请稍后再试' : '密码不正确')
-              else await scan()
-            } catch {
-              toast('暂时无法连接图库')
-            }
-          }}
-        >
-          <Brand />
-          {auth === 'login' ? (
-            <>
-              <h2>解锁私人图库</h2>
-              <input autoFocus type="password" name="password" required placeholder="图库密码" />
-              <button className="primary" disabled={busy}>
-                {busy ? '正在读取目录…' : '进入图库'}
-              </button>
-            </>
-          ) : (
-            <p>正在读取目录…</p>
-          )}
-        </form>
+        <p>正在读取目录…</p>
       </div>
     )
-
   const months = disk ? catalog.months : localMonths(visible)
   function jump(month: string) {
     if (disk) {
@@ -777,7 +760,7 @@ function App() {
               <Play size={18} />
               <span>播放示例</span>
             </button>
-          ) : disk ? (
+          ) : reader ? null : disk ? (
             <SyncStatus
               ocr={ocr}
               ai={ai}
@@ -813,7 +796,11 @@ function App() {
         </div>
         <nav>
           {nav
-            .filter(([name]) => disk || !['图库文件夹', '资源监控'].includes(name))
+            .filter(([name]) =>
+              reader
+                ? ['图库', '视频', '收藏', '相册', '智能搜索'].includes(name)
+                : disk || !['图库文件夹', '资源监控', '账号管理'].includes(name),
+            )
             .map(([name, Icon]) => (
               <div key={name}>
                 {name === '智能搜索' && <div className="navLabel">工具</div>}
@@ -828,17 +815,19 @@ function App() {
           <button className="storage" onClick={() => setSheet('settings')}>
             <HardDrive size={20} />
             <div>
-              <strong>{disk ? '私人图库' : showDemo ? '示例图库' : '本机图库'}</strong>
+              <strong>{disk ? user?.username : showDemo ? '示例图库' : '本机图库'}</strong>
               <small>
                 <i />
                 {showcase
                   ? '公开演示'
                   : disk
-                    ? !hasFolders
-                      ? '添加目录'
-                      : canWrite
-                        ? '管理目录'
-                        : '只读模式'
+                    ? reader
+                      ? '普通用户'
+                      : !hasFolders
+                        ? '添加目录'
+                        : canWrite
+                          ? '管理目录'
+                          : '只读模式'
                     : '本地模式'}
               </small>
             </div>
@@ -867,7 +856,7 @@ function App() {
                 </button>
               )}
               <h1 className={album ? 'albumTitle' : undefined}>{current?.name || page}</h1>
-              {disk && current && (
+              {disk && !reader && current && (
                 <button className="icon" title="管理相册" onClick={() => setSheet('manage')}>
                   <Ellipsis size={20} />
                 </button>
@@ -965,21 +954,27 @@ function App() {
                   {page === '收藏'
                     ? '点击照片或视频上的爱心即可收藏。'
                     : album
-                      ? '打开照片或视频，点击文件夹图标来添加。'
+                      ? reader
+                        ? '相册中暂无可见内容。'
+                        : '打开照片或视频，点击文件夹图标来添加。'
                       : disk
-                        ? hasFolders
-                          ? '检查已选文件夹，或点击顶部的重新扫描。'
-                          : '先选择一个目录，并设置原件的访问权限。'
+                        ? reader
+                          ? '还没有可见内容，请联系管理员确认文件夹权限。'
+                          : hasFolders
+                            ? '检查已选文件夹，或点击顶部的已同步。'
+                            : '先选择一个目录，并设置原件的访问权限。'
                         : '导入本地媒体或在设置中开启示例图库。'}
                 </p>
-                <button
-                  className="soft"
-                  onClick={() =>
-                    showcase || page !== '图库' ? go('图库') : disk ? go('图库文件夹') : setSheet('import')
-                  }
-                >
-                  {showcase || page !== '图库' ? '浏览图库' : disk ? '选择文件夹' : '导入文件'}
-                </button>
+                {(!reader || page !== '图库') && (
+                  <button
+                    className="soft"
+                    onClick={() =>
+                      showcase || page !== '图库' ? go('图库') : disk ? go('图库文件夹') : setSheet('import')
+                    }
+                  >
+                    {showcase || page !== '图库' ? '浏览图库' : disk ? '选择文件夹' : '导入文件'}
+                  </button>
+                )}
               </div>
             )}
             {group(visible).map(([date, items]) => {
@@ -1028,18 +1023,20 @@ function App() {
           <>
             <div className="heading">
               <h1>相册</h1>
-              <button
-                className="primary right"
-                onClick={() => {
-                  setDraft('')
-                  setSheet('album')
-                }}
-              >
-                <Plus size={17} />
-                新建相册
-              </button>
+              {!reader && (
+                <button
+                  className="primary right"
+                  onClick={() => {
+                    setDraft('')
+                    setSheet('album')
+                  }}
+                >
+                  <Plus size={17} />
+                  新建相册
+                </button>
+              )}
             </div>
-            {disk && <LegacyCollections store={shared} compact />}
+            {disk && !reader && <LegacyCollections store={shared} compact />}
             <div className="albumGrid">
               {books.map((a) => {
                 if (disk)
@@ -1065,7 +1062,9 @@ function App() {
                 )
               })}
             </div>
-            {!books.length && <p className="intro">新建相册后，打开照片或视频即可添加。</p>}
+            {!books.length && (
+              <p className="intro">{reader ? '暂无可见相册。' : '新建相册后，打开照片或视频即可添加。'}</p>
+            )}
           </>
         )}
         {page === '智能搜索' && (
@@ -1091,27 +1090,29 @@ function App() {
                 ))}
             </div>
             <p className="intro">
-              {visual
-                ? '用中英文描述画面，最多展示 24 项。已索引 ' +
-                  photoIndex +
-                  ' 张照片、' +
-                  videoIndex +
-                  ' 个视频。' +
-                  (ai.clips.status?.installed ? '点击视频跳到最匹配的片段。' : '')
-                : showDemo
-                  ? '试试搜索画面内容或视频中的文字。点击片段可直接播放。'
-                  : disk && ocr.status?.engine && flags.ocr
-                    ? (ocr.status.photos
-                        ? '可按文件名、照片或视频中的文字搜索。已识别 '
-                        : '可按文件名或视频里的文字搜索。已识别 ') +
-                      (ocr.status.counts?.complete ?? 0) +
-                      ' / ' +
-                      (ocr.status.photos ? mediaCount + ' 项。' : videoCount + ' 个视频。')
-                    : disk
-                      ? hasVision
-                        ? '切换到「画面」可以用中英文描述搜索画面。'
-                        : '当前仅支持文件名搜索。请在插件中心查看文字识别设置。'
-                      : '导入的文件可按文件名搜索。'}
+              {reader
+                ? '只搜索你有权查看的内容。'
+                : visual
+                  ? '用中英文描述画面，最多展示 24 项。已索引 ' +
+                    photoIndex +
+                    ' 张照片、' +
+                    videoIndex +
+                    ' 个视频。' +
+                    (ai.clips.status?.installed ? '点击视频跳到最匹配的片段。' : '')
+                  : showDemo
+                    ? '试试搜索画面内容或视频中的文字。点击片段可直接播放。'
+                    : disk && ocr.status?.engine && flags.ocr
+                      ? (ocr.status.photos
+                          ? '可按文件名、照片或视频中的文字搜索。已识别 '
+                          : '可按文件名或视频里的文字搜索。已识别 ') +
+                        (ocr.status.counts?.complete ?? 0) +
+                        ' / ' +
+                        (ocr.status.photos ? mediaCount + ' 项。' : videoCount + ' 个视频。')
+                      : disk
+                        ? hasVision
+                          ? '切换到「画面」可以用中英文描述搜索画面。'
+                          : '当前仅支持文件名搜索。请在插件中心查看文字识别设置。'
+                        : '导入的文件可按文件名搜索。'}
               {personal.length > 0 && showDemo ? ' 个人文件仅支持文件名。' : ''}
             </p>
             {visual && !ai.status?.online && (
@@ -1123,7 +1124,7 @@ function App() {
                 放宽画面匹配范围{broad ? '，可能包含无关结果' : ''}
               </label>
             )}
-            {visual && ai.status?.online && !searchable && (
+            {!reader && visual && ai.status?.online && !searchable && (
               <button className="textBtn" onClick={() => go('任务中心')}>
                 前往任务中心建立画面索引
               </button>
@@ -1135,11 +1136,12 @@ function App() {
             )}
             {pictures.error && <p role="alert">画面检索暂不可用，请检查本地推理服务后重试。</p>}
             {disk && ocr.problem && <p className="intro">{ocr.problem}</p>}
-            {(disk ? !flags.ocr || !ocr.status?.engine : !flags.scenes || !flags.ocr || !flags.vision) && (
-              <button className="textBtn" onClick={() => go('插件中心')}>
-                {disk ? '查看文字识别插件' : '部分搜索插件已关闭，查看插件'} <ChevronRight size={15} />
-              </button>
-            )}
+            {!reader &&
+              (disk ? !flags.ocr || !ocr.status?.engine : !flags.scenes || !flags.ocr || !flags.vision) && (
+                <button className="textBtn" onClick={() => go('插件中心')}>
+                  {disk ? '查看文字识别插件' : '部分搜索插件已关闭，查看插件'} <ChevronRight size={15} />
+                </button>
+              )}
             {!q.trim() && showDemo && (
               <>
                 <h2>试试这些搜索</h2>
@@ -1209,6 +1211,7 @@ function App() {
             {lookup && matches.more}
           </section>
         )}
+        {!showcase && disk && !reader && page === '账号管理' && <Accounts store={store} lock={lock} />}
         {page === '图库文件夹' && disk && (
           <FolderPicker
             store={store}
@@ -1320,10 +1323,14 @@ function App() {
           saving={shared.saving}
           liked={liked(focus.item)}
           like={() => like(focus.item)}
-          album={() => {
-            setDraft('')
-            setSheet('album')
-          }}
+          album={
+            reader
+              ? undefined
+              : () => {
+                  setDraft('')
+                  setSheet('album')
+                }
+          }
           canStep={focus.order.length > 1}
           step={step}
           close={() => setFocus(null)}
@@ -1334,7 +1341,7 @@ function App() {
         <Modal
           title={
             {
-              settings: '图库设置',
+              settings: disk ? '我的账号与设置' : '图库设置',
               filter: '筛选图库',
               manage: '管理相册',
               import: '导入到浏览器',
@@ -1380,12 +1387,13 @@ function App() {
               </span>
             </div>
           )}
-          {sheet === 'settings' && (showcase || disk) && (
+          {sheet === 'settings' && !showcase && user && <MyAccount user={user} />}
+          {sheet === 'settings' && (showcase || disk) && !reader && (
             <Folders store={store} changed={changed} openPicker={() => go('图库文件夹')} />
           )}
           {sheet === 'settings' && !showcase && (
             <>
-              {disk && (
+              {disk && !reader && (
                 <>
                   <div className="lineRow">
                     <Albums size={20} />
@@ -1397,7 +1405,7 @@ function App() {
                   <LegacyCollections store={shared} />
                 </>
               )}
-              {hasPreviews && <PreviewSettings />}
+              {hasPreviews && !reader && <PreviewSettings />}
               {!disk && <StorageNote disk={false} />}
               {!disk && (
                 <div className="lineRow">
@@ -1421,17 +1429,6 @@ function App() {
                   </p>
                 </div>
               </div>
-              {disk && (
-                <button
-                  className="soft"
-                  onClick={async () => {
-                    await fetch('/api/logout', { method: 'POST' })
-                    location.reload()
-                  }}
-                >
-                  锁定图库
-                </button>
-              )}
             </>
           )}
           {!showcase && sheet === 'import' && (
@@ -1537,4 +1534,10 @@ function App() {
     </>
   )
 }
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(
+  !showcase && disk ? (
+    <AccountGate brand={<Brand />}>{(user) => <App key={user.id} user={user} />}</AccountGate>
+  ) : (
+    <App />
+  ),
+)

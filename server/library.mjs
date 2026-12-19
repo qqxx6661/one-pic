@@ -1,3 +1,4 @@
+import { accounts } from './accounts.mjs'
 import { builtin } from './utilities.mjs'
 import { maintenance, spaceGuard } from './maintenance.mjs'
 import { createVision } from './vision.mjs'
@@ -289,12 +290,12 @@ export async function library(
     ready = true
   }
 
-  function present({ id, name, type, date, bytes, path, mount, version, details, motion, parent }) {
+  function present({ id, name, type, date, bytes, path, mount, version, details, motion, parent }, scope) {
     const root = mounts.roots.find((r) => r.id === mount)
     const url = '/api/file/' + id
     const video = type.startsWith('video/')
     const clip = motion && get.get(motion)
-    const tags = collections.memberships(id, motion, mount)
+    const tags = collections.memberships(id, motion, mount, scope)
     const display = isHeif(type) && previews ? '/api/v1/display/' + id + '/' + version + '.jpg' : undefined
     return {
       id,
@@ -321,10 +322,9 @@ export async function library(
           fallback: previews ? '/api/v1/motion/' + clip.id + '/' + clip.version + '.mp4' : undefined,
         },
       }),
-      folder: root.name,
-      relativeName: relative(root.path, path),
+      ...(scope ? {} : { folder: root.name, relativeName: relative(root.path, path) }),
       version,
-      writable: root.mode === 'rw' && !motion && !parent,
+      writable: !scope && root.mode === 'rw' && !motion && !parent,
     }
   }
   // Use a stable cursor and release each SQLite statement before yielding to a
@@ -338,7 +338,7 @@ export async function library(
       if (!page.length) return
       const last = page.at(-1)
       cursor = [-last.sortTime, -last.sortTime, last.name, last.id]
-      yield page.map(present)
+      yield page.map((row) => present(row))
     }
   }
   function* json() {
@@ -443,6 +443,11 @@ export async function library(
   return {
     ocr,
     vision,
+    accounts: (options) =>
+      accounts(db, mounts, db.prepare('SELECT mount,path,motion,parent FROM media WHERE id=?'), {
+        database,
+        ...options,
+      }),
     pluginBytes: () => Object.fromEntries(usage.all().map((row) => [row.plugin, row.bytes])),
     schedule,
     trends: builtin(db, 'onepic.trends'),
@@ -482,16 +487,18 @@ export async function library(
     open: openMedia,
     prepare,
     collections,
-    page: (data) => pages.page(data, [revision, data?.collection ? collections.current() : 0]),
+    page: (data, scope) =>
+      pages.page(data, [revision, data?.collection ? collections.current() : 0, scope?.key], scope),
     totalVideos: pages.totalVideos,
     counts: pages.counts,
     scanStats: () => lastScan,
     backgroundRevision: () => backgroundRevision,
-    describe(id) {
+    describe(id, scope) {
+      if (scope && !scope.allows(id)) return null
       const row = get.get(id)
       if (!ready || !row) return null
       const root = mounts.get(row.mount)
-      return matchesScope(root, row.path) ? present(row) : null
+      return matchesScope(root, row.path) ? present(row, scope) : null
     },
     json,
     scan: () =>

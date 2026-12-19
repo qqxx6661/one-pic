@@ -47,10 +47,10 @@ test('authenticated, paged, literal OCR search, thumbnail isolation and file rev
   const url = 'http://127.0.0.1:' + app.address().port
   const base = '/api/v1/ocr'
   const query = '/api/v1/search/ocr'
-  const login = await fetch(url + '/api/login', {
+  const login = await fetch(url + '/api/setup', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password: options.password }),
+    body: JSON.stringify({ username: 'owner', code: options.password, password: crypto.randomUUID() }),
   })
   const cookie = login.headers.get('set-cookie').split(';')[0]
   const call = (path, method = 'GET', data) =>
@@ -353,7 +353,11 @@ test('resource and batch routes require authentication and compact status is bou
   const rule = { action: 'start', scope: 'all', kind: 'video', auto: false }
   assert.equal((await request('v1/resources')).status, 401)
   assert.equal((await request(batch, rule)).status, 401)
-  const login = await request('login', { password: options.password })
+  const login = await request('setup', {
+    username: 'owner',
+    code: options.password,
+    password: crypto.randomUUID(),
+  })
   cookie = login.headers.get('set-cookie').split(';')[0]
   await request('media')
   assert.equal((await request(batch, rule, { origin: 'https://wrong.invalid' })).status, 403)

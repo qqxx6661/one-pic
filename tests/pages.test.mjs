@@ -113,9 +113,9 @@ test('authenticated page API scans once, supports explicit refresh and keeps fil
       headers: { cookie, 'Content-Type': 'application/json', ...extra },
     })
   assert.equal((await post({})).status, 401)
-  const login = await fetch(base + '/api/login', {
+  const login = await fetch(base + '/api/setup', {
     method: 'POST',
-    body: JSON.stringify({ password: config.password }),
+    body: JSON.stringify({ username: 'owner', code: config.password, password: crypto.randomUUID() }),
     headers: { 'Content-Type': 'application/json' },
   })
   cookie = login.headers.get('set-cookie').split(';')[0]

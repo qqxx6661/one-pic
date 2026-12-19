@@ -1,0 +1,264 @@
+.login.accountFields,
+.login:has(.accountFields) {
+  background: radial-gradient(ellipse at 30% 0%, #e7efff, transparent 66%), #f5f7fb;
+}
+.accountFields form,
+.memberEditor {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.login .accountFields {
+  max-width: 100%;
+  width: 410px;
+}
+.accountFields .brand {
+  margin-bottom: 12px;
+}
+.accountFields h2,
+.memberEditor h2 {
+  font-size: 21px;
+  margin: 0;
+}
+.accountFields p,
+.usersPage article p,
+.myAccount p,
+.grantTags small {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #586982;
+  margin: 5px 0 0;
+  overflow-wrap: anywhere;
+}
+.accountFields label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.accountFields input:not([type='checkbox']) {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #dce3ef;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 15px;
+  font-weight: 400;
+  min-height: 42px;
+  background: white;
+}
+.accountFields input:focus-visible {
+  outline: 2px solid #96b4ff;
+  outline-offset: 2px;
+}
+.accountFields [role='alert'],
+.usersPage [role='alert'],
+.myAccount [role='alert'] {
+  color: #ab4025;
+  font-size: 13px;
+}
+.recoverHelp,
+.myAccount details {
+  font-size: 14px;
+  color: #485b79;
+}
+.recoverHelp summary,
+.myAccount summary {
+  cursor: pointer;
+}
+.recoverHelp code,
+.myAccount output {
+  display: block;
+  background: #f2f6fc;
+  border-radius: 8px;
+  padding: 10px;
+  overflow-wrap: anywhere;
+  margin-top: 8px;
+}
+.myAccount output {
+  font-size: 22px;
+  letter-spacing: 2px;
+  text-align: center;
+  color: var(--ink);
+  font-family: monospace;
+  user-select: all;
+}
+.myAccount small {
+  display: block;
+  color: #60718b;
+  margin-top: 5px;
+}
+.myAccount details {
+  border-top: 1px solid var(--line);
+  padding: 13px 0;
+}
+.myAccount .soft {
+  margin: 10px 0 20px;
+  width: 100%;
+}
+.myAccount h3,
+.memberActions,
+.accountLinks,
+.grantTags,
+.usersPage h3,
+.grantNode > div:first-child {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.accountLinks {
+  justify-content: space-between;
+}
+.accountLinks .textBtn,
+.memberActions .textBtn {
+  margin: 0;
+  padding: 6px 0;
+  gap: 4px;
+  font-size: 13px;
+}
+.myAccount h3,
+.usersPage h3 {
+  overflow-wrap: anywhere;
+  font-size: 16px;
+}
+.myAccount h3 {
+  margin-bottom: 14px;
+}
+.usersPage {
+  max-width: 980px;
+}
+.usersPage .heading {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.usersPage [role='status'] {
+  color: #127858;
+  font-size: 14px;
+}
+.memberList,
+.memberEditor {
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  margin: 24px 0;
+  overflow-wrap: anywhere;
+}
+.memberList article {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 22px;
+}
+.memberList article + article {
+  border-top: 1px solid var(--line);
+}
+.usersPage h3 {
+  margin: 0;
+}
+.usersPage h3 small {
+  background: #f3f6fb;
+  padding: 3px 9px;
+  font-weight: 500;
+  font-size: 12px;
+  color: #516482;
+  border-radius: 6px;
+}
+.memberActions {
+  gap: 18px;
+}
+.memberActions button:last-child {
+  color: #7c4c43;
+}
+.memberEditor {
+  padding: 24px;
+  max-width: 610px;
+}
+.memberEditor p {
+  margin: 0;
+}
+.grantTree {
+  border: 1px solid var(--line);
+  padding: 8px;
+  border-radius: 12px;
+  max-height: 38vh;
+  overflow: auto;
+}
+.grantNode .grantNode {
+  margin-left: 14px;
+}
+.grantNode > div:first-child {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+.grantNode > div > button {
+  width: 32px;
+  height: 36px;
+  flex: none;
+  color: #71829e;
+}
+.grantNode > div > label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  min-height: 38px;
+  font-size: 14px;
+}
+.grantNode svg,
+.grantNode input {
+  flex: none;
+}
+.grantNode input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--blue);
+}
+.grantNode small {
+  color: var(--muted);
+  margin-left: 36px;
+}
+.grantTags button {
+  background: #ecf3ff;
+  color: #2a58c6;
+  padding: 6px 10px;
+  font-size: 13px;
+  gap: 7px;
+  border-radius: 9px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
+}
+.storage div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.storage svg {
+  flex: none;
+}
+@media (max-width: 700px) {
+  .memberList article {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 10px;
+    padding: 16px;
+  }
+  .memberActions {
+    grid-column: 1/-1;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .memberEditor {
+    padding: 16px;
+  }
+  .login .accountFields form,
+  .login.accountFields form {
+    padding: 22px;
+    gap: 14px;
+  }
+  .accountFields input:not([type='checkbox']) {
+    font-size: 16px;
+  }
+}

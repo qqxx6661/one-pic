@@ -62,12 +62,11 @@ export ONEPIC_MOUNTS="$(node -e '
     {name:"旅行照片", path:root+"/camera", allowWrite:true}
   ]))
 ' "$trial")"
-read -rs -p '请设置至少 12 字符的密码 ' ONEPIC_PASSWORD
-export ONEPIC_PASSWORD
+unset ONEPIC_PASSWORD ONEPIC_PASSWORD_FILE
 npm start
 ~~~
 
-正式使用时，先备份原件和 SQLite 数据目录。把上面的目录换成自己在主机上授权的路径。示例配置如下。
+首次打开网页时，从临时目录的 `state/setup-code.txt` 读取初始化码，按[本地账号说明](access-control.md)创建管理员。正式使用时，先备份原件和 SQLite 数据目录。把上面的目录换成自己在主机上授权的路径。示例配置如下。
 
 ~~~json
 [

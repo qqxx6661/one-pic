@@ -16,6 +16,7 @@ onepic-report*.json
 
 # Local NAS configuration and private state
 /password.txt
+setup-code.txt
 /data/
 /photos/
 /compose.override.yaml

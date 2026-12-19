@@ -18,9 +18,6 @@ def check(root):
     samples.mkdir(parents=True)
     data.mkdir()
     data.chmod(0o733)
-    secret = root / "test-password"
-    secret.write_text(secrets.token_hex(20))
-    secret.chmod(0o444)
     subprocess.run([sys.executable, ROOT / "scripts/ocr-fixtures.py", charts], check=True)
     both = photos / "mixed-queue"
     both.mkdir()
@@ -34,9 +31,9 @@ def check(root):
         shutil.copyfile(ROOT / f"public/demo/{n}.webp", samples / f"{n}.webp")
     env = dict(os.environ, ONEPIC_IMAGE="onepic:0.12-nas", ONEPIC_AI_IMAGE="onepic:0.12-ai",
                ONEPIC_UID="1000", ONEPIC_GID="1000", ONEPIC_IP="127.0.0.1",
-               ONEPIC_PHOTOS=str(photos), ONEPIC_STATE=str(data), ONEPIC_SECRET=str(secret))
+               ONEPIC_PHOTOS=str(photos), ONEPIC_STATE=str(data))
     cmd = ["docker", "compose", "-p", "ai-test-" + secrets.token_hex(5),
-           "-f", ROOT / "compose.yaml", "-f", ROOT / "compose.ai.yaml"]
+           "-f", ROOT / "compose.accounts.yaml", "-f", ROOT / "compose.ai.yaml"]
 
     def compose(*args, **opts):
         return subprocess.run(cmd + list(args), env=env, check=True, **opts)

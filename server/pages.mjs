@@ -46,7 +46,7 @@ export function mediaPages(db, present) {
   const secret = randomBytes(32)
   const counts = new Map()
 
-  function page(data, revision) {
+  function page(data, revision, scope) {
     if (
       !data ||
       typeof data !== 'object' ||
@@ -129,6 +129,11 @@ export function mediaPages(db, present) {
         .digest('hex')
     const filters = ['parent IS NULL']
     const args = []
+    const prepare = (sql) => db.prepare((scope?.withRoots ?? '') + sql)
+    if (scope) {
+      filters.push(scope.visible)
+      args.push(scope.json)
+    }
     if (video || kind === 'video') filters.push(videos)
     if (kind === 'photo') filters.push("type GLOB 'image/*'")
     if (kind === 'live') filters.push('motion IS NOT NULL')
@@ -153,7 +158,7 @@ export function mediaPages(db, present) {
     if (collection) {
       filters.push(`id IN (SELECT coalesce(m.parent,m.id) FROM collection_items c
         JOIN media m ON m.id=c.media AND m.mount=c.root WHERE c.album=?)`)
-      args.push(collection)
+      args.push(scope && collection === 'favorites' ? scope.favorites : collection)
     }
     for (const term of terms) {
       filters.push(`instr(onepic_lower(name || CASE WHEN motion IS NULL THEN '' ELSE
@@ -179,16 +184,14 @@ export function mediaPages(db, present) {
     const where = () => (filters.length ? ' WHERE ' + filters.join(' AND ') : '')
     let summary = !ocr && counts.get(digest)
     if (!summary) {
-      if (!ocr && !terms.length && !ids && !collection && !mount && !from && !to && !kind) {
+      if (!scope && !ocr && !terms.length && !ids && !collection && !mount && !from && !to && !kind) {
         const all = totals.get()
         summary = video ? { total: all.videos, videos: all.videos } : all
       } else {
-        summary = db
-          .prepare(
-            `SELECT count(*) AS total, count(*) FILTER (WHERE ${videos}) AS videos
+        summary = prepare(
+          `SELECT count(*) AS total, count(*) FILTER (WHERE ${videos}) AS videos
           FROM media` + where(),
-          )
-          .get(...args)
+        ).get(...args)
       }
       if (counts.size >= 32) counts.delete(counts.keys().next().value)
       if (!ocr) counts.set(digest, summary)
@@ -196,14 +199,12 @@ export function mediaPages(db, present) {
     // Group across all matching pages, including dates before a jump.
     const months =
       timeline && !cursor
-        ? db
-            .prepare(
-              'SELECT substr(date,1,7) AS month, count(*) AS count FROM media' +
-                where() +
-                ' GROUP BY 1 ORDER BY 1 ' +
-                (oldest ? 'ASC' : 'DESC'),
-            )
-            .all(...args)
+        ? prepare(
+            'SELECT substr(date,1,7) AS month, count(*) AS count FROM media' +
+              where() +
+              ' GROUP BY 1 ORDER BY 1 ' +
+              (oldest ? 'ASC' : 'DESC'),
+          ).all(...args)
         : undefined
     if (startMonth && !after) {
       const start = new Date(startMonth + '-01T00:00:00Z')
@@ -219,15 +220,16 @@ export function mediaPages(db, present) {
       args.push(-after.sortTime, -after.sortTime, after.name, after.id)
     }
     const order = oldest ? '-sortTime DESC,name DESC,id DESC' : '-sortTime,name,id'
-    const rows = db
-      .prepare('SELECT * FROM media' + where() + ' ORDER BY ' + order + ' LIMIT ?')
-      .all(...args, limit + 1)
+    const rows = prepare('SELECT * FROM media' + where() + ' ORDER BY ' + order + ' LIMIT ?').all(
+      ...args,
+      limit + 1,
+    )
     const more = rows.length > limit
     if (more) rows.pop()
     return {
       ...summary,
       ...(months ? { months } : {}),
-      items: rows.map(present),
+      items: rows.map((row) => present(row, scope)),
       nextCursor: more ? token(rows.at(-1).id) : null,
     }
   }

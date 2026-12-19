@@ -48,8 +48,28 @@ export function collectionStore(db) {
   const include = db.prepare('INSERT OR IGNORE INTO collection_items VALUES(?,?,?)')
   const exclude = db.prepare('DELETE FROM collection_items WHERE album=? AND root=? AND media IN (?,?)')
   const current = () => revision.get().revision
-  const list = () => ({ revision: current(), albums: albums.all() })
-  const memberships = (id, motion, root) => membership.all(root, id, motion).map((row) => row.album)
+  const list = (scope) => ({
+    revision: current(),
+    albums: !scope
+      ? albums.all()
+      : db
+          .prepare(
+            `SELECT id,name FROM collections WHERE name IS NOT NULL AND id IN
+      (SELECT c.album FROM collection_items c JOIN media m ON m.id=c.media AND m.mount=c.root
+       WHERE m.id IN (${scope.ids})) ORDER BY rowid`,
+          )
+          .all(scope.json),
+  })
+  const memberships = (id, motion, root, scope) =>
+    membership
+      .all(root, id, motion)
+      .flatMap(({ album }) =>
+        album === (scope?.favorites ?? 'favorites')
+          ? ['favorites']
+          : album !== 'favorites' && collectionId.test(album)
+            ? [album]
+            : [],
+      )
 
   function create(name) {
     check(count.get().n < maxAlbums, 413)
@@ -98,9 +118,15 @@ export function collectionStore(db) {
     return { added, skipped, created }
   }
 
-  function update(data) {
+  function update(data, scope) {
     check(data && typeof data === 'object' && !Array.isArray(data))
-    const { action, album, media, version, selected } = data
+    const { action, media, version, selected } = data
+    let album = data.album
+    if (scope) {
+      check(action === 'set' && album === 'favorites', 403)
+      check(typeof media === 'string' && scope.allows(media), 404)
+      album = scope.favorites
+    }
     db.exec('BEGIN IMMEDIATE')
     try {
       let changed = false
@@ -111,7 +137,7 @@ export function collectionStore(db) {
         result = { stats }
       } else {
         if (action !== 'create') {
-          check(typeof album === 'string' && collectionId.test(album))
+          check(typeof album === 'string' && (scope ? album === scope.favorites : collectionId.test(album)))
           check(byId.get(album), 404)
         }
         if (action === 'rename' || action === 'delete') {
@@ -143,12 +169,12 @@ export function collectionStore(db) {
             check(row, 404)
             check(row.version === version, 409)
             if (select(target, row, action === 'create' || selected)) changed = true
-            result = { item: { id: media, collections: memberships(row.id, row.motion, row.mount) } }
+            result = { item: { id: media, collections: memberships(row.id, row.motion, row.mount, scope) } }
           }
         }
       }
       if (changed) db.exec('UPDATE collection_state SET revision=revision+1 WHERE id=1')
-      const snapshot = list()
+      const snapshot = list(scope)
       db.exec('COMMIT')
       return { ...snapshot, changed, ...result }
     } catch (error) {

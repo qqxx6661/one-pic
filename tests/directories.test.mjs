@@ -57,7 +57,7 @@ test('authenticated picker lists one level only and revokes original and cached 
       headers: { cookie, 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify(data),
     })
-  const login = await call('/api/login', { password })
+  const login = await call('/api/setup', { username: 'owner', code: password, password: crypto.randomUUID() })
   cookie = login.headers.get('set-cookie').split(';')[0]
   const root = async () => (await (await call('/api/v1/folders')).json()).folders[0]
   const start = await root()

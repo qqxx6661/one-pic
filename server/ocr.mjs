@@ -58,9 +58,11 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
     ON t.plugin='onepic.ocr' AND t.id=j.id ORDER BY j.rowid`)
   const merge = db.prepare('UPDATE ocr_hits SET lastMs=? WHERE mediaId=? AND lastMs=? AND text=?')
   const add = db.prepare('INSERT INTO ocr_hits VALUES (?,?,?,?,?,?)')
-  const hits = db.prepare(`SELECT mediaId,atMs,lastMs,text,confidence FROM ocr_hits
-    WHERE (? IS NULL OR mediaId=?) AND instr(replace(replace(replace(text,' ',''),char(10),''),char(9),''),?)>0
+  const hitQuery = (scope) =>
+    db.prepare(`SELECT mediaId,atMs,lastMs,text,confidence FROM ocr_hits
+    WHERE ${scope ? 'mediaId IN (' + scope.ids + ') AND ' : ''}(? IS NULL OR mediaId=?) AND instr(replace(replace(replace(text,' ',''),char(10),''),char(9),''),?)>0
     ORDER BY mediaId,atMs LIMIT ? OFFSET ?`)
+  const hits = hitQuery()
   const image = db.prepare('SELECT preview FROM ocr_hits WHERE mediaId=? AND atMs=?')
   let ready = false,
     closed = false
@@ -288,7 +290,7 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
       queue.enqueue(id)
       return true
     },
-    async search({ query, mediaId = null, offset = 0, limit = 30 }) {
+    async search({ query, mediaId = null, offset = 0, limit = 30 }, scope) {
       if (
         typeof query !== 'string' ||
         query.length > 256 ||
@@ -303,7 +305,15 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
       )
         return null
       if (!installed) return null
-      const rows = hits.all(mediaId, mediaId, query.replace(/[ \n\t]/g, ''), limit + 1, offset)
+      const statement = scope ? hitQuery(scope) : hits
+      const rows = statement.all(
+        ...(scope ? [scope.json] : []),
+        mediaId,
+        mediaId,
+        query.replace(/[ \n\t]/g, ''),
+        limit + 1,
+        offset,
+      )
       const allowed = new Set()
       for (const id of new Set(rows.map((row) => row.mediaId))) if (await valid(id)) allowed.add(id)
       return {

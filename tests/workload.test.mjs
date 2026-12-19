@@ -182,7 +182,11 @@ test('resource preference is authenticated, origin-checked, validated and persis
     })
   try {
     assert.equal((await post({ mode: 'eco' })).status, 401)
-    cookie = (await post({ password }, {}, '/api/login')).headers.get('set-cookie').split(';')[0]
+    cookie = (
+      await post({ username: 'owner', code: password, password: crypto.randomUUID() }, {}, '/api/setup')
+    ).headers
+      .get('set-cookie')
+      .split(';')[0]
     assert.equal((await post({ mode: 'eco' }, { origin: 'https://other.invalid' })).status, 403)
     assert.equal((await post({ mode: 'eco' }, { 'Content-Type': 'text/plain' })).status, 415)
     for (const mode of [null, [], 5, 'turbo', '']) assert.equal((await post({ mode })).status, 400)

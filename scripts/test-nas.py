@@ -42,14 +42,11 @@ def synthetic(size, *args):
 def check(root):
     photos = root / "photos"
     data = root / "state"
-    secret = root / "test-password"
     photos.mkdir()
     data.mkdir()
     password = secrets.token_hex(20)
-    secret.write_text(password + "\n")
     # Only synthetic data under a private temporary parent. The container may
     # map uid 1000 to a subordinate uid when running in rootless Docker.
-    secret.chmod(0o444)
     data.chmod(0o733)
     photos.chmod(0o755)
     shutil.copyfile(SAMPLE, photos / "sample.mp4")
@@ -71,7 +68,7 @@ def check(root):
     for index in range(COUNT - len(targets)):
         (photos / f"sample-{index:05d}.jpg").touch()
     env = dict(os.environ, ONEPIC_IMAGE="onepic:0.12-nas", ONEPIC_IP="127.0.0.1", ONEPIC_UID="1000", ONEPIC_GID="1000",
-               ONEPIC_SECRET=str(secret), ONEPIC_PHOTOS=str(photos), ONEPIC_STATE=str(data))
+               ONEPIC_PHOTOS=str(photos), ONEPIC_STATE=str(data))
     small = os.getenv("ONEPIC_TEST_SMALL") == "1"
     core_limit, memory_mib = (0.5, 256) if small else (2, 768)
     env.pop("ONEPIC_CPUS", None)
@@ -79,7 +76,7 @@ def check(root):
     if small:
         env.update(ONEPIC_CPUS="0.50", ONEPIC_MEMORY="256m")
     cmd = ["docker", "compose", "--project-name", "onepic-test-" + secrets.token_hex(5),
-           "--file", str(ROOT / "compose.yaml")]
+           "--file", str(ROOT / "compose.accounts.yaml")]
 
     def compose(*args):
         return subprocess.check_output([*cmd, *args], env=env, text=True, cwd=ROOT).strip()
@@ -103,7 +100,7 @@ def check(root):
                 for r in rows if r.startswith(("VmHWM:", "VmRSS:"))}
 
     def login():
-        return request("/api/login", 204, data={"password": password})[0]["Set-Cookie"].split(";")[0]
+        return request("/api/login", 204, data={"username": "owner", "password": password})[0]["Set-Cookie"].split(";")[0]
 
     def checked_peak():
         # A restart creates a new cgroup. Capture both peaks and check each
@@ -126,7 +123,7 @@ def check(root):
         idle = memory()
         mounts = {f[1]: f[3].split(",") for line in inside("cat", "/proc/mounts").splitlines()
                   if len(f := line.split()) >= 4}
-        for target in ["/", "/photos", "/run/secrets/onepic"]:
+        for target in ["/", "/photos"]:
             assert "ro" in mounts[target], target
         inside("sh", "-ec", "test $(id -u) = 1000 && ! touch /photos/canary 2>/dev/null && "
                "test -e /data/library.sqlite && test ! -d /app/dist/demo && "
@@ -134,6 +131,9 @@ def check(root):
         request("/api/media", 401)
         request("/", 403, headers={"Host": "other.invalid"})
         request("/api/login", 403, data={}, headers={"Origin": "https://other.invalid"})
+        code = inside("cat", "/data/setup-code.txt")
+        request("/api/setup", 204, data={"username": "owner", "password": password, "code": code})
+        inside("sh", "-ec", "test ! -e /data/setup-code.txt")
         cookie = login()
         pages = "/api/v1/media/query"
         request(pages, 401, data={})

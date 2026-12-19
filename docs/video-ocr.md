@@ -35,14 +35,13 @@ export ONEPIC_OCR_PYTHON="$HOME/.venvs/onepic-ocr/bin/python"
 npm test
 export ONEPIC_MEDIA="$PWD/public/demo"
 export ONEPIC_DATA="$HOME/.local/share/onepic-sample"
-read -rs -p '设置本次访问密码（至少 12 字符） ' ONEPIC_PASSWORD
-export ONEPIC_PASSWORD
+unset ONEPIC_PASSWORD ONEPIC_PASSWORD_FILE
 npm start
 ~~~
 
 此处 `public/demo` 只含仓库附带的合成样本。切换到个人素材时，另设仓库外的只读媒体目录和独立的数据目录。不要把个人文件复制进仓库或静态目录。
 
-1. 打开终端显示的本机地址，输入密码。进入「任务中心」，选择样片所在目录，点击「批量开始」。也可以在视频详情里启动。
+1. 打开终端显示的本机地址，按[本地账号说明](access-control.md)注册或登录管理员账号。进入「任务中心」，选择样片所在目录，点击「批量开始」。也可以在视频详情里启动。
 2. 看到「已完成」后，在搜索框输入「海边」，选「文字」。点开「江之电经过海边」应定位到第 8 秒。点击「落日下的渔船」应跳到第 12 秒。下图为同一段合成视频的本机识别实测，演示时重命名了文件。
 3. 任务可以暂停和继续。暂停不清除已识别的文字。清除按钮会删除该视频的文字、预览图和进度，保留原视频。插件中心的「画面文字」控制当前浏览器中的检索、显示和新任务入口。「RapidOCR → 后台识别」控制服务端处理，关闭后暂停分配并保存进度。重新启用后，手动暂停的任务仍保持暂停。
 4. 不设置 `ONEPIC_OCR_PYTHON` 启动服务即可禁用识别。已有索引保留在私有数据库中，此时不能通过 API 检索。若要清除，请在禁用前先删除索引。

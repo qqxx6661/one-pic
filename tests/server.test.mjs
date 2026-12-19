@@ -13,7 +13,7 @@ test('byte ranges are clamped and invalid requests rejected', () => {
   for (const h of ['bytes=-0', 'bytes=-', 'bytes=10-', 'bytes=1-0', 'bytes=2-4,8-9'])
     assert.equal(byteRange(h, 10), null)
 })
-test('private mode requires a password', async () => {
+test('private mode rejects weak legacy passwords', async () => {
   await assert.rejects(createApp({ directory: '.', password: 'short' }), /ONEPIC_PASSWORD/)
 })
 test('authentication, scan, seek, media isolation and session revocation', async (t) => {
@@ -41,7 +41,11 @@ test('authentication, scan, seek, media isolation and session revocation', async
     })
   assert.equal((await request('/api/media')).status, 401)
   assert.equal((await login('other')).status, 401)
-  const auth = await login(password)
+  const auth = await request('/api/setup', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'owner', password: crypto.randomUUID(), code: password }),
+  })
   assert.equal(auth.status, 204)
   const cookie = auth.headers.get('set-cookie').split(';')[0]
   const headers = { cookie }

@@ -169,7 +169,8 @@ test('combined filters apply before pagination and the inclusive range uses cale
 test('collection API enforces login, JSON, origin, versions and deletion confirmation across sessions', async (t) => {
   const { dir, database } = await fixture(t)
   const password = randomUUID()
-  const app = await createApp({ directory: dir, database, password })
+  const code = randomUUID()
+  const app = await createApp({ directory: dir, database, password: code })
   await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve))
   t.after(() => app.close())
   const base = 'http://127.0.0.1:' + app.address().port
@@ -181,7 +182,10 @@ test('collection API enforces login, JSON, origin, versions and deletion confirm
       body: JSON.stringify(data),
     })
   const login = async () =>
-    (await post(base + '/api/login', '', { password })).headers.get('set-cookie').split(';')[0]
+    (await post(base + '/api/login', '', { username: 'owner', password })).headers
+      .get('set-cookie')
+      .split(';')[0]
+  await post(base + '/api/setup', '', { username: 'owner', password, code })
   const a = await login(),
     b = await login()
   const [photo] = (await (await post(base + '/api/v1/media/query', a, {})).json()).items

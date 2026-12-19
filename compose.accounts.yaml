@@ -1,0 +1,41 @@
+# Container Station 3: set paths, UID/GID and both LAN address entries.
+# Source build for 0.13: docker build -t onepic:0.13-dev .
+services:
+  onepic:
+    image: "${ONEPIC_IMAGE:-onepic:0.13-dev}"
+    user: "${ONEPIC_UID:-1000}:${ONEPIC_GID:-1000}"
+    restart: "on-failure:3"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Hard ceilings, not reservations. Set both variables on smaller hosts.
+    mem_limit: "${ONEPIC_MEMORY:-768m}"
+    memswap_limit: "${ONEPIC_MEMORY:-768m}"
+    cpus: "${ONEPIC_CPUS:-2.0}"
+    pids_limit: 64
+    ports:
+      - "${ONEPIC_IP:-127.0.0.1}:4183:4173"
+    environment:
+      ONEPIC_ORIGIN: "http://${ONEPIC_IP:-127.0.0.1}:4183"
+      ONEPIC_MOUNTS: '[{"name":"照片","path":"/photos"}]'
+      ONEPIC_LIVE_PHOTOS: "1"
+      ONEPIC_SCAN_DELAY_MS: "50"
+      ONEPIC_PREVIEW_CACHE_MB: "256"
+      ONEPIC_PREVIEW_DELAY_MS: "120"
+    volumes:
+      - type: bind
+        source: ${ONEPIC_PHOTOS:-/share/OnePic/photos}
+        target: /photos
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${ONEPIC_STATE:-/share/OnePic/data}
+        target: /data
+        bind:
+          create_host_path: false
+    logging:
+      driver: json-file
+      options:
+        max-size: "2m"
+        max-file: "2"

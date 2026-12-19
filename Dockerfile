@@ -21,7 +21,7 @@ WORKDIR /app
 COPY --from=web /build/dist ./dist
 COPY server/ ./server/
 RUN chmod -R a=rX /app && mkdir /data && chown node:node /data
-ENV NODE_ENV=production ONEPIC_BUNDLED_OCR=1 ONEPIC_DATA=/data SQLITE_TMPDIR=/data ONEPIC_PASSWORD_FILE=/run/secrets/onepic
+ENV NODE_ENV=production ONEPIC_BUNDLED_OCR=1 ONEPIC_DATA=/data SQLITE_TMPDIR=/data
 USER node
 EXPOSE 4173
 HEALTHCHECK --interval=60s --timeout=5s --start-period=10s --retries=3 \
