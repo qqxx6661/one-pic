@@ -117,7 +117,7 @@ export function Tasks({ store, focused, items, open, plugins, enabled, ocr, medi
           </div>
         )}
         {ready && ocr && store && <Batch ocr={ocr} store={store} />}
-        {total > 0 && (ready || !!jobs.size) && (
+        {!ocr && total > 0 && ready && (
           <>
             <progress aria-label="文字识别进度" value={Math.min(total, progress)} max={total} />
             <div className="row">

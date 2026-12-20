@@ -277,7 +277,7 @@ export function ScanSchedule({ ocr }: { ocr: Ocr }) {
           <option value={1440}>每天</option>
         </select>
       </div>
-      <p>只检查已选文件夹。新内容是否排队，取决于「任务中心」各插件的自动加入规则。</p>
+      <p>只检查已选文件夹。新内容是否排队，取决于「任务中心」的全局自动入队开关。</p>
       {sync?.failed && <p role="alert">上次扫描未完成，请检查挂载和文件夹权限。</p>}
       {error && <p role="alert">扫描间隔未保存，请重试。</p>}
     </section>

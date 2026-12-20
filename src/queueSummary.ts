@@ -1,33 +1,59 @@
 import type { Ocr } from './Ocr'
-import type { VisionControl } from './Inference'
+import type { Inference, VisionControl } from './Inference'
 
 type TextStatus = NonNullable<Ocr['status']>
 type IndexStatus = NonNullable<VisionControl['status']>
 type Tone = 'warn' | 'busy' | 'good' | 'quiet'
+const plugins = ['onepic.ocr', 'onepic.vision', 'onepic.video'] as const
+export type Plugin = (typeof plugins)[number]
+export type QueuePolicy = { automatic: boolean; order: Plugin[] }
 
-export function queueSummary(info: TextStatus | IndexStatus, hold?: TextStatus['hold']) {
+export function queueSummary(
+  info: TextStatus | IndexStatus,
+  hold?: TextStatus['hold'],
+  eligible = 0,
+  automatic = false,
+) {
   const { complete = 0, running = 0, queued = 0, failed = 0, paused = 0 } = info.counts ?? {}
-  const remaining = queued + running
+  // The catalog and workers refresh independently. Never subtract a newer
+  // job count from an older, smaller library size.
+  const active = queued + running
+  const tracked = complete + failed + paused + active
+  const total = Math.max(eligible, tracked)
+  const unqueued = total - tracked
+  const pending = total - complete - failed
   const missing = 'configured' in info && !info.configured
   const waiting = info.waiting || ('online' in info && !info.online)
-  const summary = [
-    '已完成 ' + complete,
-    '剩余 ' + remaining,
-    failed ? '失败 ' + failed : '',
-    paused ? '单项暂停 ' + paused : '',
-    info.automatic ? '自动加入' : '手动添加',
-  ]
-    .filter(Boolean)
-    .join(' · ')
-
-  const badge = (status: string, tone: Tone) => ({ status, tone, summary })
+  const badge = (status: string, tone: Tone) => ({ status, tone, total, complete, pending, failed, unqueued })
   if (missing) return badge('未配置推理', 'warn')
   if (info.suspended) return badge('手动暂停', 'warn')
-  if (waiting) return badge(remaining ? '等待推理服务' : '服务离线', 'warn')
-  if (remaining && hold) return badge('等待资源', 'warn')
+  if (waiting) return badge(active ? '等待推理服务' : '服务离线', 'warn')
+  if (active && hold) return badge('等待资源', 'warn')
   if (running) return badge('处理中', 'busy')
   if (queued) return badge('排队中', 'busy')
+  if (unqueued) return badge('待入队', 'quiet')
   if (failed) return badge('有失败项', 'warn')
   if (paused) return badge('有单项暂停', 'warn')
-  return info.automatic ? badge('等待新内容', 'good') : badge('空闲', 'quiet')
+  return automatic ? badge('等待新内容', 'good') : badge('空闲', 'quiet')
 }
+
+export function queueRows(ocr: Ocr, ai: Inference, photos: number, videos: number) {
+  const policy = ocr.status?.policy
+  return (policy?.order ?? plugins).flatMap((plugin) => {
+    const index = plugin === 'onepic.video' ? ai.clips : plugin === 'onepic.vision' ? ai : undefined
+    const info = index ? index.status : ocr.status
+    if (!info || !(index ? index.status?.installed : ocr.status?.engine)) return []
+    const key = index ? (index.video ? 'video' : 'photo') : 'text'
+    const eligible = index ? (index.video ? videos : photos) : videos + (ocr.status?.photos ? photos : 0)
+    return [
+      {
+        plugin,
+        key,
+        index,
+        title: index?.title ?? '画面文字',
+        ...queueSummary(info, ocr.status?.hold, eligible, policy?.automatic),
+      },
+    ] as const
+  })
+}
+export type QueueRow = ReturnType<typeof queueRows>[number]

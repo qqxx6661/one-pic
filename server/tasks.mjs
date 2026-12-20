@@ -133,9 +133,10 @@ export function taskRegistry(db, now = Date.now) {
           ...row,
           signal: active.controller.signal,
           valid,
-          priority: () => read.get(plugin, id)?.priority ?? 0,
+          // Rank plugins globally, compare batch ids only for jobs in this plugin.
+          rank: () => priority.rank(plugin),
           yieldIfNeeded() {
-            if (!valid() || !higher.get(plugin, this.priority())) return false
+            if (!valid() || !higher.get(plugin, read.get(plugin, id)?.priority ?? 0)) return false
             release(slot, 'queued')
             return true
           },

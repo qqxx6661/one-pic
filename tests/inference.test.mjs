@@ -214,7 +214,20 @@ test('priorities persist for selected jobs only, including previously queued wor
   const make = () => library(directory, database, engine, 0, previewOptions, true, ai)
   let lib = await make()
   t.after(() => lib.close())
+  await lib.reorder({ action: 'automatic', enabled: false })
   const items = await lib.scan()
+  await lib.reorder({ action: 'automatic', enabled: true })
+  const plugins = ['onepic.video', 'onepic.ocr', 'onepic.vision']
+  for (const order of [
+    null,
+    [],
+    plugins.slice(1),
+    [plugins[0], plugins[1], plugins[1]],
+    [...plugins.slice(1), 'bad'],
+  ]) {
+    await assert.rejects(lib.reorder({ action: 'order', order }), { status: 400 })
+  }
+  await lib.reorder({ action: 'order', order: plugins })
   const mount = lib.folders().folders[0].id
   const scope = { mount, ...(await lib.browse(mount, { relative: 'trip' })).current }
   for (const target of [lib.vision, lib.vision.video]) {
@@ -228,13 +241,13 @@ test('priorities persist for selected jobs only, including previously queued wor
   assert.equal((await lib.batch(text)).added, 2)
   assert.ok(lib.ocr.change(items.find((m) => m.title === 'a.jpg').id, 'pause'))
   assert.deepEqual(await lib.batch({ ...text, priority: true }), { added: 0, prioritized: 1 })
-  assert.deepEqual(await lib.visionBatch({ ...start, priority: true, auto: true }), {
+  assert.deepEqual(await lib.visionBatch({ ...start, priority: true }), {
     added: 2,
     prioritized: 2,
   })
   assert.equal((await lib.visionBatch({ ...start, target: 'video' })).added, 2)
   assert.equal((await lib.visionBatch({ action: 'plan', scope, target: 'video' })).pending, 1)
-  assert.deepEqual(await lib.visionBatch({ ...start, target: 'video', scope, priority: true, auto: true }), {
+  assert.deepEqual(await lib.visionBatch({ ...start, target: 'video', scope, priority: true }), {
     added: 0,
     prioritized: 1,
   })
@@ -251,12 +264,13 @@ test('priorities persist for selected jobs only, including previously queued wor
   await lib.reorder({ action: 'normal', id: picture.id })
   lib.close()
   lib = await make()
+  assert.deepEqual(lib.queuePolicy(), { automatic: true, order: plugins })
   await writeFile(join(directory, 'trip', 'new.mp4'), 'video')
   await writeFile(join(directory, 'other.mp4'), 'outside')
   await writeFile(join(directory, 'new.jpg'), 'new photo')
   await lib.scan()
-  assert.deepEqual(lib.ocr.status([]).counts, { queued: 1, paused: 1 })
-  assert.deepEqual(lib.vision.video.status().counts, { queued: 3 })
+  assert.deepEqual(lib.ocr.status([]).counts, { queued: 4, paused: 1 })
+  assert.deepEqual(lib.vision.video.status().counts, { queued: 4 })
   assert.deepEqual(lib.vision.status().counts, { queued: 3 })
   assert.deepEqual(order(), [
     ['onepic.ocr', 1],
@@ -265,7 +279,7 @@ test('priorities persist for selected jobs only, including previously queued wor
   await writeFile(join(directory, 'trip', 'a.mp4'), 'replaced')
   await lib.scan()
   assert.deepEqual(order(), [['onepic.ocr', 1]])
-  assert.equal(lib.vision.video.status().counts.queued, 3)
+  assert.equal(lib.vision.video.status().counts.queued, 4)
   await lib.reorder({ action: 'normal', id: lib.priorities()[0].id })
   assert.deepEqual(order(), [])
   assert.equal(lib.ocr.status([]).suspended, true)
@@ -386,4 +400,48 @@ test('video-only API authenticates reordering and serves only indexed timestamps
   assert.equal((await image(hit.poster)).status, 404)
   await configure('uninstall')
   assert.equal((await image(hit.poster)).status, 404)
+})
+
+test('plugin rank wins across queues even when the lower plugin has a newer boosted folder', async (t) => {
+  const { directory, database } = await fixture(t)
+  await mkdir(join(directory, 'trip'))
+  await writeFile(join(directory, 'trip', 'first.jpg'), 'first')
+  const order = []
+  const lib = await library(
+    directory,
+    database,
+    undefined,
+    0,
+    {
+      render: async ({ handle }) => {
+        const jpeg = await handle.readFile()
+        order.push(jpeg.toString())
+        return { jpeg, seconds: 1 }
+      },
+    },
+    true,
+    ai,
+  )
+  t.after(() => lib.close())
+  await lib.scan()
+  const mount = lib.folders().folders[0].id
+  const scope = { mount, ...(await lib.browse(mount, { relative: 'trip' })).current }
+  for (const control of [lib.vision, lib.vision.video]) assert(control.configure('install'))
+  // Hold both leases at the resource gate. Reordering must affect already waiting work.
+  const stop = Promise.withResolvers()
+  t.after(() => stop.resolve())
+  const blocker = lib.workload.run('query', new AbortController().signal, () => stop.promise)
+  const start = { action: 'start', scope: 'all' }
+  await lib.visionBatch(start)
+  await lib.visionBatch({ ...start, target: 'video' })
+  await until(() => lib.workload.status().waiting === 2)
+  await lib.reorder({ action: 'order', order: ['onepic.video', 'onepic.vision', 'onepic.ocr'] })
+  assert.equal((await lib.visionBatch({ ...start, scope, priority: true })).prioritized, 1)
+  stop.resolve()
+  await blocker
+  await until(
+    () => lib.vision.status().counts.complete === 3 && lib.vision.video.status().counts.complete === 1,
+  )
+  assert.deepEqual(order.slice(0, 2), ['video', 'first'])
+  assert.deepEqual(lib.priorities(), [])
 })

@@ -392,6 +392,7 @@ test('OCR offsets and semantic top 24 are applied after authorization, with no h
     status.jobs.map((j) => j.id),
     [photo.id],
   )
-  for (const prop of ['automatic', 'priority', 'counts', 'current', 'sync']) assert.ok(!(prop in status))
+  for (const prop of ['automatic', 'policy', 'priority', 'counts', 'current', 'sync'])
+    assert.ok(!(prop in status))
   assert.deepEqual((await json(key, 'v1/inference')).counts, {})
 })

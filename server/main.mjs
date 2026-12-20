@@ -448,6 +448,7 @@ export async function createApp({
           return json({
             ...ocr.status(ids),
             sync: catalog.sync(),
+            policy: catalog.queuePolicy(),
             priority: catalog.priorities(),
             hold: catalog.workload.backgroundHold(),
             backgroundRevision: catalog.backgroundRevision(),

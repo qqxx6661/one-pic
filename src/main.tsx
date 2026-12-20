@@ -768,7 +768,6 @@ function App({ user }: { user?: User }) {
             <SyncStatus
               ocr={ocr}
               ai={ai}
-              tasks={() => go('任务中心')}
               state={ocr.status?.sync ?? lastSync}
               busy={busy}
               photos={mediaCount - videoCount}
@@ -1273,6 +1272,8 @@ function App({ user }: { user?: User }) {
             </div>
             {!showcase && disk && !reader ? (
               <TaskCenter
+                photos={mediaCount - videoCount}
+                videos={videoCount}
                 ocr={ocr}
                 ai={ai}
                 store={store}

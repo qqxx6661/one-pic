@@ -235,6 +235,7 @@ test('real library shares its worker budget between previews and adaptive OCR, d
     release.resolve()
     lib.close()
   })
+  await lib.reorder({ action: 'automatic', enabled: false })
   const rows = await lib.scan()
   await sleep(1550)
   lib.ocr.change(rows[0].id, 'start')
@@ -329,4 +330,30 @@ test('fresh ranks beat model affinity, respect pressure, and let waiting ordinar
   }
   await Promise.all(all)
   assert.deepEqual(order, ['interactive', ...Array(12).fill('video'), 'regular', 'video', 'photo'])
+})
+
+test('a thumbnail gets a turn and the oldest lower-ranked plugin is admitted after twelve preferred slots', async (t) => {
+  const { workload, data, advance } = fixture(t)
+  data.host.memory = memory(8192, 7970)
+  advance(2000)
+  const order = []
+  const submit = (kind, label, rank) =>
+    workload.run(
+      kind,
+      new AbortController().signal,
+      async () => order.push(label),
+      undefined,
+      () => rank,
+    )
+  const all = [submit('vision', 'low', 1), submit('vision', 'mid', 2)]
+  for (let i = 0; i < 13; i++) all.push(submit('vision', 'high', 3))
+  data.host.memory = memory(8192, 5000)
+  all.push(submit('preview', 'thumb', 0))
+  for (let i = 0; i < 16; i++) {
+    await sleep(0)
+    advance(100)
+    workload.set('auto')
+  }
+  await Promise.all(all)
+  assert.deepEqual(order, ['thumb', ...Array(12).fill('high'), 'low', 'high', 'mid'])
 })

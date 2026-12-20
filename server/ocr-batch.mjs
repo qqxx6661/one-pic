@@ -6,8 +6,7 @@ function requireValid(ok, status = 400) {
   if (!ok) throw Object.assign(Error('Invalid recognition scope'), { status })
 }
 
-// Target by directory identity, never a browser-provided filesystem path. The
-// same rule is revalidated on every scan, even when the mount name is unchanged.
+// Verify directory identity at submission. Only the resulting jobs get a boost.
 export function scopeFilter(mounts, scope) {
   const clauses = []
   const args = []
@@ -41,12 +40,6 @@ export function indexRange(db, table, { where, args }) {
 }
 
 export function batchIndex(db, mounts, engine, queue, provider = () => engine.id) {
-  db.exec(`CREATE TABLE IF NOT EXISTS ocr_automatic(
-    id INTEGER PRIMARY KEY, rule TEXT NOT NULL
-  )`)
-  const get = db.prepare('SELECT rule FROM ocr_automatic WHERE id=1')
-  const clear = db.prepare('DELETE FROM ocr_automatic')
-  const rule = () => JSON.parse(get.get()?.rule ?? 'null')
   const pending = db.prepare(`INSERT INTO tasks(plugin,id,state)
     SELECT 'onepic.ocr',j.id,'queued' FROM ocr_jobs j
     WHERE NOT EXISTS(SELECT 1 FROM tasks t WHERE t.plugin='onepic.ocr' AND t.id=j.id)`)
@@ -79,14 +72,10 @@ export function batchIndex(db, mounts, engine, queue, provider = () => engine.id
   }
   function apply(data) {
     const { action, scope, kind, auto, upgrade } = data
-    if (action === 'disableAuto') {
-      clear.run()
-      return { added: 0 }
-    }
     const managing = action === 'clear' || action === 'rebuild'
     requireValid(
       action === 'plan' ||
-        (action === 'start' && typeof auto === 'boolean') ||
+        (action === 'start' && (auto === undefined || auto === false)) ||
         (managing && !auto && !upgrade),
     )
     const whole = select(data, false, true)
@@ -132,13 +121,6 @@ export function batchIndex(db, mounts, engine, queue, provider = () => engine.id
         )
       } else added = enqueue(selection)
       if (data.priority) prioritized = queue.prioritize(scope, kind, whole)
-      if (auto) {
-        const folder =
-          scope === 'all' ? scope : { mount: scope.mount, relative: scope.relative, token: scope.token }
-        db.prepare('INSERT OR REPLACE INTO ocr_automatic VALUES(1,?)').run(
-          JSON.stringify({ scope: folder, kind, engine: provider() }),
-        )
-      }
       db.exec('COMMIT')
     } catch (err) {
       db.exec('ROLLBACK')
@@ -150,17 +132,7 @@ export function batchIndex(db, mounts, engine, queue, provider = () => engine.id
   // Called inside the scan transaction, while staging still identifies new
   // and replaced files. A manually cleared result stays cleared on rescan.
   function onScan() {
-    const saved = rule()
-    if (!saved) return
-    let selection
-    try {
-      requireValid(saved.engine === engine.id || saved.engine === provider())
-      selection = select(saved, true)
-    } catch {
-      clear.run()
-      return
-    }
-    enqueue(selection, saved.engine)
+    enqueue(select({ scope: 'all', kind: engine.photos ? 'all' : 'video' }, true))
   }
-  return { apply, onScan, rule, clear: () => clear.run() }
+  return { apply, onScan }
 }

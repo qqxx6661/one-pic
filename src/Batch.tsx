@@ -10,9 +10,7 @@ type Folder = Exclude<Scope, 'all'>
 type Store = ReturnType<typeof useFolders>
 export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?: VisionControl }) {
   const { photos } = ocr.status ?? {}
-  const automatic = vision ? vision.status?.automatic : ocr.status?.automatic
   const mediaKind = vision?.video ? 'video' : 'photo'
-  const automaticKind = vision ? mediaKind : ocr.status?.automatic?.kind
   const waiting = vision ? vision.status?.waiting : ocr.status?.waiting
   const { counts, suspended } = vision?.status ?? ocr.status ?? {}
   const [again, setAgain] = useState(false)
@@ -34,7 +32,6 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
   const [folderError, setFolderError] = useState(false)
   const [kind, choose] = useState<Rule['kind']>(photos ? 'all' : 'video')
   const upgrade = !vision && !!ocr.status?.enhanced && kind === 'photo' && again
-  const [auto, setAuto] = useState(false)
   const [pending, busy] = useState(false)
   const [message, report] = useState('')
   const [plan, setPlan] = useState<{
@@ -93,26 +90,17 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
     report('')
     setPlan(undefined)
   }
-  async function start(disable = false, priority?: boolean) {
+  async function start(priority?: boolean) {
     busy(true)
     try {
       const result = vision
-        ? await vision.batch(
-            disable ? { action: 'disableAuto', scope } : { action: 'start', scope, auto, priority },
-          )
-        : await ocr.batch(
-            disable ? { action: 'disableAuto' } : { action: 'start', scope, kind, auto, upgrade, priority },
-          )
+        ? await vision.batch({ action: 'start', scope, priority })
+        : await ocr.batch({ action: 'start', scope, kind, upgrade, priority })
       report(
-        disable
-          ? '已关闭自动加入，已有任务保留。'
-          : (priority
-              ? '已优先安排 ' + result.prioritized + ' 项，其中新增 ' + result.added + ' 项。'
-              : '已加入 ' + result.added + ' 项。') +
-              (auto ? '以后按普通顺序自动加入。' : '') +
-              (suspended ? '恢复后继续处理。' : ''),
+        (priority
+          ? '已优先安排 ' + result.prioritized + ' 项，其中新增 ' + result.added + ' 项。'
+          : '已加入 ' + result.added + ' 项。') + (suspended ? '恢复后继续处理。' : ''),
       )
-      setAuto(false)
       refresh((n) => n + 1)
     } catch {
       report('操作失败，请核对文件夹并重新扫描。')
@@ -154,7 +142,6 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
           ' 项。' +
           (rebuild ? '重新排队 ' + result.added + ' 项。' : '数据库将复用空余空间。'),
       )
-      setAuto(false)
     } catch {
       report('未能更新索引，请重新核对范围和项目数。')
     } finally {
@@ -250,32 +237,12 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
             disabled={pending}
             onChange={(e) => {
               setAgain(e.target.checked)
-              setAuto(false)
               report('')
               setPlan(undefined)
             }}
           />
           只重新识别已用轻量模式完成的照片
         </label>
-      )}
-      {!upgrade && (
-        <label className="batchAuto">
-          <input
-            type="checkbox"
-            disabled={pending}
-            checked={auto}
-            onChange={(e) => setAuto(e.target.checked)}
-          />
-          {automatic ? '用此范围替换自动规则' : '以后扫描时自动加入此范围的新内容'}
-        </label>
-      )}
-      {automatic && (
-        <div className="scopeLine">
-          自动加入 · {name(automatic.scope)} · {automaticKind && kinds[automaticKind]}
-          <button disabled={pending} className="textBtn" onClick={() => start(true)}>
-            关闭自动加入
-          </button>
-        </div>
       )}
       {plan && plan.count > 0 && (
         <small className="estimate">
@@ -298,27 +265,21 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
       <div className="batchStart">
         <button
           className="primary"
-          disabled={pending || count === undefined || (!count && !auto) || folderError}
+          disabled={pending || count === undefined || !count || folderError}
           onClick={() => start()}
         >
           <Play size={15} />
           {pending
             ? '正在提交…'
-            : count === 0 && auto
-              ? '保存自动规则'
-              : count === 0
-                ? plan?.pending
-                  ? '已在队列中'
-                  : '没有新项目'
-                : (upgrade ? '增强重识别' : '加入队列') + (count !== undefined ? ' · ' + count + ' 项' : '')}
+            : count === 0
+              ? plan?.pending
+                ? '已在队列中'
+                : '没有新项目'
+              : (upgrade ? '增强重识别' : '加入队列') + (count !== undefined ? ' · ' + count + ' 项' : '')}
         </button>
-        {!upgrade && plan && (plan.count > 0 || plan.pending > 0) && (
-          <button
-            className="soft prioritize"
-            disabled={pending || folderError}
-            onClick={() => start(false, true)}
-          >
-            优先处理
+        {folder && !upgrade && plan && (plan.count > 0 || plan.pending > 0) && (
+          <button className="soft prioritize" disabled={pending || folderError} onClick={() => start(true)}>
+            优先处理此文件夹
           </button>
         )}
         {(suspended || !!queued || !!counts?.running) && (
@@ -338,6 +299,7 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
         )}
         <small>
           排队 {queued} · 已调度 {counts?.running ?? 0}
+          {!!counts?.paused && ' · 单项暂停 ' + counts.paused}
         </small>
       </div>
       {!upgrade && !!plan?.stored && (

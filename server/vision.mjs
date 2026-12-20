@@ -34,12 +34,10 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
   );
   CREATE TRIGGER IF NOT EXISTS drop_video_task AFTER DELETE ON video_jobs BEGIN
     DELETE FROM tasks WHERE plugin='onepic.video' AND id=OLD.id;
-  END;
-  CREATE TABLE IF NOT EXISTS video_automatic(id INTEGER PRIMARY KEY,rule TEXT NOT NULL);`)
+  END;`)
   const frameAt = db.prepare(
     'SELECT 1 FROM video_vectors v JOIN video_jobs j ON j.id=v.id WHERE v.id=? AND j.version=? AND v.atMs=?',
   )
-  db.exec('CREATE TABLE IF NOT EXISTS vision_automatic(id INTEGER PRIMARY KEY, rule TEXT NOT NULL)')
   const photos = makeIndex(false)
   const video = makeIndex(true)
   const enabled = () => photos.enabled() || video.enabled()
@@ -47,11 +45,7 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
     const plugin = isVideo ? 'onepic.video' : 'onepic.vision'
     const type = isVideo ? 'video' : 'image'
     const table = isVideo ? 'video_jobs' : 'vision_jobs'
-    const rules = isVideo ? 'video_automatic' : 'vision_automatic'
     const queue = registry.register({ id: plugin, apiVersion: 1, provides: type + '.embedding.v1' })
-    const rule = db.prepare(`SELECT rule FROM ${rules} WHERE id=1`)
-    const automatic = () => JSON.parse(rule.get()?.rule ?? 'null')
-    const clearRule = db.prepare(`DELETE FROM ${rules}`)
     const counts = db.prepare(`SELECT state,count(*) AS n FROM tasks WHERE plugin='${plugin}' GROUP BY state`)
     const jobs = db.prepare(
       `SELECT version${isVideo ? ',durationMs' : ''} FROM ${table} WHERE id=? AND model=?`,
@@ -124,7 +118,7 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
             done++
           },
           () => lease.heartbeat(done),
-          lease.priority,
+          lease.rank,
         )
         if (done < total && lease.yieldIfNeeded()) return
       }
@@ -134,7 +128,6 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
       return {
         installed,
         ...(isVideo && installed ? { stepMs, current: active.get() } : {}),
-        automatic: installed ? automatic() : null,
         suspended: queue.suspended,
         waiting: queue.waiting,
         counts: Object.fromEntries(counts.all().map((r) => [r.state, r.n])),
@@ -149,7 +142,6 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
       } else if (action === 'uninstall' && installed) {
         db.exec('BEGIN IMMEDIATE')
         try {
-          clearRule.run()
           if (discard === true) db.exec(`DELETE FROM ${table}`)
           db.prepare('UPDATE tasks SET priority=0 WHERE plugin=? AND priority>0').run(plugin)
           db.prepare('DELETE FROM plugin_installs WHERE plugin=?').run(plugin)
@@ -192,26 +184,13 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
         SELECT '${plugin}',id,'queued' FROM ${table} j WHERE NOT EXISTS(SELECT 1 FROM tasks t WHERE t.id=j.id AND t.plugin='${plugin}') ORDER BY j.rowid`)
       return added
     }
-    function onScan() {
+    function onScan(automatic) {
       stale.run()
-      const saved = automatic()
-      if (!installed || !saved) return
-      let selection
-      try {
-        selection = select(saved.scope)
-      } catch {
-        clearRule.run()
-        return
-      }
-      enqueue(selection, true)
+      if (installed && automatic) enqueue(select('all'), true)
     }
     function batch(data) {
       if (!enabled()) throw Object.assign(Error(), { status: 409 })
       const { scope, action, auto = false } = data
-      if (action === 'disableAuto') {
-        clearRule.run()
-        return { added: 0 }
-      }
       const selection = select(scope)
       const range = indexRange(db, table, selection)
       if (action === 'plan') {
@@ -227,8 +206,7 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
         return { total, stored, count, pending, estimateBytes: isVideo ? null : count * dimension * 4 }
       }
       const managing = action === 'clear' || action === 'rebuild'
-      if (typeof auto !== 'boolean' || (action !== 'start' && (!managing || auto)))
-        throw Object.assign(Error(), { status: 400 })
+      if (auto !== false || (action !== 'start' && !managing)) throw Object.assign(Error(), { status: 400 })
       if (data.priority !== undefined && (action !== 'start' || typeof data.priority !== 'boolean'))
         throw Object.assign(Error(), { status: 400 })
       db.exec('BEGIN IMMEDIATE')
@@ -237,11 +215,6 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
         if (managing) removed = range.remove(data)
         added = action === 'clear' ? 0 : enqueue(selection)
         if (data.priority) prioritized = queue.prioritize(scope, isVideo ? 'video' : 'photo', selection)
-        if (auto) {
-          const folder =
-            scope === 'all' ? scope : { mount: scope.mount, relative: scope.relative, token: scope.token }
-          db.prepare(`INSERT OR REPLACE INTO ${rules} VALUES(1,?)`).run(JSON.stringify({ scope: folder }))
-        }
         db.exec('COMMIT')
       } catch (error) {
         db.exec('ROLLBACK')
@@ -375,9 +348,9 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
     video,
     search,
     hasFrame,
-    onScan() {
-      photos.onScan()
-      video.onScan()
+    onScan(automatic) {
+      photos.onScan(automatic)
+      video.onScan(automatic)
     },
     reconcile(pruned) {
       photos.reconcile(pruned)

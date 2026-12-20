@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUpToLine, ChevronDown, CircleAlert, CircleCheck, ListOrdered, RefreshCw } from 'lucide-react'
+import { queueRows, type Plugin } from './queueSummary'
 import { showcase } from './library'
 import type { Ocr, Rule } from './Ocr'
 import type { Inference } from './Inference'
@@ -31,11 +32,9 @@ export function SyncStatus({
   scan,
   ocr,
   ai,
-  tasks,
 }: {
   ocr: Ocr
   ai: Inference
-  tasks: () => void
   state?: SyncInfo
   busy: boolean
   photos: number
@@ -86,11 +85,7 @@ export function SyncStatus({
   const failed = !scanning && state?.failed
   const label = scanning ? '扫描中' : failed ? '同步异常' : state?.at ? '已同步' : '待同步'
   const totals = photos.toLocaleString() + ' 张照片 · ' + videos.toLocaleString() + ' 个视频'
-  const automatic = [
-    ocr.status?.automatic && '画面文字',
-    ai.status?.automatic && '照片画面检索',
-    ai.clips.status?.automatic && '视频画面检索',
-  ].filter(Boolean)
+  const rows = open ? queueRows(ocr, ai, photos, videos) : []
   const Icon = scanning || (!state?.at && !failed) ? RefreshCw : failed ? CircleAlert : CircleCheck
   return (
     <div ref={root} className="syncStatus">
@@ -122,35 +117,25 @@ export function SyncStatus({
             )
           )}
           <p>{state?.next ? '下次检查 ' + stamp(state.next) : '未安排下次检查'}</p>
-          <div className="syncRules">
-            <strong>新文件如何处理</strong>
-            {state?.previews && (
-              <p>
-                缩略图 ·{' '}
-                {
-                  { off: '未安装', paused: '已暂停', idle: '空闲时预先生成', demand: '浏览时生成' }[
-                    state.previews
-                  ]
-                }
-              </p>
-            )}
-            <p>
-              {!ocr.status || !ai.status
-                ? '正在读取规则…'
-                : automatic.length
-                  ? '符合范围时自动排队 · ' + automatic.join('、')
-                  : '文字与画面检索未开启自动加入'}
-            </p>
-            <button
-              className="textBtn"
-              onClick={() => {
-                toggle(false)
-                tasks()
-              }}
-            >
-              在任务中心查看规则与进度
-            </button>
-          </div>
+          {rows.length > 0 && (
+            <div className="syncQueues">
+              {rows.map(({ title, plugin, total, complete, pending, failed }) => (
+                <div key={plugin}>
+                  <div>
+                    <strong>{title}</strong>
+                    <span>
+                      {complete.toLocaleString()} / {total.toLocaleString()}
+                    </span>
+                  </div>
+                  <progress aria-label={title + '已完成'} max={total || 1} value={complete} />
+                  <small>
+                    待处理 {pending.toLocaleString()} ·{' '}
+                    <span className={failed ? 'hasFailures' : ''}>失败 {failed.toLocaleString()}</span>
+                  </small>
+                </div>
+              ))}
+            </div>
+          )}
           <button
             className="soft"
             disabled={!!scanning || remaining > 0}
@@ -170,22 +155,24 @@ export function SyncStatus({
 
 export type PriorityBatch = {
   id: number
-  plugin: 'onepic.ocr' | 'onepic.vision' | 'onepic.video'
+  plugin: Plugin
   kind: Rule['kind']
   scope: 'all' | { mount: string; relative: string }
   remaining: number
   active: number
 }
 export function Priorities({
+  plugin,
   ocr,
   ai,
   store,
 }: {
   ocr: Ocr
   ai: Inference
+  plugin: Plugin
   store: ReturnType<typeof useFolders>
 }) {
-  const groups = ocr.status?.priority ?? []
+  const groups = ocr.status?.priority?.filter((b) => b.plugin === plugin) ?? []
   const [pending, busy] = useState(false)
   const [notice, report] = useState('')
   async function change(id: number, action: 'top' | 'normal') {
@@ -210,10 +197,10 @@ export function Priorities({
   }
   if (!groups.length && !notice) return null
   return (
-    <section className="priorityList" aria-label="优先队列">
+    <section className="priorityList" aria-label="优先文件夹">
       <h2>
         <ListOrdered size={19} />
-        优先队列{groups.length > 0 && <small>{groups.length} 批</small>}
+        优先文件夹{groups.length > 0 && <small>{groups.length} 批</small>}
       </h2>
       {groups.map(({ id, scope, plugin, kind, remaining, active }, index) => {
         const name =
@@ -235,11 +222,9 @@ export function Priorities({
           <div className="priorityRow" key={id}>
             <span>{index + 1}</span>
             <div>
-              <strong>
-                {control?.title ?? '画面文字 · ' + { all: '照片和视频', photo: '照片', video: '视频' }[kind]}
-              </strong>
+              <strong>{name}</strong>
               <small>
-                {name} · {state} · 剩余 {remaining} 项
+                {{ all: '照片和视频', photo: '照片', video: '视频' }[kind]} · {state} · 剩余 {remaining} 项
               </small>
             </div>
             <div>

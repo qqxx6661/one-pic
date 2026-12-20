@@ -11,7 +11,6 @@ type IndexStatus = {
   installed: boolean
   suspended: boolean
   waiting?: boolean
-  automatic?: { scope: Scope } | null
   counts: Partial<Record<'queued' | 'running' | 'complete' | 'failed' | 'paused', number>>
 }
 type State = IndexStatus & { configured: boolean; online: boolean; enhanced: boolean; video: IndexStatus }
@@ -108,9 +107,7 @@ export function useInference(enabled: boolean, ocr: Ocr) {
       }
     }
     async function batch(
-      data:
-        | { action: 'plan' | 'start' | 'disableAuto'; scope: Scope; auto?: boolean; priority?: boolean }
-        | (Manage & { scope: Scope }),
+      data: { action: 'plan' | 'start'; scope: Scope; priority?: boolean } | (Manage & { scope: Scope }),
       signal?: AbortSignal,
     ) {
       const result = await post('vision/batch', { ...data, target }, signal)

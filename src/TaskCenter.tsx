@@ -1,15 +1,18 @@
 import { useState, type ReactNode } from 'react'
-import { Film, Images, Play, ScanText } from 'lucide-react'
+import { showcase } from './library'
+import { ArrowUp, ArrowDown, ArrowUpDown, Film, Images, Play, ScanText } from 'lucide-react'
 import { Batch } from './Batch'
 import { Disclosure } from './Disclosure'
 import type { useFolders } from './Folders'
 import type { Inference } from './Inference'
 import type { Ocr } from './Ocr'
 import { Priorities } from './Queue'
-import { queueSummary } from './queueSummary'
+import { queueRows, type QueueRow, type Plugin } from './queueSummary'
 
 export type TaskPanel = 'text' | 'photo' | 'video'
 type Props = {
+  photos: number
+  videos: number
   ocr: Ocr
   ai: Inference
   store: ReturnType<typeof useFolders>
@@ -20,7 +23,18 @@ type Props = {
   children: ReactNode
 }
 
-export function TaskCenter({ ocr, ai, store, panel, select, search, plugins, children }: Props) {
+export function TaskCenter({
+  photos,
+  videos,
+  ocr,
+  ai,
+  store,
+  panel,
+  select,
+  search,
+  plugins,
+  children,
+}: Props) {
   const [resuming, busy] = useState(false)
   const [resumeError, report] = useState('')
   const indexes = [ai, ai.clips].filter((control) => control.status?.installed)
@@ -29,7 +43,63 @@ export function TaskCenter({ ocr, ai, store, panel, select, search, plugins, chi
   const resumeText = text && ocr.status?.suspended
   const pausedCount = paused.length + Number(!!resumeText)
   const hold = ocr.status?.hold
-  const empty = !text && !indexes.length
+  const rows = queueRows(ocr, ai, photos, videos)
+  const policy = ocr.status?.policy
+  const [editing, edit] = useState(false)
+  const [saving, save] = useState(false)
+  const [message, notify] = useState('')
+  const fillable = rows.filter((row) => row.unqueued && (!row.index || row.index.status?.configured))
+  const missing = fillable.reduce((sum, row) => sum + row.unqueued, 0)
+
+  async function update(
+    data: { action: 'order'; order: Plugin[] } | { action: 'automatic'; enabled: boolean },
+  ) {
+    if (showcase || saving) return
+    save(true)
+    notify('')
+    try {
+      const res = await fetch('/api/v1/priority', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      })
+      if (res.status === 401) return ocr.lock()
+      if (!res.ok) throw Error()
+      ocr.refresh()
+    } catch {
+      notify('未能保存队列设置，请稍后重试。')
+    } finally {
+      save(false)
+    }
+  }
+  function move(i: number, offset: number) {
+    if (!policy) return
+    // Keep uninstalled plugins in their slots.
+    const order = [...policy.order]
+    const from = order.indexOf(rows[i].plugin),
+      to = order.indexOf(rows[i + offset].plugin)
+    ;[order[from], order[to]] = [order[to], order[from]]
+    void update({ action: 'order', order })
+  }
+  async function fill() {
+    if (!missing || saving) return
+    save(true)
+    notify('')
+    let added = 0
+    const errors: string[] = []
+    for (const row of fillable) {
+      try {
+        const result = row.index
+          ? await row.index.batch({ action: 'start', scope: 'all' })
+          : await ocr.batch({ action: 'start', scope: 'all', kind: ocr.status?.photos ? 'all' : 'video' })
+        added += result.added
+      } catch {
+        errors.push(row.title)
+      }
+    }
+    notify('已补入 ' + added + ' 项任务。' + (errors.length ? errors.join('、') + '未能补入，请重试。' : ''))
+    save(false)
+  }
 
   async function resume() {
     busy(true)
@@ -46,53 +116,68 @@ export function TaskCenter({ ocr, ai, store, panel, select, search, plugins, chi
       busy(false)
     }
   }
-  function row(key: TaskPanel, body: ReactNode, index?: Inference['clips']) {
-    const info = index ? index.status : ocr.status
-    if (!info) return null
+  function row(
+    { key, plugin, title, index, status, tone, total, complete, pending, failed, unqueued }: QueueRow,
+    position: number,
+  ) {
+    if (editing && rows.length > 1)
+      return (
+        <div className="orderRow" key={plugin}>
+          <span>{position + 1}</span>
+          <strong>{title}</strong>
+          <button
+            aria-label={'上移' + title}
+            disabled={saving || position === 0}
+            onClick={() => move(position, -1)}
+          >
+            <ArrowUp size={17} />
+          </button>
+          <button
+            aria-label={'下移' + title}
+            disabled={saving || position === rows.length - 1}
+            onClick={() => move(position, 1)}
+          >
+            <ArrowDown size={17} />
+          </button>
+        </div>
+      )
+    const current = index?.status?.current
     return (
       <Disclosure
         key={key}
-        title={index?.title ?? '画面文字'}
+        title={title}
         icon={index ? (index.video ? Film : Images) : ScanText}
         color={index ? 'blue' : 'green'}
-        {...queueSummary(info, hold)}
+        status={status}
+        tone={tone}
+        summary={
+          <span className="queueCounts">
+            <span>
+              总数 <b>{total.toLocaleString()}</b>
+            </span>
+            <span>
+              已完成 <b>{complete.toLocaleString()}</b>
+            </span>
+            <span>
+              待处理 <b>{pending.toLocaleString()}</b>
+            </span>
+            <span className={failed ? 'hasFailures' : ''}>
+              失败 <b>{failed.toLocaleString()}</b>
+            </span>
+          </span>
+        }
         expanded={panel === key}
         onToggle={(open) => select(open ? key : undefined)}
       >
+        <Priorities plugin={plugin} ocr={ocr} ai={ai} store={store} />
+        {!!unqueued && (!index || index.status?.configured) && (
+          <p>待处理中有 {unqueued.toLocaleString()} 项尚未入队，可按文件夹加入或一次补齐。</p>
+        )}
         {index && !index.status?.configured ? (
           <p>请在部署时启用本地推理容器，原有索引和队列已保留。</p>
+        ) : !index ? (
+          children
         ) : (
-          body
-        )}
-      </Disclosure>
-    )
-  }
-  return (
-    <section className="tool queueCenter">
-      <div className="queueNote">
-        <p>重启后自动续跑，手动暂停会保留。展开插件可选文件夹、设置自动加入或优先处理。</p>
-        {!!pausedCount && (
-          <button className="soft" disabled={resuming || ai.pending} onClick={resume}>
-            <Play size={15} />
-            {resuming ? '正在恢复…' : '恢复暂停的队列 · ' + pausedCount}
-          </button>
-        )}
-      </div>
-      {pausedCount > 0 && <p className="holdNote">恢复队列不会启动单独暂停的项目。</p>}
-      {hold && (
-        <p className="holdNote" role="status">
-          {hold === 'disk' ? '数据卷空间不足或暂时不可用' : '可用内存不足'}，资源恢复后会自动继续。
-        </p>
-      )}
-      {((pausedCount && resumeError) || ocr.problem || ai.error) && (
-        <p role="alert">{(pausedCount && resumeError) || ocr.problem || ai.error}</p>
-      )}
-      <Priorities ocr={ocr} ai={ai} store={store} />
-      {text && row('text', children)}
-      {indexes.map((index) => {
-        const current = index.status?.current
-        return row(
-          index.video ? 'video' : 'photo',
           <div className="indexTasks">
             <div className="row">
               <p>
@@ -110,11 +195,66 @@ export function TaskCenter({ ocr, ai, store, panel, select, search, plugins, chi
               </button>
             </div>
             <Batch ocr={ocr} store={store} vision={index} />
-          </div>,
-          index,
-        )
-      })}
-      {empty &&
+          </div>
+        )}
+      </Disclosure>
+    )
+  }
+  return (
+    <section className="tool queueCenter">
+      {policy && (
+        <div className="queueNote queuePolicy">
+          <div>
+            <label>
+              <input
+                type="checkbox"
+                role="switch"
+                checked={policy.automatic}
+                disabled={saving}
+                onChange={(e) => update({ action: 'automatic', enabled: e.target.checked })}
+              />
+              扫描时自动入队
+            </label>
+            <p>
+              {policy.automatic
+                ? '扫描所有已绑定文件夹时，新增和替换的文件会自动加入对应的识别队列。'
+                : '新增和替换内容需手动加入，已入队的任务继续处理。'}
+            </p>
+          </div>
+          {!!missing && (
+            <button className="soft" disabled={saving || ai.pending} onClick={fill}>
+              补齐 {missing.toLocaleString()} 项未入队任务
+            </button>
+          )}
+        </div>
+      )}
+      {message && <p role="status">{message}</p>}
+      <div className="queueNote">
+        <p>{rows.length > 1 ? '排在前面的插件优先处理。' : ''}展开插件可为文件夹加急。</p>
+        {rows.length > 1 && policy && (
+          <button className="textBtn" onClick={() => edit(!editing)} disabled={saving}>
+            <ArrowUpDown size={15} />
+            {editing ? '完成排序' : '调整插件顺序'}
+          </button>
+        )}
+        {!!pausedCount && (
+          <button className="soft" disabled={resuming || ai.pending} onClick={resume}>
+            <Play size={15} />
+            {resuming ? '正在恢复…' : '恢复暂停的队列 · ' + pausedCount}
+          </button>
+        )}
+      </div>
+      {pausedCount > 0 && <p className="holdNote">恢复队列不会启动单独暂停的项目。</p>}
+      {hold && (
+        <p className="holdNote" role="status">
+          {hold === 'disk' ? '数据卷空间不足或暂时不可用' : '可用内存不足'}，资源恢复后会自动继续。
+        </p>
+      )}
+      {((pausedCount && resumeError) || ocr.problem || ai.error) && (
+        <p role="alert">{(pausedCount && resumeError) || ocr.problem || ai.error}</p>
+      )}
+      {rows.map(row)}
+      {!rows.length &&
         (ocr.status && ai.status ? (
           <div className="pluginEmpty">
             还没有启用识别插件。

@@ -2,6 +2,8 @@
 
 一个面向个人 NAS 的私有图库。目标是在没有 GPU 和外部服务时也能浏览照片、播放视频。需要时再安装插件，按画面或文字找到视频里的具体时刻，读到能跳回原片的全片总结。
 
+**0.15.0**　[任务中心与同步进度](docs/queue.md)统一展示总数、已完成、待处理和失败。扫描新增内容默认全库入队，可调整插件顺序，为插件里的某个文件夹加急。[从 0.14 升级](docs/nas.md#从-github-拉取和升级)
+
 **0.14.0**　[我的账号、插件和任务中心、资源监控](docs/navigation.md)重新整理。展开插件行即可配置，任务中心能区分手动暂停与等待资源，支持一次恢复多个暂停队列。[从 0.13.x 升级](docs/nas.md#从-github-拉取和升级)
 
 **0.13.1**　注册、修改和重置密码时，最低长度调整为 8 个字符。已有账号可继续使用原密码。[从 0.13.0 升级](docs/nas.md#从-github-拉取和升级)
@@ -14,11 +16,11 @@
 
 [在线演示](https://qqxx6661.github.io/one-pic/) · [目录与回收站](https://qqxx6661.github.io/one-pic/#folders) · [任务中心](https://qqxx6661.github.io/one-pic/#tasks) · [查看截图](docs/preview.md) · [本机视频文字识别](docs/video-ocr.md)
 
-## 在 NAS 上运行 0.14.0
+## 在 NAS 上运行 0.15.0
 
 [威联通 TS-464C 安装与实测](docs/nas.md) · [Docker Compose 配置](compose.yaml)
 
-**公开镜像**　`docker pull ghcr.io/qqxx6661/one-pic:0.14.0`。支持 Linux x86-64，无需登录。已有 NAS 应用请按[更新说明](docs/nas.md#从-github-拉取和升级)替换镜像并重建 One Pic，保留原数据和媒体挂载。0.12 升级后需[创建唯一的超级管理员](docs/access-control.md#已经在用-012-时)。
+**公开镜像**　`docker pull ghcr.io/qqxx6661/one-pic:0.15.0`。支持 Linux x86-64，无需登录。已有 NAS 应用请按[更新说明](docs/nas.md#从-github-拉取和升级)替换镜像并重建 One Pic，保留原数据和媒体挂载。0.12 升级后需[创建唯一的超级管理员](docs/access-control.md#已经在用-012-时)。
 
 **可选的本地 AI**　[启用中英文增强文字识别及照片、视频画面检索](docs/inference.md)。可在「资源监控」查看各插件的 CPU、内存、临时文件和索引大小。基础安装仍可独立运行。增强功能另需 [Compose 扩展配置](compose.ai.yaml)。
 

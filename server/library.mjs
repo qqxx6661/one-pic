@@ -270,8 +270,9 @@ export async function library(
           WHERE cid IS NOT NULL AND (motion IS NOT (SELECT video FROM pairs WHERE photo=media.id)
             OR parent IS NOT (SELECT photo FROM pairs WHERE video=media.id));
           DELETE FROM pairs`)
-      ocr.onScan()
-      vision.onScan()
+      const automatic = registry.priority.policy().automatic && (stats.added > 0 || stats.updated > 0)
+      if (automatic) ocr.onScan()
+      vision.onScan(automatic)
       db.exec('DELETE FROM staging; COMMIT')
       lastScan = stats
     } catch (error) {
@@ -459,6 +460,7 @@ export async function library(
         selected: root.selection.map((f) => f.relative),
         containerPath: options.containerPaths ? root.path : undefined,
       })),
+    queuePolicy: registry.priority.policy,
     priorities: registry.priority.list,
     reorder: (data) => exclusive(() => registry.priority.change(data)),
     visionBatch: (data) => exclusive(() => (data.target === 'video' ? vision.video : vision).batch(data)),

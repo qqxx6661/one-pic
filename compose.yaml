@@ -2,7 +2,7 @@
 # Override ONEPIC_IMAGE to select another build. Fresh installs use /data/setup-code.txt.
 services:
   onepic:
-    image: "${ONEPIC_IMAGE:-ghcr.io/qqxx6661/one-pic:0.14.0}"
+    image: "${ONEPIC_IMAGE:-ghcr.io/qqxx6661/one-pic:0.15.0}"
     user: "${ONEPIC_UID:-1000}:${ONEPIC_GID:-1000}"
     restart: "on-failure:3"
     read_only: true

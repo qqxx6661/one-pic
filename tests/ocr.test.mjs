@@ -60,6 +60,7 @@ test('authenticated, paged, literal OCR search, thumbnail isolation and file rev
       body: JSON.stringify(data),
     })
   const search = async (data) => (await call(query, 'POST', data)).json()
+  assert.equal((await call('/api/v1/priority', 'POST', { action: 'automatic', enabled: false })).status, 200)
   const media = await (await call('/api/media')).json()
   const id = media.find((m) => m.video).id
   const task = base + '/' + id
@@ -127,6 +128,7 @@ test('checkpoints survive restart and pause, discard late frames and invalidate 
   let lib
   const start = async () => {
     lib = await library(options.directory, options.database, controlled)
+    await lib.reorder({ action: 'automatic', enabled: false })
     return (await lib.scan()).find((m) => m.video).id
   }
   const id = await start()
@@ -293,6 +295,7 @@ test('folder batch honors scope, selection tokens, paused jobs, new scans and re
   const start = () => library(directory, database, { ...engine, photos: true })
   let lib = await start()
   t.after(() => lib.close())
+  await lib.reorder({ action: 'automatic', enabled: false })
   const items = await lib.scan()
   const root = lib.folders().folders[0]
   const scope = { mount: root.id, ...(await lib.browse(root.id, { relative: name })).current }
@@ -302,36 +305,36 @@ test('folder batch honors scope, selection tokens, paused jobs, new scans and re
   await assert.rejects(lib.batch({ ...rule, scope: { ...scope, token: '0'.repeat(64) }, action: 'plan' }), {
     status: 409,
   })
-  await assert.rejects(
-    lib.batch({ ...rule, scope: { ...scope, relative: '../' }, action: 'start', auto: true }),
-    { status: 400 },
-  )
-  assert.equal((await lib.batch({ ...rule, action: 'start', auto: true })).added, 2)
+  await assert.rejects(lib.batch({ ...rule, scope: { ...scope, relative: '../' }, action: 'start' }), {
+    status: 400,
+  })
+  assert.equal((await lib.batch({ ...rule, action: 'start' })).added, 2)
   const id = items.find((m) => m.title === 'photo.png').id
   assert.ok(lib.ocr.change(id, 'pause'))
   assert.equal((await lib.batch({ ...rule, action: 'start', auto: false })).added, 0)
   assert.equal(lib.ocr.status([id]).jobs.length, 1)
   assert.deepEqual(lib.ocr.status([]).counts, { paused: 1, queued: 1 })
+  await lib.reorder({ action: 'automatic', enabled: true })
   lib.close()
   lib = await start()
   await writeFile(join(dir, 'more.jpg'), 'extra')
   await writeFile(join(dir, 'other.mp4'), 'extra')
   await lib.scan()
-  assert.deepEqual(lib.ocr.status([]).counts, { paused: 1, queued: 2 })
+  assert.deepEqual(lib.ocr.status([]).counts, { paused: 1, queued: 3 })
   assert.equal(lib.ocr.status([]).jobs.length, 0)
   assert.equal(lib.page({ ocr: 'complete' }).total, 0)
   lib.ocr.suspend(false)
-  await until(() => lib.ocr.status([]).counts.complete === 2)
-  assert.equal(lib.page({ ocr: 'complete' }).total, 2)
-  assert.equal(lib.page({ ocr: 'unfinished' }).total, items.length)
+  await until(() => lib.ocr.status([]).counts.complete === 3)
+  assert.equal(lib.page({ ocr: 'complete' }).total, 3)
+  assert.equal(lib.page({ ocr: 'unfinished' }).total, items.length - 1)
   lib.ocr.change(id, 'delete')
   await lib.scan()
   assert.equal(lib.ocr.status([id]).jobs.length, 0)
-  await lib.batch({ action: 'disableAuto' })
+  await lib.reorder({ action: 'automatic', enabled: false })
   await writeFile(join(dir, 'skip.png'), 'later')
   await lib.scan()
-  assert.deepEqual(lib.ocr.status([]).counts, { complete: 2 })
-  assert.equal((await lib.batch({ action: 'plan', scope: 'all', kind: 'all' })).count, items.length + 1)
+  assert.deepEqual(lib.ocr.status([]).counts, { complete: 3 })
+  assert.equal((await lib.batch({ action: 'plan', scope: 'all', kind: 'all' })).count, items.length)
 })
 
 test('resource and batch routes require authentication and compact status is bounded', async (t) => {
@@ -359,13 +362,17 @@ test('resource and batch routes require authentication and compact status is bou
     password: crypto.randomUUID(),
   })
   cookie = login.headers.get('set-cookie').split(';')[0]
+  assert.equal((await request('v1/priority', { action: 'automatic', enabled: 'true' })).status, 400)
+  assert.equal((await request('v1/priority', { action: 'automatic', enabled: false })).status, 200)
   await request('media')
+  assert.equal((await request(batch, { ...rule, auto: true })).status, 400)
   assert.equal((await request(batch, rule, { origin: 'https://wrong.invalid' })).status, 403)
   assert.equal((await request(batch, { ...rule, kind: 'photo' })).status, 400)
   assert.equal((await request(batch, { ...rule, scope: null })).status, 400)
   assert.equal((await request(status, { ids: Array(257).fill('0'.repeat(64)) })).status, 400)
   assert.equal((await (await request(batch, rule)).json()).added, 1)
   const result = await (await request(status, { ids: [] })).json()
+  assert.equal(result.policy.automatic, false)
   assert.deepEqual(result.jobs, [])
   assert.ok(result.counts.running || result.counts.complete)
   const report = await (await request('v1/resources')).json()

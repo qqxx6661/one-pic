@@ -112,7 +112,7 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
                 if (!lease.yieldIfNeeded()) return work()
               },
               () => lease.heartbeat(done),
-              lease.priority,
+              lease.rank,
             )
         : undefined
       for await (const event of engine.run(
@@ -180,16 +180,8 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
     setEnhanced(value) {
       if (!optional || !installed || !ai || typeof value !== 'boolean') return false
       const next = value ? enhancedId : engine.id
-      db.exec('BEGIN IMMEDIATE')
-      try {
-        db.prepare("UPDATE plugin_installs SET engine=? WHERE plugin='onepic.ocr'").run(next)
-        db.prepare("UPDATE ocr_automatic SET rule=json_set(rule,'$.engine',?) WHERE id=1").run(next)
-        db.exec('COMMIT')
-        enhanced = value
-      } catch (error) {
-        db.exec('ROLLBACK')
-        throw error
-      }
+      db.prepare("UPDATE plugin_installs SET engine=? WHERE plugin='onepic.ocr'").run(next)
+      enhanced = value
       return true
     },
     get enabled() {
@@ -226,7 +218,6 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
         try {
           db.prepare('UPDATE tasks SET priority=0 WHERE plugin=? AND priority>0').run(plugin)
           db.prepare('DELETE FROM plugin_installs WHERE plugin=?').run(plugin)
-          batches.clear()
           if (discard === true) db.exec('DELETE FROM ocr_jobs')
           db.exec('COMMIT')
         } catch (err) {
@@ -265,7 +256,6 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
           ? {
               counts: Object.fromEntries(states.all().map((row) => [row.state, row.n])),
               current: current.get(),
-              automatic: batches.rule(),
             }
           : {}),
         jobs: ids ? watched.all(JSON.stringify(ids)) : list.all(),

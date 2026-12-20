@@ -28,8 +28,9 @@
 | POST /api/v1/plugins/ocr | 用布尔值 suspended 暂停或恢复图库后台识别 |
 | GET /api/v1/resources | 返回 host、container、disk、workers、uptime、startedAt 等，CPU 比例以 1 为 100%，容量单位为字节。只在资源页可见时刷新。workload 含 mode、state、slots、active、peak、waiting 及毫秒单位的 scanMs、previewMs、ocrMs |
 | POST /api/v1/resources | 提交 `{"mode":"auto"}` 自动调节或 `{"mode":"eco"}` 低占用，立即应用于整座图库并持久化。返回更新后的资源报告 |
-| POST /api/v1/ocr/status | 发送 ids 数组，最多 256 个媒体 ID。返回对应 jobs、全库状态计数 counts、当前进度 current、自动加入规则 automatic |
-| POST /api/v1/ocr/batch | 先传 action 为 plan 预估 count。scope 为 all 或含 mount、relative、token 的目录对象，kind 为 all、photo 或 video。start 另传布尔值 auto，返回 added。传 true 替换自动规则，false 仅执行本批。disableAuto 关闭规则 |
+| POST /api/v1/ocr/status | 发送 ids 数组，最多 256 个媒体 ID。返回对应 jobs、全库状态计数 counts、当前进度 current、全局设置 policy 和优先批次 priority（管理员） |
+| POST /api/v1/ocr/batch | 先传 action 为 plan 预估 count。scope 为 all 或含 mount、relative、token 的目录对象，kind 为 all、photo 或 video。start 返回 added。可传 priority 为 true 在本插件内优先处理当前范围。旧版 auto 为 true 或 disableAuto 已停用 |
+| POST /api/v1/priority | 管理员传 `{"action":"automatic","enabled":true}` 设置扫描时自动入队。传 `{"action":"order","order":["onepic.video","onepic.ocr","onepic.vision"]}` 按高到低保存完整顺序，包含未安装插件。传 top 或 normal 及 id 调整插件内的加急批次。刷新 ocr/status 读取 policy |
 | GET /api/v1/ocr | bundled 标记可安装插件，photos 标记照片支持。未启用时 engine 为空。启用后返回采样间隔和任务 |
 | POST /api/v1/ocr/{id} | 识别一张照片或一段视频，或从断点继续。重复启动不创建第二份任务 |
 | POST /api/v1/ocr/{id}/pause | 暂停运行或等待中的任务 |

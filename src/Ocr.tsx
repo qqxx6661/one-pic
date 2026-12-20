@@ -1,3 +1,4 @@
+import type { QueuePolicy } from './queueSummary'
 import type { PriorityBatch, SyncInfo } from './Queue'
 import { useEffect, useState } from 'react'
 import { ScanText, Trash2 } from 'lucide-react'
@@ -28,7 +29,7 @@ type Status = {
   waiting?: boolean
   counts?: Partial<Record<keyof typeof states, number>>
   current?: { id: string; done: number }
-  automatic?: Rule | null
+  policy?: QueuePolicy
   enhanced?: boolean
   bundled?: string
   photos?: boolean
@@ -120,7 +121,8 @@ export function useOcr(enabled: boolean, lock: () => void) {
       })
       if (res.status === 401) return lock()
       if (!res.ok) throw Error()
-      setStatus(await res.json())
+      const data: Status = await res.json()
+      setStatus((prev) => ({ ...data, policy: prev?.policy, sync: prev?.sync, priority: prev?.priority }))
       refresh((n) => n + 1)
       return true
     } catch {
@@ -151,7 +153,8 @@ export function useOcr(enabled: boolean, lock: () => void) {
       })
       if (res.status === 401) return lock()
       if (!res.ok) throw Error()
-      setStatus(await res.json())
+      const data: Status = await res.json()
+      setStatus((prev) => ({ ...data, policy: prev?.policy, sync: prev?.sync, priority: prev?.priority }))
       setProblem('')
       refresh((n) => n + 1)
     } catch {
@@ -161,10 +164,7 @@ export function useOcr(enabled: boolean, lock: () => void) {
     }
   }
   async function batch(
-    data:
-      | ({ action: 'plan' | 'start'; auto?: boolean; upgrade?: boolean; priority?: boolean } & Rule)
-      | (Manage & Rule)
-      | { action: 'disableAuto' },
+    data: ({ action: 'plan' | 'start'; upgrade?: boolean; priority?: boolean } & Rule) | (Manage & Rule),
     signal?: AbortSignal,
   ) {
     if (showcase || !enabled || !status?.engine) throw Error()

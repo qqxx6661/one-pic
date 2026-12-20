@@ -86,7 +86,7 @@ async function fixture(t, service = ai) {
   }
 }
 
-test('automatic additions are opt-in, scoped, persistent, and handle replace, rename and removal independently', async (t) => {
+test('scan defaults to all bound folders, handles replacement, rename, removal and a persistent global opt-out', async (t) => {
   const fx = await fixture(t)
   let { app, scope, dest, folder } = fx
   assert.equal(app.schedule.status().minutes, 0)
@@ -96,13 +96,14 @@ test('automatic additions are opt-in, scoped, persistent, and handle replace, re
   assert.equal(app.schedule.status().next, 900000)
   app.ocr.suspend(true)
   app.vision.configure('pause')
-  await app.batch({ action: 'start', kind: 'photo', auto: true, scope })
-  await app.visionBatch({ action: 'start', auto: true, scope })
+  assert.equal(app.queuePolicy().automatic, true)
+  // Scoped submissions must not narrow the global scan policy.
+  await app.batch({ action: 'start', kind: 'photo', scope })
+  await app.visionBatch({ action: 'start', scope })
   app = await fx.restart()
   assert.equal(app.schedule.status().minutes, 15)
-  assert.deepEqual(app.vision.status().automatic.scope, scope)
   await writeFile(join(dest, 'new.jpg'), 'new')
-  await writeFile(join(folder, 'other.jpg'), 'unselected')
+  await writeFile(join(folder, 'other.jpg'), 'outside the manual batch')
   await writeFile(join(dest, 'a.jpg'), 'changed')
   await fx.run()
   assert.equal(app.schedule.status().state, 'idle')
@@ -110,33 +111,40 @@ test('automatic additions are opt-in, scoped, persistent, and handle replace, re
   assert.ok(snapshot > 0)
   await fx.run()
   assert.equal(app.backgroundRevision(), snapshot)
-  assert.deepEqual(app.ocr.status([]).counts, { queued: 2 })
-  assert.deepEqual(app.vision.status().counts, { queued: 2 })
+  assert.deepEqual(app.ocr.status([]).counts, { queued: 3 })
+  assert.deepEqual(app.vision.status().counts, { queued: 3 })
   assert(app.vision.status().suspended && app.ocr.status().suspended)
   app.ocr.suspend(false)
   app.vision.configure('resume')
-  await until(() => app.vision.status().counts.complete === 2 && app.ocr.status([]).counts.complete === 2)
+  await until(() => app.vision.status().counts.complete === 3 && app.ocr.status([]).counts.complete === 3)
   assert.equal((await app.ocr.search({ query: 'changed' })).hits.length, 1)
   await writeFile(join(dest, 'a.jpg'), 'updated')
   await rename(join(dest, 'new.jpg'), join(dest, 'renamed.jpg'))
   await fx.run()
-  await until(() => app.vision.status().counts.complete === 2 && app.ocr.status([]).counts.complete === 2)
+  await until(() => app.vision.status().counts.complete === 3 && app.ocr.status([]).counts.complete === 3)
   assert.equal((await app.ocr.search({ query: 'updated' })).hits.length, 1)
   assert.equal((await app.ocr.search({ query: 'changed' })).hits.length, 0)
-  assert.equal(app.pluginBytes().vision, 6144)
-  await app.visionBatch({ action: 'disableAuto' })
+  assert.equal(app.pluginBytes().vision, 9216)
+  await app.reorder({ action: 'automatic', enabled: false })
+  app = await fx.restart()
+  assert.equal(app.queuePolicy().automatic, false)
   await rm(join(dest, 'renamed.jpg'))
   await writeFile(join(dest, 'last.jpg'), 'last')
   await fx.run()
-  await until(() => app.ocr.status([]).counts.complete === 2)
-  assert.deepEqual(app.vision.status().counts, { complete: 1 })
+  assert.deepEqual(app.ocr.status([]).counts, { complete: 2 })
+  assert.deepEqual(app.vision.status().counts, { complete: 2 })
   await rename(dest, dest + '-old')
   await mkdir(dest)
   await writeFile(join(dest, 'hidden.jpg'), 'hidden')
   await fx.run()
-  assert.equal(app.ocr.status([]).automatic, null)
-  // The old files moved outside the rule. Never inherit it at the replacement path.
-  assert.deepEqual(app.ocr.status([]).counts, {})
+  await assert.rejects(app.batch({ action: 'start', kind: 'photo', scope }), { status: 409 })
+  assert.equal(app.queuePolicy().automatic, false)
+  await app.reorder({ action: 'automatic', enabled: true })
+  await fx.run()
+  assert.deepEqual(app.ocr.status([]).counts, { complete: 1 })
+  await writeFile(join(dest, 'later.jpg'), 'later')
+  await fx.run()
+  await until(() => app.vision.status().counts.complete === 2 && app.ocr.status([]).counts.complete === 2)
   assert(app.schedule.set(0))
   assert.equal(app.schedule.status().next, null)
 })
@@ -191,7 +199,7 @@ test('low disk space holds indexing and timed scans without blocking display or 
 test('bulk clear and rebuild require confirmation and a current plan, preserve originals and other plugins', async (t) => {
   const { app, scope, dest, run } = await fixture(t)
   app.schedule.set(15)
-  const start = { scope: 'all', kind: 'photo', auto: true, action: 'start' }
+  const start = { scope: 'all', kind: 'photo', action: 'start' }
   await app.batch(start)
   await app.visionBatch(start)
   await until(() => app.vision.status().counts.complete === 2 && app.ocr.status([]).counts.complete === 2)
@@ -234,7 +242,7 @@ test('bulk clear and rebuild require confirmation and a current plan, preserve o
   assert(app.ocr.configure('uninstall', true))
   assert.equal(app.pluginBytes().ocr, 0)
   assert(app.ocr.configure('install'))
-  assert.equal(app.ocr.status([]).automatic, null)
+  assert.equal(app.queuePolicy().automatic, true)
   assert.equal(String(await readFile(join(dest, 'a.jpg'))), 'dog')
 })
 
@@ -280,28 +288,28 @@ test(
   },
 )
 
-test('redeploy resumes interrupted OCR, preserves manual pauses and only queues new media in opted-in scopes', async (t) => {
+test('redeploy resumes interrupted OCR, preserves manual pauses and queues new media across folders', async (t) => {
   const fx = await fixture(t)
   const { app, scope, dest, folder } = fx
   fx.disk.free = 100
   fx.disk.time = 7000
   app.vision.configure('pause')
   await app.visionBatch({ action: 'start', scope: 'all' })
-  await app.batch({ action: 'start', kind: 'photo', scope, auto: true })
+  await app.batch({ action: 'start', kind: 'photo', scope })
   await until(() => app.workload.status().waiting > 0)
   assert.deepEqual(app.ocr.status([]).counts, { running: 1 })
   assert.equal(app.workload.backgroundHold(), 'disk')
   await writeFile(join(dest, 'after.jpg'), 'added')
-  await writeFile(join(folder, 'outside.jpg'), 'ignored')
+  await writeFile(join(folder, 'outside.jpg'), 'added')
   fx.disk.free = 1024
   const reopened = await fx.restart()
   assert.equal(reopened.schedule.status().next, 10000)
   await fx.run()
-  await until(() => reopened.ocr.status([]).counts.complete === 2)
+  await until(() => reopened.ocr.status([]).counts.complete === 3)
   assert.equal(reopened.workload.backgroundHold(), null)
-  assert.deepEqual(reopened.ocr.status([]).automatic.scope, scope)
-  assert.deepEqual(reopened.vision.status().counts, { queued: 2 })
+  assert.ok(reopened.queuePolicy().automatic)
+  assert.deepEqual(reopened.vision.status().counts, { queued: 4 })
   assert.ok(reopened.vision.status().suspended)
   reopened.vision.configure('resume')
-  await until(() => reopened.vision.status().counts.complete === 2)
+  await until(() => reopened.vision.status().counts.complete === 4)
 })
