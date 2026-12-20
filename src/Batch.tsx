@@ -306,10 +306,11 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
             ? '正在提交…'
             : count === 0 && auto
               ? '保存自动规则'
-              : count === 0 && !!plan?.pending
-                ? '已在队列中'
-                : (vision ? '建立索引' : upgrade ? '增强重识别' : suspended ? '批量排队' : '批量开始') +
-                  (count !== undefined ? ' · ' + count + ' 项' : '')}
+              : count === 0
+                ? plan?.pending
+                  ? '已在队列中'
+                  : '没有新项目'
+                : (upgrade ? '增强重识别' : '加入队列') + (count !== undefined ? ' · ' + count + ' 项' : '')}
         </button>
         {!upgrade && plan && (plan.count > 0 || plan.pending > 0) && (
           <button
@@ -323,10 +324,11 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
         {(suspended || !!queued || !!counts?.running) && (
           <button
             className="soft"
+            disabled={pending || vision?.pending}
             onClick={() => (vision ? vision.change(suspended ? 'resume' : 'pause') : ocr.suspend(!suspended))}
           >
             {suspended ? <Play size={15} /> : <Pause size={15} />}
-            {vision ? (suspended ? '继续索引' : '暂停索引') : suspended ? '恢复识别' : '全部暂停'}
+            {suspended ? '恢复此队列' : '暂停此队列'}
           </button>
         )}
         {!!vision && !!counts?.failed && (
@@ -335,8 +337,7 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
           </button>
         )}
         <small>
-          排队 {queued} · 处理中 {counts?.running ?? 0} · 暂停 {counts?.paused ?? 0} · 失败{' '}
-          {counts?.failed ?? 0}
+          排队 {queued} · 已调度 {counts?.running ?? 0}
         </small>
       </div>
       {!upgrade && !!plan?.stored && (
@@ -366,8 +367,7 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
       )}
       {waiting && !suspended && <small role="status">等待本地推理服务，连接后自动继续。</small>}
       <small role="status">
-        {vision?.error ||
-          message ||
+        {message ||
           (vision
             ? vision.status?.online
               ? '只加入尚未建立索引的' + (vision.video ? '视频' : '照片') + '。'

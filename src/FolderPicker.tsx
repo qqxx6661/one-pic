@@ -49,17 +49,6 @@ export function FolderPicker({ store, done }: Props) {
           </section>
         )}
       </div>
-      <section className="mappingExample">
-        <h3>从 NAS 到图库</h3>
-        <p>
-          例如，将 NAS 上的 <code>/share/Photos</code> 只读映射到容器的 <code>/photos</code>
-          ，在上方选中「旅行」后，图库就会读取这个子文件夹中的照片和视频。
-        </p>
-        <p>
-          每个入口对应一个已配置的媒体目录。添加其他映射时，还需要在 <code>ONEPIC_MOUNTS</code>{' '}
-          中登记容器路径并重建服务。One Pic 无法从容器反查 NAS 上的原路径。
-        </p>
-      </section>
     </section>
   )
 }
@@ -70,7 +59,8 @@ function MappingHelp() {
       <summary>找不到 NAS 上的文件夹？</summary>
       <p>
         这里只能浏览 Docker 映射的目录。按默认配置，在 Container Station 将照片的父目录（如
-        /share/Photos）只读映射到 /photos，重建 One Pic 后再打开这里。请勿映射整个 NAS。
+        /share/Photos）只读映射到 /photos，重建 One Pic 后再打开这里。其他映射还需在{' '}
+        <code>ONEPIC_MOUNTS</code> 中登记容器路径。请勿映射整个 NAS。
       </p>
     </details>
   )

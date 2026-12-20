@@ -155,7 +155,7 @@ type Cache = {
   queued: number
 }
 
-export function PreviewSettings() {
+export function PreviewSettings({ refresh }: { refresh: () => void }) {
   const [state, setState] = useState<Cache>()
   const [pending, setPending] = useState(false)
   const [confirm, setConfirm] = useState(false)
@@ -206,6 +206,7 @@ export function PreviewSettings() {
       if (!response.ok) throw Error()
       const data: Cache = await response.json()
       setState(data)
+      refresh()
       setConfirm(false)
       if (action !== 'auto' && action !== 'demand')
         window.dispatchEvent(new CustomEvent('preview-change', { detail: data.paused ? 'pause' : action }))

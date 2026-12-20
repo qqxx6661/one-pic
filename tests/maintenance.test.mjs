@@ -279,3 +279,29 @@ test(
     assert(!app.vision.status().waiting)
   },
 )
+
+test('redeploy resumes interrupted OCR, preserves manual pauses and only queues new media in opted-in scopes', async (t) => {
+  const fx = await fixture(t)
+  const { app, scope, dest, folder } = fx
+  fx.disk.free = 100
+  fx.disk.time = 7000
+  app.vision.configure('pause')
+  await app.visionBatch({ action: 'start', scope: 'all' })
+  await app.batch({ action: 'start', kind: 'photo', scope, auto: true })
+  await until(() => app.workload.status().waiting > 0)
+  assert.deepEqual(app.ocr.status([]).counts, { running: 1 })
+  assert.equal(app.workload.backgroundHold(), 'disk')
+  await writeFile(join(dest, 'after.jpg'), 'added')
+  await writeFile(join(folder, 'outside.jpg'), 'ignored')
+  fx.disk.free = 1024
+  const reopened = await fx.restart()
+  assert.equal(reopened.schedule.status().next, 10000)
+  await fx.run()
+  await until(() => reopened.ocr.status([]).counts.complete === 2)
+  assert.equal(reopened.workload.backgroundHold(), null)
+  assert.deepEqual(reopened.ocr.status([]).automatic.scope, scope)
+  assert.deepEqual(reopened.vision.status().counts, { queued: 2 })
+  assert.ok(reopened.vision.status().suspended)
+  reopened.vision.configure('resume')
+  await until(() => reopened.vision.status().counts.complete === 2)
+})

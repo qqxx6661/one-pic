@@ -2101,10 +2101,7 @@ main {
 .picked svg {flex-shrink:0}
 .picker .scopeWarning, .picker p[role='alert'] {color:#995420; margin-top:10px}
 
-.panel.offlinePlugin,.panel.plannedPlugins {padding-block:20px}
-.offlineTitle {display:flex;align-items:center;gap:12px}
-.offlineTitle small {display:block;margin-top:4px}
-.offlinePlugin > .row {flex-wrap:wrap;gap:16px}
+.panel.plannedPlugins {padding-block:20px}
 .offlinePlugin > p {margin:16px 0 8px}
 .offlinePlugin summary {font-size:13px;color:var(--blue);cursor:pointer}
 .offlinePlugin details p {margin-top:8px}

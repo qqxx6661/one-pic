@@ -1,7 +1,7 @@
 import { version as appVersion } from '../package.json'
 import { useInference, usePictureSearch } from './Inference'
-import { Priorities, SyncStatus, type SyncInfo } from './Queue'
-import { Batch } from './Batch'
+import { SyncStatus, type SyncInfo } from './Queue'
+import { TaskCenter, type TaskPanel } from './TaskCenter'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -28,7 +28,7 @@ import {
   Plus,
   Check,
   ArrowLeft,
-  Monitor,
+  UserRound,
   Puzzle,
   ShieldCheck,
   Film,
@@ -62,17 +62,18 @@ import {
 import { useCollections, LegacyCollections, AlbumSettings } from './Collections'
 import { ActiveFilters, GalleryFilters, type Selection } from './GalleryFilters'
 import { FolderPicker } from './FolderPicker'
-import { Folders, useFolders } from './Folders'
+import { DemoFolders, Trash, useFolders } from './Folders'
 import { Tasks, type TaskFilter } from './Tasks'
 import { useCatalog, DiskAlbum } from './Catalog'
 import { Plugins, StorageNote, Switch } from './Tools'
-import { Poster, PreviewSettings } from './Previews'
+import { Poster } from './Previews'
 import { Viewer } from './Viewer'
 import { useOcr, useTextHits } from './Ocr'
 import { Timeline, localMonths, monthName } from './Timeline'
-import { Resources } from './Resources'
+import { Resources, ScanSchedule } from './Resources'
 import './styles.css'
 import './center.css'
+import './overview.css'
 import { Accounts, AccountGate, MyAccount, type User } from './Accounts'
 
 const nav = [
@@ -90,7 +91,6 @@ const nav = [
 type Page = (typeof nav)[number][0]
 type Sheet = 'settings' | 'import' | 'album' | 'delete' | 'manage' | 'filter' | null
 const disk = !showcase && !!document.querySelector('meta[name="disk"]')
-const hasPreviews = disk && !!document.querySelector('meta[name="disk"][content="previews"]')
 const scope = disk ? 'disk-' : 'demo-'
 const defaultFav = ['s4', 's6', 's11', 's16']
 const demoAlbums = [
@@ -244,6 +244,7 @@ function App({ user }: { user?: User }) {
   const [generation, setGeneration] = useState(0)
   const [mediaCount, setMediaCount] = useState(0)
   const [videoCount, setVideoCount] = useState(0)
+  const [taskPanel, setTaskPanel] = useState<TaskPanel>()
   const [taskFilter, setTaskFilter] = useState<TaskFilter>('全部')
   const [favs, setFavs] = useState<string[]>(() => (disk ? [] : persisted('likes', defaultFav)))
   const [localAlbums, setAlbums] = useState<Album[]>(() => (disk ? [] : persisted('albums', [])))
@@ -423,7 +424,6 @@ function App({ user }: { user?: User }) {
   })
   const demoItems = showDemo ? store.samples(samples) : []
   const hasFolders = store.folders.some((f) => f.mode)
-  const canWrite = store.folders.some((f) => f.mode === 'rw')
   const books: Album[] = [...albums, ...(showDemo ? demoAlbums : [])]
   const current = books.find((x) => (disk ? x.id : x.name) === album)
   useEffect(() => {
@@ -437,7 +437,7 @@ function App({ user }: { user?: User }) {
   }, [current?.id, album])
   const jumpKey = JSON.stringify([page, album, selection, reverse, generation])
   const startMonth = jumped?.key === jumpKey ? jumped.month : undefined
-  const tasks = page === '任务中心' && (import.meta.env.MODE !== 'nas' || !!ocr.status?.engine)
+  const tasks = page === '任务中心' && (!disk || (taskPanel === 'text' && !!ocr.status?.engine))
   const names = page === '智能搜索' && !!q.trim() && (mode === '文件名' || mode === '全部')
   const list = page === '图库' || page === '视频' || page === '收藏' || !!current
   const filter =
@@ -530,12 +530,16 @@ function App({ user }: { user?: User }) {
   useEffect(() => {
     if (catalog.restarted) setFocus(null)
   }, [catalog.restarted])
+  function selectPanel(panel?: TaskPanel) {
+    setTaskPanel(panel)
+    setTaskFilter('全部')
+  }
   function go(next: Page, discover = false) {
     setDrawer(false)
     setJumped(undefined)
     if (disk && (next === '相册' || next === '收藏')) shared.sync()
     setSelection({})
-    if (page !== next) setTaskFilter('全部')
+    if (page !== next) selectPanel()
     setFindPlugin(discover)
     setPage(next)
     if (showcase)
@@ -658,7 +662,7 @@ function App({ user }: { user?: User }) {
       if (await store.remove(focus.item)) {
         setSheet(null)
         setFocus(null)
-        await changed('已移入回收站，可在图库设置中恢复')
+        await changed(showcase ? '已移入回收站，可在图库设置中恢复' : '已移入回收站，可在「图库文件夹」恢复')
       }
       return
     }
@@ -777,13 +781,11 @@ function App({ user }: { user?: User }) {
               <span>导入</span>
             </button>
           )}
-          <button className="avatar" title="图库设置" onClick={() => setSheet('settings')}>
-            {disk ? (
-              <Monitor size={20} />
-            ) : (
+          {!disk && (
+            <button className="avatar" title="图库设置" onClick={() => setSheet('settings')}>
               <img src={samples.find((m) => m.id === 's12')!.poster} alt="图库设置" />
-            )}
-          </button>
+            </button>
+          )}
         </div>
       </header>
       {drawer && <div className="shade" onClick={() => setDrawer(false)} />}
@@ -812,22 +814,22 @@ function App({ user }: { user?: User }) {
             ))}
         </nav>
         <div className="sideFoot">
-          <button className="storage" onClick={() => setSheet('settings')}>
-            <HardDrive size={20} />
+          <button
+            className="storage"
+            title={disk ? '我的账号' : '图库设置'}
+            onClick={() => {
+              setDrawer(false)
+              setSheet('settings')
+            }}
+          >
+            {disk ? <UserRound size={20} /> : <HardDrive size={20} />}
             <div>
               <strong>{disk ? user?.username : showDemo ? '示例图库' : '本机图库'}</strong>
               <small>
-                <i />
-                {showcase
-                  ? '公开演示'
-                  : disk
-                    ? reader
-                      ? '普通用户'
-                      : !hasFolders
-                        ? '添加目录'
-                        : canWrite
-                          ? '管理目录'
-                          : '只读模式'
+                {disk
+                  ? '我的账号 · ' + (reader ? '普通用户' : '超级管理员')
+                  : showcase
+                    ? '公开演示'
                     : '本地模式'}
               </small>
             </div>
@@ -952,7 +954,7 @@ function App({ user }: { user?: User }) {
                 <h2>{page === '收藏' ? '还没有收藏' : album ? '相册里还没有内容' : '这里还是空的'}</h2>
                 <p>
                   {page === '收藏'
-                    ? '点击照片或视频上的爱心即可收藏。'
+                    ? '点击照片或视频上的爱心即可收藏。收藏仅自己可见，不影响相册。'
                     : album
                       ? reader
                         ? '相册中暂无可见内容。'
@@ -1036,6 +1038,13 @@ function App({ user }: { user?: User }) {
                 </button>
               )}
             </div>
+            {disk && (
+              <p className="intro">
+                {reader
+                  ? '只显示你有权查看的相册内容。'
+                  : '同一张照片或同一个视频可以加入多个相册。收藏只对自己可见。'}
+              </p>
+            )}
             {disk && !reader && <LegacyCollections store={shared} compact />}
             <div className="albumGrid">
               {books.map((a) => {
@@ -1212,28 +1221,29 @@ function App({ user }: { user?: User }) {
           </section>
         )}
         {!showcase && disk && !reader && page === '账号管理' && <Accounts store={store} lock={lock} />}
-        {page === '图库文件夹' && disk && (
-          <FolderPicker
-            store={store}
-            done={async (text) => {
-              setSheet(null)
-              setSelection({})
-              go('图库')
-              await changed(text)
-            }}
-          />
+        {page === '图库文件夹' && !showcase && disk && !reader && (
+          <>
+            <FolderPicker
+              store={store}
+              done={async (text) => {
+                setSheet(null)
+                setSelection({})
+                go('图库')
+                await changed(text)
+              }}
+            />
+            <div className="tool folderExtras">
+              <ScanSchedule ocr={ocr} />
+              <Trash store={store} changed={changed} />
+            </div>
+          </>
         )}
-        {disk && !showcase && page === '资源监控' && (
+        {disk && !showcase && !reader && page === '资源监控' && (
           <section className="tool">
             <div className="heading">
               <h1>资源监控</h1>
             </div>
-            <Resources
-              ocr={ocr}
-              hasPreviews={hasPreviews}
-              folders={() => go('图库文件夹')}
-              plugins={() => go('插件中心', true)}
-            />
+            <Resources ocr={ocr} folders={() => go('图库文件夹')} plugins={() => go('插件中心', true)} />
           </section>
         )}
         {page === '插件中心' && (
@@ -1241,7 +1251,10 @@ function App({ user }: { user?: User }) {
             findPlugin={findPlugin}
             ai={ai}
             monitor={() => go('资源监控')}
-            tasks={() => go('任务中心')}
+            tasks={(panel) => {
+              go('任务中心')
+              selectPanel(panel)
+            }}
             items={demoItems}
             ocr={disk ? ocr : undefined}
             flags={flags}
@@ -1258,58 +1271,41 @@ function App({ user }: { user?: User }) {
               <h1>任务中心</h1>
               {!disk && <span className="chip">示例</span>}
             </div>
-            {!showcase && disk && <Priorities ocr={ocr} ai={ai} store={store} />}
-            {hasVision &&
-              [ai.clips, ai].map(
-                (index) =>
-                  index.status?.installed && (
-                    <section className="tool tasks" key={index.title}>
-                      <div className="taskSummary">
-                        <div className="taskIntro">
-                          <div className="symbol blue">
-                            {index.video ? <Film size={24} /> : <Images size={24} />}
-                          </div>
-                          <div>
-                            <h2>{index.title}</h2>
-                            <p>
-                              已索引 {index.status.counts.complete ?? 0}{' '}
-                              {index.video ? '个视频 · 每 5 秒取一帧' : '张照片 · 仅在本地处理'}
-                              {index.status.current?.durationMs
-                                ? ' · 当前视频 ' +
-                                  index.status.current.done +
-                                  ' / ' +
-                                  Math.ceil(index.status.current.durationMs / (index.status.stepMs ?? 5000)) +
-                                  ' 帧'
-                                : ''}
-                            </p>
-                          </div>
-                          <button
-                            className="textBtn"
-                            onClick={() => {
-                              go('智能搜索')
-                              setMode('画面')
-                            }}
-                          >
-                            搜索画面
-                          </button>
-                        </div>
-                        <Batch ocr={ocr} store={store} vision={index} />
-                      </div>
-                    </section>
-                  ),
-              )}
-            <Tasks
-              store={disk ? store : undefined}
-              focused={!!focus}
-              mediaCount={disk ? (ocr.status?.photos ? mediaCount : videoCount) : undefined}
-              onFilter={setTaskFilter}
-              ocr={disk ? ocr : undefined}
-              enabled={flags.ocr && (disk || flags.scenes)}
-              items={taskItems}
-              plugins={() => go('插件中心')}
-              open={(m) => open(m, 0, taskItems)}
-            />
-            {catalog.more}
+            {!showcase && disk && !reader ? (
+              <TaskCenter
+                ocr={ocr}
+                ai={ai}
+                store={store}
+                panel={taskPanel}
+                select={selectPanel}
+                plugins={() => go('插件中心', true)}
+                search={() => {
+                  go('智能搜索')
+                  setMode('画面')
+                }}
+              >
+                <Tasks
+                  store={store}
+                  focused={!!focus}
+                  mediaCount={ocr.status?.photos ? mediaCount : videoCount}
+                  onFilter={setTaskFilter}
+                  ocr={ocr}
+                  enabled
+                  items={taskItems}
+                  plugins={() => go('插件中心')}
+                  open={(m) => open(m, 0, taskItems)}
+                />
+                {catalog.more}
+              </TaskCenter>
+            ) : (
+              <Tasks
+                focused={!!focus}
+                enabled={flags.ocr && flags.scenes}
+                items={taskItems}
+                plugins={() => go('插件中心')}
+                open={(m) => open(m, 0, taskItems)}
+              />
+            )}
           </>
         )}
       </main>
@@ -1341,7 +1337,7 @@ function App({ user }: { user?: User }) {
         <Modal
           title={
             {
-              settings: disk ? '我的账号与设置' : '图库设置',
+              settings: disk ? '我的账号' : '图库设置',
               filter: '筛选图库',
               manage: '管理相册',
               import: '导入到浏览器',
@@ -1388,52 +1384,28 @@ function App({ user }: { user?: User }) {
             </div>
           )}
           {sheet === 'settings' && !showcase && user && <MyAccount user={user} />}
-          {sheet === 'settings' && (showcase || disk) && !reader && (
-            <Folders store={store} changed={changed} openPicker={() => go('图库文件夹')} />
-          )}
-          {sheet === 'settings' && !showcase && (
+          {sheet === 'settings' && showcase && <DemoFolders store={store} changed={changed} />}
+          {sheet === 'settings' && !showcase && !disk && (
             <>
-              {disk && !reader && (
-                <>
-                  <div className="lineRow">
-                    <Albums size={20} />
-                    <div>
-                      <h3>收藏和相册</h3>
-                      <p>保存在私人图库，其他登录设备刷新后可见。整理相册不会改动原件。</p>
-                    </div>
-                  </div>
-                  <LegacyCollections store={shared} />
-                </>
-              )}
-              {hasPreviews && !reader && <PreviewSettings />}
-              {!disk && <StorageNote disk={false} />}
-              {!disk && (
-                <div className="lineRow">
-                  <div>
-                    <h3>显示示例图库</h3>
-                    <p>18 项合成旅行素材与预设分析结果</p>
-                  </div>
-                  <Switch label="显示示例图库" on={showDemo} set={changeDemo} />
+              <div className="lineRow">
+                <div>
+                  <h3>显示示例图库</h3>
+                  <p>18 项合成旅行素材与预设分析结果</p>
                 </div>
-              )}
+                <Switch label="显示示例图库" on={showDemo} set={changeDemo} />
+              </div>
               <div className="lineRow">
                 <ShieldCheck size={20} />
                 <div>
-                  <h3>{disk ? '私人图库' : '仅本机处理'}</h3>
-                  <p>
-                    {hasPreviews
-                      ? '小图单独保存在应用数据目录，不写入原片文件夹。'
-                      : disk
-                        ? '浏览时从图库读取原件。识别任务不会发送到云端。'
-                        : '照片和视频不会发送到其他设备'}
-                  </p>
+                  <h3>仅本机处理</h3>
+                  <p>照片和视频不会发送到其他设备</p>
                 </div>
               </div>
             </>
           )}
           {!showcase && sheet === 'import' && (
             <>
-              <StorageNote disk={false} />
+              <StorageNote />
               <label
                 className="drop"
                 onDragOver={(e) => e.preventDefault()}

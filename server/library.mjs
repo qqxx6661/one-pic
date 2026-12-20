@@ -471,6 +471,7 @@ export async function library(
       stats: lastScan,
       retryAt,
       next: schedule.status().next,
+      minutes: schedule.status().minutes,
     }),
     async manual() {
       if (!preparing && (walking || Date.now() < retryAt)) return false

@@ -1,3 +1,5 @@
+import { Disclosure } from './Disclosure'
+import type { TaskPanel } from './TaskCenter'
 import { useEffect, useState } from 'react'
 import { showcase, type Media } from './library'
 import type { Ocr, Scope, Manage } from './Ocr'
@@ -97,8 +99,10 @@ export function useInference(enabled: boolean, ocr: Ocr) {
           }),
         )
         ocr.refresh()
+        return true
       } catch {
         fail('未能更新插件，请检查本地推理服务。')
+        return false
       } finally {
         busy(false)
       }
@@ -131,54 +135,28 @@ export function useInference(enabled: boolean, ocr: Ocr) {
 export type Inference = ReturnType<typeof useInference>
 
 export type VisionControl = Inference['clips']
-export function VisionPlugin({ ai, tasks }: { ai: VisionControl; tasks: () => void }) {
+export function VisionPlugin({ ai, tasks }: { ai: VisionControl; tasks: (panel: TaskPanel) => void }) {
   const s = ai.status
   const [discard, setDiscard] = useState(false)
+  const state = !s?.configured ? '需配置' : !s.online ? '服务离线' : s.installed ? '服务在线' : '可安装'
   return (
-    <>
-      <article className="panel offlinePlugin">
-        <div className="row">
-          <div className="offlineTitle">
-            <div className="symbol blue">{ai.video ? <Film size={22} /> : <Images size={22} />}</div>
-            <div>
-              <h3>{ai.title}</h3>
-              <small>中英文描述 · {ai.video ? '视频片段' : '照片'}</small>
-            </div>
-          </div>
-          {s?.configured && (
-            <button
-              className={s.installed ? 'soft' : 'primary'}
-              disabled={ai.pending || (!s.online && !s.installed)}
-              onClick={() => {
-                void ai.change(s.installed ? 'uninstall' : 'install', undefined, s.installed && discard)
-                setDiscard(false)
-              }}
-            >
-              {s.installed ? '卸载' : '安装'}
-              {ai.title}
-            </button>
-          )}
-        </div>
+    <Disclosure
+      icon={ai.video ? Film : Images}
+      title={ai.title}
+      summary={ai.video ? '按描述查找视频片段 · 每 5 秒采样' : '用中英文描述搜索照片'}
+      status={state}
+      tone={s?.installed ? (s.online ? 'good' : 'warn') : 'quiet'}
+    >
+      <div className="offlinePlugin">
         <p>
           {ai.video
             ? '每 5 秒抽取一帧，可从搜索结果跳到最匹配的片段。可能漏掉短暂画面。与照片检索共用本地模型，单独排队，可断点续跑。'
             : '在任务中心为照片建立索引，然后到「智能搜索 → 画面」输入“海边的火车”或 “a dog”。'}
         </p>
         {s?.installed && s.configured && (
-          <button className="textBtn" onClick={tasks}>
-            管理索引 · 已完成 {s.counts.complete ?? 0} {ai.video ? '个视频' : '张照片'}
+          <button className="textBtn" onClick={() => tasks(ai.video ? 'video' : 'photo')}>
+            管理索引任务
           </button>
-        )}
-        {s?.installed && (
-          <label className="batchAuto uninstallOption">
-            <input
-              type="checkbox"
-              checked={discard}
-              onChange={(e) => setDiscard(e.target.checked)}
-              disabled={ai.pending}
-            />
-            卸载时清除该插件的全部索引和进度
-          </label>
         )}
         {!s ? (
           <p>正在检查本地推理服务…</p>
@@ -192,9 +170,34 @@ export function VisionPlugin({ ai, tasks }: { ai: VisionControl; tasks: () => vo
         ) : (
           <p>推理服务在线 · 模型按需加载，空闲约 45 秒释放。</p>
         )}
-        {ai.error && <p role="alert">{ai.error}</p>}
-      </article>
-    </>
+        {s?.configured && (
+          <div className="pluginActions">
+            {s?.installed && (
+              <label className="batchAuto uninstallOption">
+                <input
+                  type="checkbox"
+                  checked={discard}
+                  onChange={(e) => setDiscard(e.target.checked)}
+                  disabled={ai.pending}
+                />
+                卸载时清除该插件的全部索引和进度
+              </label>
+            )}
+            <button
+              className={s.installed ? 'soft' : 'primary'}
+              disabled={ai.pending || (!s.online && !s.installed)}
+              onClick={() => {
+                void ai.change(s.installed ? 'uninstall' : 'install', undefined, s.installed && discard)
+                setDiscard(false)
+              }}
+            >
+              {s.installed ? '卸载' : '安装'}
+              {ai.title}
+            </button>
+          </div>
+        )}
+      </div>
+    </Disclosure>
   )
 }
 
@@ -239,7 +242,6 @@ export function EnhancedText({ ai }: { ai: Inference }) {
             : '默认推理上限为 1 核、896 MiB，空闲约 45 秒释放模型。'}
         切换只影响新任务，旧照片可到任务中心重新识别。
       </p>
-      {ai.error && <p role="alert">{ai.error}</p>}
     </section>
   )
 }

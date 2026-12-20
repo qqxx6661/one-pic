@@ -58,14 +58,8 @@ export function Tasks({ store, focused, items, open, plugins, enabled, ocr, medi
   }, [ocr?.watch, focused, items.length, items[0]?.id, filter])
   const running = playing && demo < total && !ocr && ready
   function instructions() {
-    if (ocr?.problem) return ocr.problem
-    if (ocr?.status?.suspended) return '后台识别已暂停。已有结果仍可搜索，恢复后会继续处理。'
-    if (ocr && !ocr.status) return '正在读取进度…'
-    if (import.meta.env.MODE === 'nas' && ocr && !ocr.status?.engine)
-      return ocr.status?.bundled
-        ? '先在插件中心安装「画面文字」，再选择要识别的照片或视频。'
-        : '尚未配置文字识别服务。'
-    if (!ready) return ocr ? '请在插件中心开启画面文字。' : '请在插件中心开启视频分段和画面文字。'
+    if (ocr?.status?.suspended) return '恢复队列后会继续处理，已完成的内容仍可搜索。'
+    if (!ready) return '请在插件中心开启视频分段和画面文字。'
     return ocr
       ? mixed
         ? ocr.status?.enhanced
@@ -89,35 +83,39 @@ export function Tasks({ store, focused, items, open, plugins, enabled, ocr, medi
   return (
     <section className="tool tasks">
       <div className="taskSummary">
-        <div className="taskIntro">
-          <div className="symbol blue">
-            <ScanText size={24} />
+        {ocr ? (
+          <p>{instructions()}</p>
+        ) : (
+          <div className="taskIntro">
+            <div className="symbol blue">
+              <ScanText size={24} />
+            </div>
+            <div>
+              <h2>识别视频文字</h2>
+              <p>{instructions()}</p>
+            </div>
+            {ready && total > 0 && (
+              <button
+                className={running ? 'soft' : 'primary'}
+                onClick={() => {
+                  if (demo >= total) {
+                    setDemo(0)
+                    setFilter('全部')
+                  }
+                  setPlaying(!running)
+                }}
+              >
+                {running ? <Pause size={16} /> : <Play size={16} />}
+                {running ? '暂停' : demo >= total ? '重新演示' : demo > 0 ? '继续处理' : '开始演示'}
+              </button>
+            )}
+            {!ready && (
+              <button className="soft" onClick={plugins}>
+                查看插件
+              </button>
+            )}
           </div>
-          <div>
-            <h2>{mixed ? '识别画面文字' : '识别视频文字'}</h2>
-            <p>{instructions()}</p>
-          </div>
-          {ready && total > 0 && !ocr && (
-            <button
-              className={running ? 'soft' : 'primary'}
-              onClick={() => {
-                if (demo >= total) {
-                  setDemo(0)
-                  setFilter('全部')
-                }
-                setPlaying(!running)
-              }}
-            >
-              {running ? <Pause size={16} /> : <Play size={16} />}
-              {running ? '暂停' : demo >= total ? '重新演示' : demo > 0 ? '继续处理' : '开始演示'}
-            </button>
-          )}
-          {!ready && (!ocr || ocr.status) && (
-            <button className="soft" onClick={plugins}>
-              查看插件
-            </button>
-          )}
-        </div>
+        )}
         {ready && ocr && store && <Batch ocr={ocr} store={store} />}
         {total > 0 && (ready || !!jobs.size) && (
           <>
@@ -131,7 +129,7 @@ export function Tasks({ store, focused, items, open, plugins, enabled, ocr, medi
           </>
         )}
       </div>
-      {import.meta.env.MODE === 'nas' && ocr && !ocr.status?.engine ? null : total === 0 ? (
+      {total === 0 ? (
         <p className="emptyLine">
           {ocr
             ? mixed

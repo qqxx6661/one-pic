@@ -22,6 +22,7 @@ export type Manage = {
 type Status = {
   reader?: boolean
   sync?: SyncInfo
+  hold?: 'memory' | 'disk' | null
   priority?: PriorityBatch[]
   backgroundRevision?: number
   waiting?: boolean
@@ -121,8 +122,10 @@ export function useOcr(enabled: boolean, lock: () => void) {
       if (!res.ok) throw Error()
       setStatus(await res.json())
       refresh((n) => n + 1)
+      return true
     } catch {
       setProblem('操作失败，请重新扫描图库后重试')
+      return false
     }
   }
   function suspend(suspended: boolean) {

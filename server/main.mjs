@@ -449,6 +449,7 @@ export async function createApp({
             ...ocr.status(ids),
             sync: catalog.sync(),
             priority: catalog.priorities(),
+            hold: catalog.workload.backgroundHold(),
             backgroundRevision: catalog.backgroundRevision(),
           })
         }

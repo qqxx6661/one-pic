@@ -151,28 +151,19 @@ export function useFolders(lock: () => void, toast: (text: string) => void) {
   }
 }
 type Props = {
-  openPicker: () => void
   store: ReturnType<typeof useFolders>
   changed: (text: string) => Promise<void>
 }
 
-export function Folders({ store, changed, openPicker }: Props) {
+export function DemoFolders({ store, changed }: Props) {
   const [edit, select] = useState<FolderInfo>()
   const [mode, choose] = useState<Mode>('ro')
   const [confirmed, confirm] = useState(false)
-  const [purge, setPurge] = useState<string>()
-  const [bin, setBin] = useState(false)
   const busy = store.saving
   async function apply() {
     if (edit && (await store.mode(edit, mode))) {
       select(undefined)
       await changed(mode === 'ro' ? '目录已设为只读' : '目录已设为读写')
-    }
-  }
-  async function handle(item: Trashed, action: Action) {
-    if (await store.handle(item, action)) {
-      setPurge(undefined)
-      await changed(action === 'restore' ? '已恢复到原位置' : '已永久删除')
     }
   }
   if (edit)
@@ -229,6 +220,65 @@ export function Folders({ store, changed, openPicker }: Props) {
         </div>
       </section>
     )
+  return (
+    <section className="folderPanel">
+      <div className="row">
+        <h3>图库目录</h3>
+      </div>
+      {store.folders.map((f) => (
+        <button
+          key={f.id}
+          className="folderRow"
+          onClick={() => {
+            select(f)
+            choose(f.mode ?? 'ro')
+            confirm(false)
+          }}
+        >
+          <Folder size={19} />
+          <strong>
+            {f.name}
+            {!!f.selection?.length && (
+              <span className="sourceSummary">
+                {f.selection
+                  .map((c) => (c.relative || '整个目录') + (c.unavailable ? '（不可访问）' : ''))
+                  .join('、')}
+              </span>
+            )}
+          </strong>
+          <small>
+            {f.mode === 'rw' ? (
+              <>
+                <Pencil size={13} />
+                读写
+              </>
+            ) : f.mode === 'ro' ? (
+              <>
+                <LockKeyhole size={13} />
+                只读
+              </>
+            ) : (
+              '添加目录'
+            )}
+          </small>
+          <ChevronRight size={15} />
+        </button>
+      ))}
+      <Trash store={store} changed={changed} />
+    </section>
+  )
+}
+
+export function Trash({ store, changed }: Props) {
+  const [purge, setPurge] = useState<string>()
+  const [bin, setBin] = useState(false)
+  const busy = store.saving
+  async function handle(item: Trashed, action: Action) {
+    if (await store.handle(item, action)) {
+      setPurge(undefined)
+      await changed(action === 'restore' ? '已恢复到原位置' : '已永久删除')
+    }
+  }
   if (bin)
     return (
       <section className="folderPanel">
@@ -287,61 +337,11 @@ export function Folders({ store, changed, openPicker }: Props) {
       </section>
     )
   return (
-    <section className="folderPanel">
-      <div className="row">
-        <h3>图库目录</h3>
-        {!showcase && (
-          <button className="soft" onClick={openPicker}>
-            选择文件夹
-          </button>
-        )}
-      </div>
-      {store.folders.map((f) => (
-        <button
-          key={f.id}
-          className="folderRow"
-          onClick={() => {
-            if (!showcase && !f.mode) return openPicker()
-            select(f)
-            choose(f.mode ?? 'ro')
-            confirm(false)
-          }}
-        >
-          <Folder size={19} />
-          <strong>
-            {f.name}
-            {!!f.selection?.length && (
-              <span className="sourceSummary">
-                {f.selection
-                  .map((c) => (c.relative || '整个目录') + (c.unavailable ? '（不可访问）' : ''))
-                  .join('、')}
-              </span>
-            )}
-          </strong>
-          <small>
-            {f.mode === 'rw' ? (
-              <>
-                <Pencil size={13} />
-                读写
-              </>
-            ) : f.mode === 'ro' ? (
-              <>
-                <LockKeyhole size={13} />
-                只读
-              </>
-            ) : (
-              '添加目录'
-            )}
-          </small>
-          <ChevronRight size={15} />
-        </button>
-      ))}
-      <button className="folderRow" onClick={() => setBin(true)}>
-        <Trash2 size={18} />
-        <strong>回收站</strong>
-        <small>{store.trash.length} 项</small>
-        <ChevronRight size={15} />
-      </button>
-    </section>
+    <button className="folderRow" onClick={() => setBin(true)}>
+      <Trash2 size={18} />
+      <strong>回收站</strong>
+      <small>{store.trash.length} 项</small>
+      <ChevronRight size={15} />
+    </button>
   )
 }

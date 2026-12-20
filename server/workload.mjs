@@ -103,6 +103,7 @@ export function createWorkload(
     timer,
     closed = false
   const pending = []
+  let hold = null
   const last = { preview: -Infinity, ocr: -Infinity }
   sample()
   // One CPU model fits in the companion. Keep it resident for a small batch,
@@ -131,6 +132,7 @@ export function createWorkload(
     clearTimeout(timer)
     if (closed || !pending.length) return
     const target = plan()
+    hold = target.diskLow ? 'disk' : target.state === 'memory' ? 'memory' : null
     const now = clock()
     let wait = 2000
     // A waiting video must still renew its lease under memory pressure.
@@ -258,6 +260,9 @@ export function createWorkload(
     plan,
     run,
     status: () => ({ ...plan(), active, peak, waiting: pending.length }),
+    backgroundHold() {
+      return hold && pending.some(({ kind }) => kind === 'ocr' || grouped(kind)) ? hold : null
+    },
     occupied: () => active >= plan().slots || pending.length > 0,
     set(value) {
       if (!['eco', 'auto', 'full'].includes(value)) return false

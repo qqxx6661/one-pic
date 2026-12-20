@@ -1,0 +1,351 @@
+.storage div {
+  min-width: 0;
+}
+.storage svg {
+  flex: none;
+}
+.storage small {
+  white-space: normal;
+  font-size: 11px;
+}
+.storage strong {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.storage {
+  gap: 9px;
+  padding-inline: 8px;
+}
+@media (min-width: 1025px) {
+  .syncTotals {
+    display: none;
+  }
+}
+.folderExtras {
+  margin-top: 16px;
+}
+.folderExtras .folderRow,
+.folderExtras .folderPanel {
+  padding: 14px 20px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.folderExtras .maintenance p {
+  font-size: 13px;
+  margin-top: 8px;
+}
+
+.fold {
+  background: white;
+  border: 1px solid #dfe5ef;
+  border-radius: 14px;
+  margin: 10px 0;
+}
+.foldHead {
+  display: grid;
+  width: 100%;
+  padding: 13px 18px;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  gap: 14px;
+  text-align: left;
+  align-items: center;
+  border-radius: inherit;
+}
+.foldHead:hover,
+.foldHead[aria-expanded='true'] {
+  background: #f7faff;
+}
+.foldHead[aria-expanded='true'] {
+  border-radius: 14px 14px 0 0;
+}
+.foldHead .symbol {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+}
+.foldSummary {
+  color: #596b84;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.foldArrow {
+  color: #748298;
+  transition: transform 0.15s;
+}
+.foldHead[aria-expanded='true'] .foldArrow {
+  transform: rotate(180deg);
+}
+.badge {
+  justify-self: end;
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  background: #f0f3f8;
+  color: #526178;
+}
+.badge.good {
+  color: #047254;
+  background: #e2f7f0;
+}
+.badge.warn {
+  color: #94531d;
+  background: #fff1df;
+}
+.badge.busy {
+  color: #234fb9;
+  background: #e2edff;
+}
+.foldBody {
+  border-top: 1px solid var(--line);
+  padding: 17px 20px;
+  overflow-wrap: anywhere;
+}
+.foldBody p,
+.queueNote p,
+.holdNote {
+  font-size: 13px;
+  line-height: 1.7;
+}
+.foldBody p:first-child {
+  margin-top: 0;
+}
+.foldBody .row,
+.pluginActions,
+.queueNote,
+.livePolicy {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.pluginActions {
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.pluginActions button {
+  margin-left: auto;
+}
+.pluginActions .uninstallOption {
+  margin: 0;
+}
+.pluginPage h2 {
+  font-size: 15px;
+  color: #46536c;
+  margin: 22px 0 8px;
+}
+.pluginPage .textBtn {
+  margin-top: 12px;
+}
+.pluginPage .previewSettings {
+  margin-bottom: 0;
+}
+.pluginPage .intro {
+  font-size: 13px;
+}
+.queueCenter {
+  max-width: 980px;
+}
+.queueCenter .taskSummary {
+  background: white;
+  margin: 0 0 14px;
+  padding: 0;
+  border: none;
+}
+.queueNote {
+  margin: 16px 0;
+}
+.queueNote button {
+  flex: none;
+}
+.queueCenter .priorityList {
+  margin: 16px 0;
+  padding: 14px 18px;
+}
+.queueCenter .priorityList h2 {
+  margin: 0 0 10px;
+}
+.holdNote {
+  color: #935720;
+  margin-bottom: 12px;
+}
+.queueCenter .batch {
+  margin-top: 12px;
+}
+.queueCenter .batchStart small {
+  font-variant-numeric: tabular-nums;
+}
+.resources .uptime {
+  margin-block: 12px 16px;
+}
+.livePolicy {
+  margin-top: 7px;
+  justify-content: flex-start;
+  gap: 4px 18px;
+  font-size: 13px;
+}
+.livePolicy b {
+  font-size: 16px;
+}
+.meters h3 small {
+  margin-left: auto;
+  font-weight: 400;
+}
+.reading {
+  display: block;
+  margin-top: 12px;
+  font-size: clamp(22px, 2vw, 30px);
+  letter-spacing: -0.5px;
+  font-variant-numeric: tabular-nums;
+}
+.meters .gauge {
+  margin: 12px 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+.meters .gauge progress {
+  height: 7px;
+  appearance: none;
+  background: #edf2f8;
+  border: none;
+  border-radius: 5px;
+  overflow: hidden;
+}
+.gauge progress::-webkit-progress-bar {
+  background: transparent;
+}
+.gauge progress::-webkit-progress-value {
+  background: var(--blue);
+  border-radius: 5px;
+}
+.gauge progress::-moz-progress-bar {
+  background: var(--blue);
+  border-radius: 5px;
+}
+.gauge + .gauge progress::-webkit-progress-value {
+  background: #098e78;
+}
+.gauge + .gauge progress::-moz-progress-bar {
+  background: #098e78;
+}
+.meters section > small {
+  display: block;
+  margin-top: 9px;
+}
+.resources .workMeter {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  font-size: 14px;
+}
+.resources .foldBody > p {
+  margin: 0 0 12px;
+}
+.resources .metricHelp {
+  font-size: 13px;
+  color: #536789;
+  margin: 16px 0;
+}
+.metricHelp summary {
+  cursor: pointer;
+}
+@media (max-width: 900px) {
+  .meters {
+    gap: 9px;
+  }
+  .meters section {
+    padding: 12px;
+  }
+}
+@media (max-width: 760px) {
+  .foldHead {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    gap: 4px 9px;
+    padding: 12px;
+  }
+  .foldHead strong {
+    font-size: 14px;
+  }
+  .foldHead .symbol {
+    width: 30px;
+    height: 30px;
+  }
+  .foldSummary {
+    grid-column: 2/-1;
+    grid-row: 2;
+    font-size: 12px;
+  }
+  .foldHead .badge {
+    grid-column: 3;
+    grid-row: 1;
+    padding-inline: 7px;
+  }
+  .foldHead .foldArrow {
+    grid-column: 4;
+    grid-row: 1;
+  }
+  .foldBody {
+    padding: 14px;
+  }
+  .resources .workMeter {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 720px) {
+  .meters section {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    gap: 6px 15px;
+    padding: 12px 15px;
+  }
+  .meters h3 {
+    font-size: 14px;
+  }
+  .meters h3 small {
+    margin: 0;
+    font-size: 11px;
+  }
+  .meters .reading {
+    font-size: 19px;
+    text-align: right;
+    margin: 0;
+  }
+  .meters .gauge {
+    margin: 0;
+    font-size: 12px;
+  }
+  .meters section > small {
+    grid-column: 1/-1;
+    margin: 0;
+  }
+  .meters .gauge progress {
+    margin-bottom: 1px;
+  }
+}
+@media (max-width: 370px) {
+  .foldHead {
+    gap: 5px;
+  }
+  .foldHead .symbol {
+    height: 26px;
+    width: 26px;
+  }
+  .foldHead strong {
+    font-size: 13px;
+  }
+  .foldSummary {
+    grid-column: 1/-1;
+  }
+  .meters h3 {
+    flex-wrap: wrap;
+    gap: 3px;
+  }
+  .meters h3 small {
+    font-size: 10px;
+  }
+}

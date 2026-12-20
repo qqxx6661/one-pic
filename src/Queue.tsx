@@ -9,6 +9,7 @@ export type SyncInfo = {
   previews?: 'off' | 'paused' | 'idle' | 'demand'
   at: number | null
   serverTime: number
+  minutes: number
   next: number | null
   retryAt: number
   failed: boolean
@@ -109,7 +110,7 @@ export function SyncStatus({
       </button>
       {open && (
         <div className="syncDetails">
-          <strong>{totals}</strong>
+          <strong className="syncTotals">{totals}</strong>
           <p>{state?.at ? '上次同步 ' + stamp(state.at) : '尚未完成同步'}</p>
           {failed ? (
             <p role="alert">请检查图库文件夹及读取权限。</p>
@@ -207,15 +208,13 @@ export function Priorities({
       busy(false)
     }
   }
+  if (!groups.length && !notice) return null
   return (
     <section className="priorityList" aria-label="优先队列">
       <h2>
         <ListOrdered size={19} />
         优先队列{groups.length > 0 && <small>{groups.length} 批</small>}
       </h2>
-      <p>
-        在下方选好插件和文件夹，点「优先处理」即可把新任务和已排队的任务提到最前。只影响这一次，后续自动加入的文件按普通顺序处理。
-      </p>
       {groups.map(({ id, scope, plugin, kind, remaining, active }, index) => {
         const name =
           scope === 'all'
