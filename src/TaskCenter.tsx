@@ -1,16 +1,18 @@
 import { useState, type ReactNode } from 'react'
-import { showcase } from './library'
-import { ArrowUp, ArrowDown, ArrowUpDown, Film, Images, Play, ScanText } from 'lucide-react'
+import { Comparisons, FailureList } from './QueueDetails'
+import { showcase, type Media } from './library'
+import { Copy, ArrowUp, ArrowDown, ArrowUpDown, Film, Images, Play, ScanText } from 'lucide-react'
 import { Batch } from './Batch'
 import { Disclosure } from './Disclosure'
 import type { useFolders } from './Folders'
 import type { Inference } from './Inference'
 import type { Ocr } from './Ocr'
 import { Priorities } from './Queue'
-import { queueRows, type QueueRow, type Plugin } from './queueSummary'
+import { remaining, queueRows, type QueueRow, type Plugin } from './queueSummary'
 
-export type TaskPanel = 'text' | 'photo' | 'video'
+export type TaskPanel = 'text' | 'photo' | 'video' | 'duplicates'
 type Props = {
+  open: (item: Media, items: Media[]) => void
   photos: number
   videos: number
   ocr: Ocr
@@ -24,6 +26,7 @@ type Props = {
 }
 
 export function TaskCenter({
+  open,
   photos,
   videos,
   ocr,
@@ -37,7 +40,7 @@ export function TaskCenter({
 }: Props) {
   const [resuming, busy] = useState(false)
   const [resumeError, report] = useState('')
-  const indexes = [ai, ai.clips].filter((control) => control.status?.installed)
+  const indexes = [ai, ai.clips, ai.duplicates].filter((control) => control.status?.installed)
   const text = !!ocr.status?.engine
   const paused = indexes.filter((control) => control.status?.configured && control.status.suspended)
   const resumeText = text && ocr.status?.suspended
@@ -117,7 +120,7 @@ export function TaskCenter({
     }
   }
   function row(
-    { key, plugin, title, index, status, tone, total, complete, pending, failed, unqueued }: QueueRow,
+    { key, plugin, title, index, status, tone, total, complete, pending, failed, unqueued, pace }: QueueRow,
     position: number,
   ) {
     if (editing && rows.length > 1)
@@ -146,35 +149,65 @@ export function TaskCenter({
       <Disclosure
         key={key}
         title={title}
-        icon={index ? (index.video ? Film : Images) : ScanText}
+        icon={index?.duplicate ? Copy : index ? (index.video ? Film : Images) : ScanText}
         color={index ? 'blue' : 'green'}
         status={status}
         tone={tone}
         summary={
-          <span className="queueCounts">
-            <span>
-              总数 <b>{total.toLocaleString()}</b>
+          <>
+            <span className="queueCounts">
+              <span>
+                总数 <b>{total.toLocaleString()}</b>
+              </span>
+              <span>
+                已完成 <b>{complete.toLocaleString()}</b>
+              </span>
+              <span>
+                待处理 <b>{pending.toLocaleString()}</b>
+              </span>
+              <span className={failed ? 'hasFailures' : ''}>
+                失败 <b>{failed.toLocaleString()}</b>
+              </span>
             </span>
-            <span>
-              已完成 <b>{complete.toLocaleString()}</b>
-            </span>
-            <span>
-              待处理 <b>{pending.toLocaleString()}</b>
-            </span>
-            <span className={failed ? 'hasFailures' : ''}>
-              失败 <b>{failed.toLocaleString()}</b>
-            </span>
-          </span>
+            {tone === 'busy' && (
+              <span className="queueSpeed">
+                {pace
+                  ? pace.hourly.toLocaleString() + ' 项/小时 · 已入队任务预计还需 ' + remaining(pace.seconds)
+                  : '正在估算处理速度…'}
+              </span>
+            )}
+          </>
         }
         expanded={panel === key}
         onToggle={(open) => select(open ? key : undefined)}
       >
+        {tone === 'busy' && (
+          <p>
+            {pace
+              ? '按最近完成的 ' + pace.samples + ' 项估算，视频长度和其他插件的负载会影响结果。'
+              : '完成两项后估算排队和处理中的任务用时。'}
+          </p>
+        )}
+        {!!failed && (
+          <FailureList
+            plugin={plugin}
+            count={failed}
+            ai={ai}
+            ocr={ocr}
+            disabled={!!index && !index.status?.configured}
+          />
+        )}
         <Priorities plugin={plugin} ocr={ocr} ai={ai} store={store} />
         {!!unqueued && (!index || index.status?.configured) && (
           <p>待处理中有 {unqueued.toLocaleString()} 项尚未入队，可按文件夹加入或一次补齐。</p>
         )}
         {index && !index.status?.configured ? (
           <p>请在部署时启用本地推理容器，原有索引和队列已保留。</p>
+        ) : index?.duplicate ? (
+          <div className="indexTasks">
+            <Comparisons ocr={ocr} open={open} complete={complete} active={tone === 'busy'} />
+            <Batch ocr={ocr} store={store} vision={index} />
+          </div>
         ) : !index ? (
           children
         ) : (
@@ -257,7 +290,7 @@ export function TaskCenter({
       {!rows.length &&
         (ocr.status && ai.status ? (
           <div className="pluginEmpty">
-            还没有启用识别插件。
+            还没有启用后台任务插件。
             <button className="textBtn" onClick={plugins}>
               选择插件
             </button>

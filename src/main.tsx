@@ -1272,6 +1272,7 @@ function App({ user }: { user?: User }) {
             </div>
             {!showcase && disk && !reader ? (
               <TaskCenter
+                open={(item, items) => open(item, 0, items)}
                 photos={mediaCount - videoCount}
                 videos={videoCount}
                 ocr={ocr}

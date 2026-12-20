@@ -475,3 +475,141 @@
     gap: 6px;
   }
 }
+.queueSpeed {
+  display: block;
+  margin-top: 5px;
+  color: #4168a0;
+  font-size: 12px;
+}
+.queueCenter .failureList,
+.queueCenter .comparePhotos {
+  padding: 16px;
+  background: #f6f8fc;
+  margin: 0 0 16px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+.queueCenter .failureList {
+  background: #fff8f1;
+}
+.failureList > .row > strong {
+  color: #964615;
+}
+.failureItem {
+  margin: 10px 0;
+  display: flex;
+  align-items: center;
+  padding-top: 10px;
+  gap: 10px;
+  justify-content: space-between;
+  border-top: 1px solid #efe2d3;
+}
+.failureItem div {
+  min-width: 0;
+}
+.failureItem strong {
+  font-size: 13px;
+}
+.failureItem .soft {
+  flex: none;
+  background: white;
+}
+.failureItem p {
+  margin: 3px 0;
+}
+.compareTabs,
+.comparePager {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.compareTabs {
+  background: #e8edf6;
+  border-radius: 10px;
+  padding: 3px;
+}
+.compareTabs button {
+  font-weight: 600;
+  font-size: 13px;
+  padding: 7px 12px;
+  color: #586881;
+  border-radius: 8px;
+}
+.compareTabs button[aria-pressed='true'] {
+  background: white;
+  color: #2454c5;
+  box-shadow: 0 1px 3px #17294914;
+}
+.comparePager {
+  gap: 12px;
+}
+.comparePhotos .comparisonEmpty {
+  margin-bottom: 0;
+  color: #354a6b;
+}
+.comparePhotos .textBtn:disabled,
+.failureList .textBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.comparisonGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(182px, 100%), 1fr));
+  gap: 14px;
+  margin: 12px 0 0;
+}
+.comparisonGrid button {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  text-align: left;
+  font-size: 13px;
+  border-radius: 10px;
+}
+.comparisonGrid button:hover {
+  color: var(--blue);
+}
+.comparisonGrid button > span {
+  display: grid;
+  place-items: center;
+  height: clamp(125px, 19vw, 232px);
+  background: #e7edf6;
+  border-radius: 10px;
+  position: relative;
+  margin-bottom: 4px;
+  overflow: hidden;
+}
+.comparisonGrid button img {
+  display: block;
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.comparisonGrid small {
+  color: #516681;
+  font-size: 12px;
+  line-height: 1.45;
+}
+@media (max-width: 760px) {
+  .queueSpeed {
+    text-align: center;
+    margin-top: 9px;
+  }
+  .queueCenter .failureList,
+  .queueCenter .comparePhotos {
+    padding: 12px;
+  }
+  .comparisonGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .comparisonGrid button > span {
+    height: clamp(96px, 28vw, 180px);
+  }
+  .compareTabs button {
+    padding: 7px 8px;
+  }
+}

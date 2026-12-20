@@ -30,7 +30,10 @@
 | POST /api/v1/resources | 提交 `{"mode":"auto"}` 自动调节或 `{"mode":"eco"}` 低占用，立即应用于整座图库并持久化。返回更新后的资源报告 |
 | POST /api/v1/ocr/status | 发送 ids 数组，最多 256 个媒体 ID。返回对应 jobs、全库状态计数 counts、当前进度 current、全局设置 policy 和优先批次 priority（管理员） |
 | POST /api/v1/ocr/batch | 先传 action 为 plan 预估 count。scope 为 all 或含 mount、relative、token 的目录对象，kind 为 all、photo 或 video。start 返回 added。可传 priority 为 true 在本插件内优先处理当前范围。旧版 auto 为 true 或 disableAuto 已停用 |
-| POST /api/v1/priority | 管理员传 `{"action":"automatic","enabled":true}` 设置扫描时自动入队。传 `{"action":"order","order":["onepic.video","onepic.ocr","onepic.vision"]}` 按高到低保存完整顺序，包含未安装插件。传 top 或 normal 及 id 调整插件内的加急批次。刷新 ocr/status 读取 policy |
+| POST /api/v1/priority | 管理员传 `{"action":"automatic","enabled":true}` 设置扫描时自动入队。传 `{"action":"order","order":["onepic.video","onepic.ocr","onepic.vision","onepic.duplicates"]}` 按高到低保存完整顺序，包含未安装插件。传 top 或 normal 及 id 调整插件内的加急批次。刷新 ocr/status 读取 policy |
+| POST /api/v1/tasks/failures | 管理员传 plugin 和 action。list 支持 offset，每页 10 条，返回 items 与 more。retry 还需文件 id，retryAll 重试该插件全部失败项 |
+| POST /api/v1/duplicates/batch | 管理员按照片范围 plan、start、clear 或 rebuild。通过 /api/v1/inference 的 target 为 duplicates 管理安装和暂停，无需推理服务 |
+| POST /api/v1/duplicates/groups | 管理员传 kind 为 exact 或 similar，page 是从 0 开始的组号，offset 为组内偏移，每页最多 8 张 |
 | GET /api/v1/ocr | bundled 标记可安装插件，photos 标记照片支持。未启用时 engine 为空。启用后返回采样间隔和任务 |
 | POST /api/v1/ocr/{id} | 识别一张照片或一段视频，或从断点继续。重复启动不创建第二份任务 |
 | POST /api/v1/ocr/{id}/pause | 暂停运行或等待中的任务 |

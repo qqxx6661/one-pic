@@ -178,6 +178,21 @@ export async function createApp({
     const valid = () => session.valid() && (!scope || scope.unchanged())
     if (path.startsWith('/api/v1/')) {
       const { ocr, previews } = catalog
+      if (path === '/api/v1/tasks/failures') {
+        if (req.method !== 'POST') return send(405)
+        if (req.headers['content-type'] !== 'application/json') return send(415)
+        const { data, error } = await readJson(req)
+        if (error || !data) return send(error || 400)
+        await catalog.prepare(true)
+        if (!valid()) return send(401)
+        try {
+          const result = await catalog.failures(data)
+          if (!valid()) return send(401)
+          return json(result)
+        } catch (err) {
+          return send(err.status || 409)
+        }
+      }
       if (path === '/api/v1/priority') {
         if (req.method !== 'POST') return send(405)
         if (req.headers['content-type'] !== 'application/json') return send(415)
@@ -231,10 +246,13 @@ export async function createApp({
           schedule: catalog.schedule.status(),
           pluginBytes: catalog.pluginBytes(),
           vision: ai ? catalog.vision.status() : undefined,
+          duplicates: catalog.duplicates.status(),
           videoVision: ai ? catalog.vision.video.status() : undefined,
         })
       }
       if (
+        path === '/api/v1/duplicates/groups' ||
+        path === '/api/v1/duplicates/batch' ||
         path === '/api/v1/inference' ||
         path === '/api/v1/search/vision' ||
         path === '/api/v1/vision/batch'
@@ -246,6 +264,7 @@ export async function createApp({
           enhanced: ocr.enhanced,
           ...vision.status(),
           video: vision.video.status(),
+          duplicates: catalog.duplicates.status(),
         })
         if (read && path === '/api/v1/inference') {
           const info = await state()
@@ -259,15 +278,25 @@ export async function createApp({
             video: visible(info.video),
           })
         }
-        if (!ai) return send(409)
         if (req.method !== 'POST') return send(405)
         if (req.headers['content-type'] !== 'application/json') return send(415)
         const { data, error } = await readJson(req, 32 * 1024)
         if (error || !data || typeof data !== 'object') return send(error || 400)
-        if (data.target !== undefined && !['photo', 'video'].includes(data.target)) return send(400)
+        if (data.target !== undefined && !['photo', 'video', 'duplicates'].includes(data.target))
+          return send(400)
         await catalog.prepare(true)
         if (!valid()) return send(401)
         try {
+          if (path === '/api/v1/duplicates/groups') return json(catalog.duplicateGroups(data))
+          if (path === '/api/v1/duplicates/batch') return json(await catalog.duplicateBatch(data))
+          if (path === '/api/v1/inference' && data.target === 'duplicates') {
+            if (data.discard !== undefined && typeof data.discard !== 'boolean') return send(400)
+            if (data.discard && (data.action !== 'uninstall' || data.confirm !== 'discard')) return send(400)
+            if (!catalog.duplicates.configure(data.action, data.discard)) return send(400)
+            return json(await state())
+          }
+          if (!ai) return send(409)
+          if (data.target === 'duplicates') return send(400)
           if (path === '/api/v1/search/vision') {
             const stop = new AbortController()
             res.once('close', () => stop.abort())

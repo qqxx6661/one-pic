@@ -1,4 +1,4 @@
-const plugins = ['onepic.ocr', 'onepic.vision', 'onepic.video']
+const plugins = ['onepic.ocr', 'onepic.vision', 'onepic.video', 'onepic.duplicates']
 
 // One policy for the NAS, independent of installed plugins and their pause flags.
 // This SQLite connection is the sole writer. Reads in the scheduler stay in memory.
@@ -8,6 +8,8 @@ function queuePolicy(db) {
   const saved = db.prepare('SELECT * FROM queue_policy WHERE id=1').get()
   let automatic = saved ? !!saved.automatic : true
   let order = saved ? JSON.parse(saved.ordering) : plugins
+  // Preserve 0.15 order. Newly available plugins start below existing queues.
+  order = [...order.filter((id) => plugins.includes(id)), ...plugins.filter((id) => !order.includes(id))]
   const write = db.prepare('INSERT OR REPLACE INTO queue_policy VALUES(1,?,?)')
   return {
     get: () => ({ automatic, order: [...order] }),

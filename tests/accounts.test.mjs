@@ -248,6 +248,9 @@ test('directory grants restrict search, albums, private favorites, previews and 
   for (const path of [
     'users',
     'v1/priority',
+    'v1/tasks/failures',
+    'v1/duplicates/groups',
+    'v1/duplicates/batch',
     'v1/ocr/batch',
     'v1/inference',
     'v1/media/' + inside.id + '/trash',

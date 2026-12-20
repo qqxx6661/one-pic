@@ -218,7 +218,10 @@ function OfflinePlugins(props: OfflineProps) {
   const ocrOn = !!ocr.status?.engine
   const visionOn = ai.status?.installed
   const videoOn = ai.clips.status?.installed
-  const total = [state?.thumbnails, state?.trends, ocrOn, visionOn, videoOn].filter((v) => v !== undefined)
+  const duplicateOn = ai.duplicates.status?.installed
+  const total = [state?.thumbnails, state?.trends, ocrOn, visionOn, videoOn, duplicateOn].filter(
+    (v) => v !== undefined,
+  )
   const count = total.filter(Boolean).length
   function utility(key: keyof Utilities) {
     const thumb = key === 'thumbnails'
@@ -323,6 +326,12 @@ function OfflinePlugins(props: OfflineProps) {
           {ocrOn === installed && <TextPlugin {...props} />}
           {ai.status && visionOn === installed && <VisionPlugin ai={ai} tasks={tasks} />}
           {ai.clips.status && videoOn === installed && <VisionPlugin ai={ai.clips} tasks={tasks} />}
+          {duplicateOn === installed && (
+            <>
+              <h2>照片整理</h2>
+              <VisionPlugin ai={ai.duplicates} tasks={tasks} />
+            </>
+          )}
           {state?.trends === installed && (
             <>
               <h2>监控</h2>

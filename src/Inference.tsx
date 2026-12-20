@@ -3,17 +3,25 @@ import type { TaskPanel } from './TaskCenter'
 import { useEffect, useState } from 'react'
 import { showcase, type Media } from './library'
 import type { Ocr, Scope, Manage } from './Ocr'
-import { Images, Film } from 'lucide-react'
+import type { Pace } from './queueSummary'
+import { Images, Film, Copy } from 'lucide-react'
 
 type IndexStatus = {
   stepMs?: number
+  pace?: Pace
   current?: { done: number; durationMs?: number }
   installed: boolean
   suspended: boolean
   waiting?: boolean
   counts: Partial<Record<'queued' | 'running' | 'complete' | 'failed' | 'paused', number>>
 }
-type State = IndexStatus & { configured: boolean; online: boolean; enhanced: boolean; video: IndexStatus }
+type State = IndexStatus & {
+  configured: boolean
+  online: boolean
+  enhanced: boolean
+  video: IndexStatus
+  duplicates?: IndexStatus
+}
 type Action = 'install' | 'uninstall' | 'pause' | 'resume' | 'retry' | 'enhanced'
 
 export function useInference(enabled: boolean, ocr: Ocr) {
@@ -39,13 +47,15 @@ export function useInference(enabled: boolean, ocr: Ocr) {
         const data: State = await r.json()
         if (signal.aborted) return
         set(data)
-        if (data.configured)
+        if (data.configured || data.duplicates)
           timer = window.setTimeout(
             poll,
             data.counts.running ||
               data.counts.queued ||
               data.video?.counts.running ||
-              data.video?.counts.queued
+              data.video?.counts.queued ||
+              data.duplicates?.counts.queued ||
+              data.duplicates?.counts.running
               ? 2500
               : 10000,
           )
@@ -71,9 +81,9 @@ export function useInference(enabled: boolean, ocr: Ocr) {
     if (!r.ok) throw Error()
     return r.json()
   }
-  function controls(video: boolean) {
-    const target = video ? 'video' : 'photo'
-    const title = video ? '视频画面检索' : '照片画面检索'
+  function controls(video: boolean, duplicate = false) {
+    const target = duplicate ? 'duplicates' : video ? 'video' : 'photo'
+    const title = duplicate ? '重复与相似照片' : video ? '视频画面检索' : '照片画面检索'
     async function change(action: Action, value?: boolean, discard = false) {
       if (pending || !enabled) return
       if (
@@ -100,7 +110,7 @@ export function useInference(enabled: boolean, ocr: Ocr) {
         ocr.refresh()
         return true
       } catch {
-        fail('未能更新插件，请检查本地推理服务。')
+        fail(duplicate ? '未能更新查重插件，请稍后重试。' : '未能更新插件，请检查本地推理服务。')
         return false
       } finally {
         busy(false)
@@ -110,7 +120,7 @@ export function useInference(enabled: boolean, ocr: Ocr) {
       data: { action: 'plan' | 'start'; scope: Scope; priority?: boolean } | (Manage & { scope: Scope }),
       signal?: AbortSignal,
     ) {
-      const result = await post('vision/batch', { ...data, target }, signal)
+      const result = await post(duplicate ? 'duplicates/batch' : 'vision/batch', { ...data, target }, signal)
       if (data.action !== 'plan') {
         refresh((n) => n + 1)
         ocr.refresh()
@@ -118,7 +128,17 @@ export function useInference(enabled: boolean, ocr: Ocr) {
       return result
     }
     return {
-      status: video ? status?.video && { ...status, ...status.video } : status,
+      status: duplicate
+        ? status?.duplicates && { ...status.duplicates, configured: true, online: true, enhanced: false }
+        : video
+          ? status?.video && {
+              ...status.video,
+              configured: status.configured,
+              online: status.online,
+              enhanced: status.enhanced,
+            }
+          : status,
+      duplicate,
       video,
       title,
       pending,
@@ -127,7 +147,12 @@ export function useInference(enabled: boolean, ocr: Ocr) {
       batch,
     }
   }
-  return { ...controls(false), clips: controls(true) }
+  return {
+    ...controls(false),
+    clips: controls(true),
+    duplicates: controls(false, true),
+    refresh: () => refresh((n) => n + 1),
+  }
 }
 export type Inference = ReturnType<typeof useInference>
 
@@ -135,27 +160,50 @@ export type VisionControl = Inference['clips']
 export function VisionPlugin({ ai, tasks }: { ai: VisionControl; tasks: (panel: TaskPanel) => void }) {
   const s = ai.status
   const [discard, setDiscard] = useState(false)
-  const state = !s?.configured ? '需配置' : !s.online ? '服务离线' : s.installed ? '服务在线' : '可安装'
+  const state = ai.duplicate
+    ? s?.installed
+      ? '已安装'
+      : '可安装'
+    : !s?.configured
+      ? '需配置'
+      : !s.online
+        ? '服务离线'
+        : s.installed
+          ? '服务在线'
+          : '可安装'
   return (
     <Disclosure
-      icon={ai.video ? Film : Images}
+      icon={ai.duplicate ? Copy : ai.video ? Film : Images}
       title={ai.title}
-      summary={ai.video ? '按描述查找视频片段 · 每 5 秒采样' : '用中英文描述搜索照片'}
+      summary={
+        ai.duplicate
+          ? '按文件内容和画面比对 · 仅在本机处理'
+          : ai.video
+            ? '按描述查找视频片段 · 每 5 秒采样'
+            : '用中英文描述搜索照片'
+      }
       status={state}
       tone={s?.installed ? (s.online ? 'good' : 'warn') : 'quiet'}
     >
       <div className="offlinePlugin">
         <p>
-          {ai.video
-            ? '每 5 秒抽取一帧，可从搜索结果跳到最匹配的片段。可能漏掉短暂画面。与照片检索共用本地模型，单独排队，可断点续跑。'
-            : '在任务中心为照片建立索引，然后到「智能搜索 → 画面」输入“海边的火车”或 “a dog”。'}
+          {ai.duplicate
+            ? '在本机读取照片，计算文件指纹和画面特征。打开任务中心加入已有照片、查看分组和比较原片。不会自动删除或修改文件。'
+            : ai.video
+              ? '每 5 秒抽取一帧，可从搜索结果跳到最匹配的片段。可能漏掉短暂画面。与照片检索共用本地模型，单独排队，可断点续跑。'
+              : '在任务中心为照片建立索引，然后到「智能搜索 → 画面」输入“海边的火车”或 “a dog”。'}
         </p>
         {s?.installed && s.configured && (
-          <button className="textBtn" onClick={() => tasks(ai.video ? 'video' : 'photo')}>
-            管理索引任务
+          <button
+            className="textBtn"
+            onClick={() => tasks(ai.duplicate ? 'duplicates' : ai.video ? 'video' : 'photo')}
+          >
+            {ai.duplicate ? '查看查重结果和任务' : '管理索引任务'}
           </button>
         )}
-        {!s ? (
+        {ai.duplicate ? (
+          <p>无需推理容器。首次比对需要顺序读取原片，可按文件夹分批加入。</p>
+        ) : !s ? (
           <p>正在检查本地推理服务…</p>
         ) : !s.configured ? (
           <p>

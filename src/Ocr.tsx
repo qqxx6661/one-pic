@@ -1,4 +1,4 @@
-import type { QueuePolicy } from './queueSummary'
+import type { QueuePolicy, Pace } from './queueSummary'
 import type { PriorityBatch, SyncInfo } from './Queue'
 import { useEffect, useState } from 'react'
 import { ScanText, Trash2 } from 'lucide-react'
@@ -30,6 +30,7 @@ type Status = {
   counts?: Partial<Record<keyof typeof states, number>>
   current?: { id: string; done: number }
   policy?: QueuePolicy
+  pace?: Pace
   enhanced?: boolean
   bundled?: string
   photos?: boolean

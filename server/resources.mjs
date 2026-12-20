@@ -156,6 +156,9 @@ export function trackWorker(child, kind) {
     group = undefined
   })
 }
+function workersStarted(kind) {
+  return workers.has(kind)
+}
 function snapshot(kind) {
   const meter = workers.get(kind)
   if (!meter) return { startedAt: null, cpuMs: null, busyMs: 0, running: false, rss: null }
@@ -241,7 +244,8 @@ export function resourceReport(database, sample = loadSampler(), ai) {
       peakRss: Math.max(local.peakRss ?? 0, meter.peakRss ?? 0) || null,
       busyMs: local.busyMs + (meter.busyMs ?? 0),
       cpuMs: local.cpuMs === null && !meter.startedAt ? null : (local.cpuMs ?? 0) + (meter.cpuMs ?? 0),
-      tempBytes: ai && !remote && kind !== 'previews' ? null : (meter.tempBytes ?? 0),
+      tempBytes:
+        ai && !remote && kind !== 'previews' && kind !== 'duplicates' ? null : (meter.tempBytes ?? 0),
       tempFiles: meter.tempFiles ?? 0,
       localRss: local.rss,
       modelCalls: meter.calls,
@@ -259,7 +263,11 @@ export function resourceReport(database, sample = loadSampler(), ai) {
       const disk = await diskUsage(database)
       const remote = await ai?.status()
       const workers = { previews: combine('previews'), ocr: combine('ocr', remote?.enhanced) }
-      if (ai) workers.vision = combine('vision', remote?.vision)
+      if (ai) {
+        workers.vision = combine('vision', remote?.vision)
+        workers.video = combine('video', remote?.video)
+      }
+      if (workersStarted('duplicates')) workers.duplicates = combine('duplicates')
       const databaseBytes = persistent ? size(database) : null
       const journalBytes = persistent
         ? size(database + '-wal') + size(database + '-shm') + size(database + '-journal')
@@ -269,6 +277,7 @@ export function resourceReport(database, sample = loadSampler(), ai) {
         journalBytes,
         ...sample(),
         aiOnline: !!remote,
+        splitVideo: !!remote?.video,
         processRss:
           process.memoryUsage.rss() + Object.values(workers).reduce((n, w) => n + (w.localRss ?? 0), 0),
         startedAt: Date.now() - Math.round(process.uptime() * 1000),

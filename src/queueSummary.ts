@@ -4,8 +4,15 @@ import type { Inference, VisionControl } from './Inference'
 type TextStatus = NonNullable<Ocr['status']>
 type IndexStatus = NonNullable<VisionControl['status']>
 type Tone = 'warn' | 'busy' | 'good' | 'quiet'
-const plugins = ['onepic.ocr', 'onepic.vision', 'onepic.video'] as const
+const plugins = ['onepic.ocr', 'onepic.vision', 'onepic.video', 'onepic.duplicates'] as const
 export type Plugin = (typeof plugins)[number]
+export type Pace = { hourly: number; seconds: number; samples: number }
+export function remaining(seconds: number) {
+  if (seconds < 60) return '不到 1 分钟'
+  if (seconds < 3600) return Math.ceil(seconds / 60) + ' 分钟'
+  if (seconds < 86400) return (seconds / 3600).toFixed(1) + ' 小时'
+  return (seconds / 86400).toFixed(1) + ' 天'
+}
 export type QueuePolicy = { automatic: boolean; order: Plugin[] }
 
 export function queueSummary(
@@ -40,16 +47,25 @@ export function queueSummary(
 export function queueRows(ocr: Ocr, ai: Inference, photos: number, videos: number) {
   const policy = ocr.status?.policy
   return (policy?.order ?? plugins).flatMap((plugin) => {
-    const index = plugin === 'onepic.video' ? ai.clips : plugin === 'onepic.vision' ? ai : undefined
+    const index =
+      plugin === 'onepic.duplicates'
+        ? ai.duplicates
+        : plugin === 'onepic.video'
+          ? ai.clips
+          : plugin === 'onepic.vision'
+            ? ai
+            : undefined
+    if (plugin !== 'onepic.ocr' && !index) return []
     const info = index ? index.status : ocr.status
     if (!info || !(index ? index.status?.installed : ocr.status?.engine)) return []
-    const key = index ? (index.video ? 'video' : 'photo') : 'text'
+    const key = index?.duplicate ? 'duplicates' : index ? (index.video ? 'video' : 'photo') : 'text'
     const eligible = index ? (index.video ? videos : photos) : videos + (ocr.status?.photos ? photos : 0)
     return [
       {
         plugin,
         key,
         index,
+        pace: info.pace,
         title: index?.title ?? '画面文字',
         ...queueSummary(info, ocr.status?.hold, eligible, policy?.automatic),
       },

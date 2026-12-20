@@ -1,5 +1,6 @@
 // One SQLite owner per service. Only trusted host adapters get a lease, never a
 // database handle or permission to run a write supplied by a remote worker.
+import { failureCode, pace } from './diagnostics.mjs'
 import { priorities } from './priority.mjs'
 import { randomUUID } from 'node:crypto'
 
@@ -12,6 +13,17 @@ export function taskRegistry(db, now = Date.now) {
     PRIMARY KEY(plugin,id));
     CREATE INDEX IF NOT EXISTS pending_tasks ON tasks(plugin,state);
     UPDATE tasks SET state='queued',lease=NULL,deadline=NULL,worker=NULL WHERE state='running';`)
+  if (
+    !db
+      .prepare('PRAGMA table_info(tasks)')
+      .all()
+      .some((c) => c.name === 'failure')
+  )
+    db.exec('ALTER TABLE tasks ADD COLUMN failure TEXT')
+  db.exec(`CREATE TRIGGER IF NOT EXISTS clear_failure AFTER UPDATE OF state ON tasks
+    WHEN NEW.failure IS NOT NULL AND NEW.state!='failed' BEGIN
+      UPDATE tasks SET failure=NULL WHERE rowid=NEW.rowid;
+    END;`)
   const priority = priorities(db)
   const higher = db.prepare("SELECT 1 FROM tasks WHERE plugin=? AND state='queued' AND priority>? LIMIT 1")
   const channels = new Map()
@@ -21,7 +33,7 @@ export function taskRegistry(db, now = Date.now) {
   const read = db.prepare('SELECT * FROM tasks WHERE plugin=? AND id=?')
   const start = db.prepare(`INSERT INTO tasks(plugin,id,state) VALUES (?,?,'queued')
     ON CONFLICT(plugin,id) DO UPDATE SET state='queued' WHERE state IN ('failed','paused')`)
-  const change = db.prepare(`UPDATE tasks SET state=?,lease=NULL,deadline=NULL,worker=NULL
+  const change = db.prepare(`UPDATE tasks SET state=?,failure=?,lease=NULL,deadline=NULL,worker=NULL
     WHERE plugin=? AND id=? AND state IN ('queued','running')`)
   const renew = db.prepare(`UPDATE tasks SET deadline=?,done=done+? WHERE lease=? AND plugin=? AND id=?
     AND done=? AND state='running' AND deadline>?`)
@@ -44,12 +56,16 @@ export function taskRegistry(db, now = Date.now) {
     let enabled = false
     let suspended = !!db.prepare('SELECT suspended FROM plugin_settings WHERE plugin=?').get(plugin)
       ?.suspended
-    function release(slot, state) {
+    const speed = pace(now)
+    function release(slot, state, failure = null) {
       const active = slot.active
       if (!active) return
       slot.active = null
       clearTimeout(active.timer)
-      if (!closed && read.get(plugin, active.id)?.lease === active.token) change.run(state, plugin, active.id)
+      if (!closed && read.get(plugin, active.id)?.lease === active.token) {
+        change.run(state, failure, plugin, active.id)
+        if (state === 'complete') speed.complete()
+      }
       active.controller.abort()
     }
     function disconnect(slot) {
@@ -64,6 +80,7 @@ export function taskRegistry(db, now = Date.now) {
       generation = 0
     function waitFor(probe, delay = 5000) {
       if (closed || !enabled || waiting) return
+      speed.reset()
       waiting = true
       const id = ++generation
       for (const slot of workers.values()) release(slot, 'queued')
@@ -90,7 +107,11 @@ export function taskRegistry(db, now = Date.now) {
         if (slot.active || (slot.available && !slot.available())) continue
         const token = randomUUID()
         const row = next.get(token, now() + timeoutMs, slot.name, plugin)
-        if (!row) break
+        if (!row) {
+          if (![...workers.values()].some((w) => w.active)) speed.reset()
+          break
+        }
+        speed.start()
         const { id } = row
         const active = { id, token, controller: new AbortController() }
         slot.active = active
@@ -144,16 +165,17 @@ export function taskRegistry(db, now = Date.now) {
           checkpoint: (done, save) => commit(done, save),
         }
         async function execute() {
-          let state = 'failed'
+          let state = 'failed',
+            failure = null
           try {
             if (valid()) {
               await slot.run(lease)
               state = 'complete'
             }
-          } catch {
-            /* Never publish raw plugin errors containing private filenames. */
+          } catch (error) {
+            failure = failureCode(error)
           } finally {
-            if (valid()) release(slot, state)
+            if (valid()) release(slot, state, failure)
             if (!closed) setImmediate(schedule)
           }
         }
@@ -167,6 +189,10 @@ export function taskRegistry(db, now = Date.now) {
       schedule()
     }
     const api = {
+      pace: speed.read,
+      get enabled() {
+        return enabled
+      },
       prioritize: (scope, kind, selection) => priority.mark(plugin, scope, kind, selection),
       connect(name, run, available) {
         if (
@@ -192,6 +218,7 @@ export function taskRegistry(db, now = Date.now) {
       suspend(value) {
         if (typeof value !== 'boolean' || closed) throw Error('Invalid plugin state')
         db.prepare('INSERT OR REPLACE INTO plugin_settings VALUES (?,?)').run(plugin, Number(value))
+        if (value) speed.reset()
         suspended = value
         if (suspended) for (const slot of workers.values()) release(slot, 'queued')
         else schedule()
@@ -201,6 +228,7 @@ export function taskRegistry(db, now = Date.now) {
         reconcile()
       },
       disable() {
+        speed.reset()
         enabled = false
         waiting = false
         generation++
@@ -213,7 +241,7 @@ export function taskRegistry(db, now = Date.now) {
         schedule()
       },
       pause(id) {
-        const ok = change.run('paused', plugin, id).changes
+        const ok = change.run('paused', null, plugin, id).changes
         reconcile()
         return !!ok
       },
@@ -231,6 +259,50 @@ export function taskRegistry(db, now = Date.now) {
   return {
     register,
     priority,
+    failures({ plugin, action, id, offset = 0 }, describe) {
+      const channel = channels.get(plugin)
+      if (
+        !channel ||
+        !['list', 'retry', 'retryAll'].includes(action) ||
+        !Number.isSafeInteger(offset) ||
+        offset < 0 ||
+        (action === 'retry' ? typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id) : id !== undefined)
+      )
+        throw Object.assign(Error('Invalid failure request'), { status: 400 })
+      if (action === 'list') {
+        const rows = db
+          .prepare(
+            `SELECT id, failure FROM tasks WHERE plugin=? AND state='failed'
+          ORDER BY rowid LIMIT 11 OFFSET ?`,
+          )
+          .all(plugin, offset)
+        return {
+          more: rows.length > 10,
+          items: rows.slice(0, 10).flatMap((row) => {
+            const media = describe(row.id)
+            return media
+              ? [
+                  {
+                    id: row.id,
+                    cause: row.failure ?? 'legacy',
+                    folder: media.folder,
+                    name: media.relativeName,
+                  },
+                ]
+              : []
+          }),
+        }
+      }
+      if (!channel.enabled) throw Object.assign(Error('Queue unavailable'), { status: 409 })
+      const added = db
+        .prepare(
+          `UPDATE tasks SET state='queued' WHERE plugin=? AND state='failed'` +
+            (action === 'retry' ? ' AND id=?' : ''),
+        )
+        .run(plugin, ...(id ? [id] : [])).changes
+      if (added) channel.reconcile()
+      return { added }
+    },
     close() {
       closed = true
       for (const api of channels.values()) api.disable()

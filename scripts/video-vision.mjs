@@ -30,15 +30,8 @@ try {
     'libx264',
     join(directory, 'sample.mp4'),
   ])
-  catalog = await library(
-    directory,
-    ':memory:',
-    undefined,
-    0,
-    undefined,
-    true,
-    localInference(process.env.ONEPIC_SOCKET),
-  )
+  const ai = localInference(process.env.ONEPIC_SOCKET)
+  catalog = await library(directory, ':memory:', undefined, 0, undefined, true, ai)
   await catalog.scan()
   const { video } = catalog.vision
   assert.ok(video.configure('install'))
@@ -52,6 +45,9 @@ try {
     await wait(100)
   }
   assert.equal(catalog.pluginBytes().video, 3 * 768 * 4)
+  const meters = await ai.status()
+  assert.ok(meters.video.calls >= 3 && meters.video.busyMs > 0)
+  assert.equal(meters.vision.rss, 0)
   for (const query of ['一只狗', 'a dog']) {
     const hits = await catalog.vision.search(query, new AbortController().signal)
     assert.deepEqual(

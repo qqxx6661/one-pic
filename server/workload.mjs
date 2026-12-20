@@ -109,6 +109,7 @@ export function createWorkload(
   // One CPU model fits in the companion. Keep it resident for a small batch,
   // but yield to lookups immediately and to the other queue after a bounded turn.
   const grouped = (kind) => kind === 'enhanced' || kind === 'vision'
+  const localTask = (kind) => kind === 'ocr' || kind === 'duplicates'
   const usesModel = (kind) => grouped(kind) || kind === 'query'
   let preferredRun = 0
   let modelBusy = false,
@@ -159,14 +160,14 @@ export function createWorkload(
       // Age the background class as a whole against thumbnails. Aging one
       // plugin alone would silently override an explicit change in rank.
       const aged = pending.some(
-        ({ kind, since }) => (kind === 'ocr' || (grouped(kind) && !modelBusy)) && now - since > 2000,
+        ({ kind, since }) => (localTask(kind) || (grouped(kind) && !modelBusy)) && now - since > 2000,
       )
       let best = -1,
         priority = Infinity
       for (const [i, item] of pending.entries()) {
         const { kind } = item
         if (usesModel(kind) && modelBusy) continue
-        const background = kind === 'ocr' || grouped(kind)
+        const background = localTask(kind) || grouped(kind)
         if ((background || kind === 'query') && target.state === 'memory') continue
         if (background && target.diskLow) continue
         const delay = background
@@ -197,7 +198,7 @@ export function createWorkload(
       item.detach()
       // After twelve preferred slots give the oldest eligible waiter a turn,
       // even when all three plugins have a positive rank.
-      if (grouped(item.kind) || item.kind === 'ocr')
+      if (grouped(item.kind) || localTask(item.kind))
         preferredRun = ranks[best] > 0 && preferredRun < 12 ? preferredRun + 1 : 0
       if (usesModel(item.kind)) modelBusy = true
       if (grouped(item.kind)) {
@@ -223,7 +224,7 @@ export function createWorkload(
       active--
       if (usesModel(item.kind)) modelBusy = false
       if (item.kind === 'preview') last.preview = clock()
-      if (grouped(item.kind) || item.kind === 'ocr') last.ocr = clock()
+      if (grouped(item.kind) || localTask(item.kind)) last.ocr = clock()
       pump()
     }
   }
@@ -258,7 +259,7 @@ export function createWorkload(
     run,
     status: () => ({ ...plan(), active, peak, waiting: pending.length }),
     backgroundHold() {
-      return hold && pending.some(({ kind }) => kind === 'ocr' || grouped(kind)) ? hold : null
+      return hold && pending.some(({ kind }) => localTask(kind) || grouped(kind)) ? hold : null
     },
     occupied: () => active >= plan().slots || pending.length > 0,
     set(value) {

@@ -1,0 +1,271 @@
+import { useState, useEffect } from 'react'
+import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
+import type { Inference } from './Inference'
+import type { Ocr } from './Ocr'
+import type { Plugin } from './queueSummary'
+import { showcase, type Media } from './library'
+import { Poster } from './Previews'
+
+async function request<T>(path: string, data: object, lock: () => void, signal?: AbortSignal): Promise<T> {
+  if (showcase) throw Error()
+  const res = await fetch('/api/v1/' + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+    signal,
+  })
+  if (res.status === 401) lock()
+  if (!res.ok) throw Error()
+  return res.json()
+}
+
+const causes: Record<string, string> = {
+  legacy: '旧版未记录原因，重试后可更新。',
+  permission: '没有读取权限，请检查挂载和文件权限。',
+  read: '读取中断，请检查磁盘或网络挂载。',
+  decode: '无法解码画面，请检查文件是否损坏或格式是否支持。',
+  changed: '文件已变更或不可用，请重新扫描。',
+  duration: '无法确认视频时长，请检查原视频能否完整播放。',
+  model: '推理返回异常，请检查本地推理容器。',
+  ocr: '文字识别异常，请检查识别插件及语言资源。',
+  timeout: '处理超时，可在负载较低时重试。',
+  space: '存储空间不足，请检查应用数据卷。',
+  memory: '可用内存不足，建议切换低占用模式。',
+  unknown: '未能确定原因，请检查原件并重试。',
+}
+type Failures = { items: { id: string; folder: string; name: string; cause: string }[]; more: boolean }
+
+export function FailureList({
+  plugin,
+  count,
+  ocr,
+  ai,
+  disabled,
+}: {
+  plugin: Plugin
+  count: number
+  ocr: Ocr
+  ai: Inference
+  disabled: boolean
+}) {
+  const [offset, jump] = useState(0)
+  const [result, set] = useState<Failures>()
+  const [pending, wait] = useState(false)
+  const [error, warn] = useState('')
+  const [revision, reload] = useState(0)
+  const lock = ocr.lock
+  useEffect(() => {
+    if (offset >= count && offset > 0) {
+      jump(0)
+      return
+    }
+    const abort = new AbortController()
+    set(undefined)
+    request<Failures>('tasks/failures', { action: 'list', plugin, offset }, lock, abort.signal)
+      .then((data) => {
+        if (!abort.signal.aborted) set(data)
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) warn('读取失败记录时出错，请重新展开插件。')
+      })
+    return () => abort.abort()
+  }, [offset, count, plugin, revision, lock, ocr.status?.backgroundRevision])
+  async function retry(id?: string) {
+    if (pending || disabled) return
+    wait(true)
+    warn('')
+    try {
+      await request('tasks/failures', { plugin, action: id ? 'retry' : 'retryAll', id }, lock)
+      ai.refresh()
+      ocr.refresh()
+      reload((v) => v + 1)
+    } catch {
+      warn('重试未提交，请确认插件可用后再试。')
+    } finally {
+      wait(false)
+    }
+  }
+  return (
+    <section className="failureList" aria-label="失败详情">
+      <div className="row">
+        <strong>失败详情 · {count.toLocaleString()} 项</strong>
+        <button className="textBtn" disabled={disabled || pending} onClick={() => retry()}>
+          <RefreshCw size={14} />
+          重试全部失败项
+        </button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {result?.items.map((item) => (
+        <div className="failureItem" key={item.id}>
+          <div>
+            <strong>
+              {item.folder} / {item.name}
+            </strong>
+            <p>{causes[item.cause] ?? causes.unknown}</p>
+          </div>
+          <button className="soft" disabled={disabled || pending} onClick={() => retry(item.id)}>
+            重试
+          </button>
+        </div>
+      ))}
+      {(offset > 0 || result?.more) && (
+        <div className="row">
+          <button className="textBtn" disabled={!offset || pending} onClick={() => jump(offset - 10)}>
+            上一页
+          </button>
+          <small>第 {offset / 10 + 1} 页</small>
+          <button className="textBtn" disabled={!result?.more || pending} onClick={() => jump(offset + 10)}>
+            下一页
+          </button>
+        </div>
+      )}
+      <small>只将本插件的失败项重新排队。手动暂停会保留。</small>
+    </section>
+  )
+}
+
+type Group = { total: number; page: number; offset: number; count: number; items: Media[] }
+export function Comparisons({
+  ocr,
+  open,
+  complete,
+  active,
+}: {
+  ocr: Ocr
+  open: (item: Media, items: Media[]) => void
+  complete: number
+  active: boolean
+}) {
+  const [kind, choose] = useState('exact')
+  const [page, jump] = useState(0)
+  const [offset, move] = useState(0)
+  const [result, set] = useState<Group>()
+  const [revision, refresh] = useState(0)
+  const [error, warn] = useState(false)
+  const lock = ocr.lock
+  function go(p: number, o = 0) {
+    jump(p)
+    move(o)
+    set(undefined)
+    refresh((n) => n + 1)
+  }
+  // Refresh on completion or explicit request, not on every indexed file.
+  const ready = active ? null : complete
+  useEffect(() => {
+    const abort = new AbortController()
+    warn(false)
+    request<Group>('duplicates/groups', { kind, page, offset }, lock, abort.signal)
+      .then((data) => {
+        if (!abort.signal.aborted) set(data)
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) warn(true)
+      })
+    return () => abort.abort()
+  }, [kind, page, offset, revision, lock, ready, ocr.status?.backgroundRevision])
+  const exact = kind === 'exact'
+  return (
+    <section className="comparePhotos" aria-label="查重结果">
+      <div className="row">
+        <div className="compareTabs">
+          {['exact', 'similar'].map((k) => (
+            <button
+              key={k}
+              aria-pressed={kind === k}
+              onClick={() => {
+                choose(k)
+                go(0)
+              }}
+            >
+              {k === 'exact' ? '完全重复' : '画面相似'}
+            </button>
+          ))}
+        </div>
+        <button className="textBtn" onClick={() => go(result?.page ?? 0)}>
+          <RefreshCw size={14} />
+          刷新结果
+        </button>
+      </div>
+      <p>
+        {exact
+          ? '文件内容相同。实况照片只比对静态原片，配套视频可能不同。'
+          : '画面相近的候选照片，每种文件内容只展示一个副本。请打开原片核对。'}
+      </p>
+      {error ? (
+        <p role="alert">未能读取比对结果，请刷新重试。</p>
+      ) : !result ? (
+        <p>正在读取…</p>
+      ) : !result.total ? (
+        <p className="comparisonEmpty">
+          {!complete
+            ? '加入照片后可在这里查看结果。'
+            : active
+              ? '已处理的照片中暂未发现匹配。'
+              : '已处理的照片中没有匹配。'}
+        </p>
+      ) : (
+        <>
+          <div className="row">
+            <strong>
+              第 {result.page + 1} / {result.total} 组 · {result.count} 张
+            </strong>
+            <div className="comparePager">
+              <button className="textBtn" disabled={!result.page} onClick={() => go(result.page - 1)}>
+                <ChevronLeft size={16} />
+                上一组
+              </button>
+              <button
+                className="textBtn"
+                disabled={result.page + 1 >= result.total}
+                onClick={() => go(result.page + 1)}
+              >
+                下一组
+                <ChevronRight size={16} />
+              </button>
+            </div>
+          </div>
+          <div className="comparisonGrid">
+            {result.items.map((m) => (
+              <button key={m.id} onClick={() => open(m, result.items)}>
+                <span>{m.poster ? <Poster url={m.poster} /> : '打开原片'}</span>
+                <strong>{m.title}</strong>
+                <small>
+                  {m.folder} / {m.relativeName}
+                </small>
+                <small>
+                  {m.bytes === undefined
+                    ? null
+                    : m.bytes < 1048576
+                      ? Math.ceil(m.bytes / 1024) + ' KiB'
+                      : (m.bytes / 1048576).toFixed(2) + ' MiB'}
+                  {m.live ? ' · 实况' : ''}
+                </small>
+              </button>
+            ))}
+          </div>
+          {result.count > 8 && (
+            <div className="row">
+              <button
+                className="textBtn"
+                disabled={!result.offset}
+                onClick={() => go(result.page, result.offset - 8)}
+              >
+                上一页
+              </button>
+              <span>
+                {result.offset + 1} – {result.offset + result.items.length} / {result.count}
+              </span>
+              <button
+                className="textBtn"
+                disabled={result.offset + 8 >= result.count}
+                onClick={() => go(result.page, result.offset + 8)}
+              >
+                下一页
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  )
+}

@@ -246,6 +246,7 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
           }
         : {}
       if (!installed || !ready) return { ...capabilities, engine: null, jobs: [] }
+      const counts = ids ? Object.fromEntries(states.all().map((row) => [row.state, row.n])) : undefined
       return {
         ...capabilities,
         engine: engine.id,
@@ -254,7 +255,8 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
         waiting: queue.waiting,
         ...(ids
           ? {
-              counts: Object.fromEntries(states.all().map((row) => [row.state, row.n])),
+              counts,
+              pace: queue.pace(counts),
               current: current.get(),
             }
           : {}),

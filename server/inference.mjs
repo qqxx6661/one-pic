@@ -32,11 +32,21 @@ export function localInference(socket = '/run/onepic-ai/worker.sock') {
     })
   }
   // One model is active at a time. Cancel a stale search before loading a model.
+  let splitVideo
+  async function status() {
+    const result = await send('status', Buffer.alloc(0)).catch(() => null)
+    if (result) splitVideo = !!result.video
+    return result
+  }
   let tail = Promise.resolve()
   return {
-    status: () => send('status', Buffer.alloc(0)).catch(() => null),
-    run(kind, data, signal) {
-      const result = tail.then(() => send(kind, data, signal))
+    status,
+    run(kind, data, signal, video = false) {
+      const result = tail.then(async () => {
+        // An older companion only accepts the shared vision message.
+        if (video && splitVideo === undefined) await status()
+        return send(video && splitVideo ? 'video' : kind, data, signal)
+      })
       tail = result.then(
         () => {},
         () => {},

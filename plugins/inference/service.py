@@ -12,9 +12,9 @@ SOCKET = Path(os.environ.get("ONEPIC_SOCKET", "/run/onepic-ai/worker.sock"))
 TEMP = Path(os.environ.get("ONEPIC_SCRATCH", "/tmp/onepic"))
 CLOCK = os.sysconf("SC_CLK_TCK")
 IDLE = 45
-LIMITS = {"vision": 512 * 1024, "text": 1024, "ocr": 4 * 1024**2}
+LIMITS = {"video": 512 * 1024, "vision": 512 * 1024, "text": 1024, "ocr": 4 * 1024**2}
 METERS = {k: dict(cpuMs=0, busyMs=0, peakRss=0, startedAt=None, calls=0, failures=0)
-          for k in ("enhanced", "vision")}
+          for k in ("enhanced", "vision", "video")}
 
 
 def encode(value):
@@ -37,12 +37,13 @@ def worker(pipe, kind, tmp):
 
 
 class Session:
-    def __init__(self, kind):
+    def __init__(self, kind, key):
         self.kind = kind
-        self.key = "enhanced" if kind == "ocr" else "vision"
+        self.key = key
+        self.scratch = "enhanced" if kind == "ocr" else "vision"
         ctx = mp.get_context("spawn")
         self.pipe, other = ctx.Pipe()
-        self.process = ctx.Process(target=worker, args=(other, kind, TEMP / self.key), daemon=True)
+        self.process = ctx.Process(target=worker, args=(other, kind, TEMP / self.scratch), daemon=True)
         self.process.start()
         self.last_cpu = 0
         self.busy = None
@@ -50,7 +51,7 @@ class Session:
         METERS[self.key]["startedAt"] = int(time.time() * 1000)
 
     def sample(self):
-        # Both text and image encoders are billed to semantic search.
+        # Sample before transferring ownership of the shared visual process.
         proc = Path("/proc") / str(self.process.pid)
         meter = METERS[self.key]
         try:
@@ -61,7 +62,7 @@ class Session:
             fields = {line.split(":")[0]: int(line.split()[1]) * 1024
                       for line in (proc / "status").read_text().splitlines()
                       if line.startswith(("VmRSS:", "VmHWM:"))}
-            meter["peakRss"] = max(meter["peakRss"], fields.get("VmHWM", 0))
+            meter["peakRss"] = max(meter["peakRss"], fields.get("VmRSS", 0))
             return fields.get("VmRSS")
         except (OSError, ValueError, IndexError):
             return None
@@ -88,8 +89,14 @@ def snapshot():
         for key, meter in METERS.items():
             resident = session and session.key == key
             start = session.busy if resident else None
-            scratch = [f.stat().st_size for f in (TEMP / key).rglob("*")
-                       if not f.is_symlink() and f.is_file()]
+            # The shared model's resident memory and scratch files are charged
+            # to its last caller only. Never sum them twice across tabs.
+            visual_owner = session.key if session and session.key == "video" else "vision"
+            directory = "vision" if key in ("vision", "video") else key
+            scratch = []
+            if directory == "enhanced" or key == visual_owner:
+                scratch = [f.stat().st_size for f in (TEMP / directory).rglob("*")
+                           if not f.is_symlink() and f.is_file()]
             result[key] = dict(meter, rss=rss if resident else 0, loaded=bool(resident),
                                running=start is not None, tempBytes=sum(scratch), tempFiles=len(scratch))
             if start is not None:
@@ -99,13 +106,20 @@ def snapshot():
 
 def infer(kind, data):
     global session
+    key = "enhanced" if kind == "ocr" else "video" if kind == "video" else "vision"
+    if kind == "video":
+        kind = "vision"
     with dispatch:
         with stats:
             if session and (session.kind != kind or not session.process.is_alive()):
                 session.close()
                 session = None
             if not session:
-                session = Session(kind)
+                session = Session(kind, key)
+            elif session.key != key:
+                session.sample()
+                session.key = key
+                METERS[key]["startedAt"] = int(time.time() * 1000)
             session.busy = time.monotonic()
             meter = METERS[session.key]
             meter["calls"] += 1

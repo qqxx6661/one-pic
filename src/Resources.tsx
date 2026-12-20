@@ -92,8 +92,10 @@ type Report = {
     counts: { complete?: number; queued?: number; running?: number }
   }
   videoVision?: Report['vision']
-  pluginBytes: { ocr: number; vision: number; video?: number }
-  workers: { previews: Worker; ocr: Worker; vision?: Worker }
+  duplicates?: Report['vision']
+  splitVideo?: boolean
+  pluginBytes: { ocr: number; vision: number; video?: number; duplicates?: number }
+  workers: { previews: Worker; ocr: Worker; vision?: Worker; video?: Worker; duplicates?: Worker }
 }
 function bytes(n: number | null) {
   if (n === null) return '不可用'
@@ -177,6 +179,18 @@ function Meters({ data }: { data: Report }) {
   )
 }
 
+const emptyWorker: Worker = {
+  startedAt: null,
+  rate: null,
+  peakRss: null,
+  tempBytes: 0,
+  tempFiles: 0,
+  loaded: false,
+  busyMs: 0,
+  cpuMs: null,
+  running: false,
+  rss: null,
+}
 function Work({
   meter,
   name,
@@ -219,7 +233,7 @@ function Work({
           {meter.cpuMs === null ? '—' : (meter.partial ? '≥ ' : '') + duration(meter.cpuMs / 1000)}
         </div>
         <div>
-          <small>单进程峰值</small>
+          <small>采样内存峰值</small>
           {meter.peakRss ? bytes(meter.peakRss) : '—'}
         </div>
         <div>
@@ -430,25 +444,31 @@ export function Resources({ ocr, folders, plugins }: { ocr: Ocr; folders: () => 
         storage={data.pluginBytes.ocr}
         note={!ocr.status?.engine ? '未启用' : ocr.status.suspended ? '已暂停' : unfinished + ' 项待完成'}
       />
-      {workers.vision && data.vision && (
-        <Work
-          name="画面检索"
-          meter={workers.vision}
-          storage={data.pluginBytes.vision + (data.pluginBytes.video ?? 0)}
-          note={(
-            [
-              ['照片', data.vision, '张'],
-              ['视频', data.videoVision, '个'],
-            ] as const
-          )
-            .map(
-              ([label, s, unit]) =>
-                label +
-                ' ' +
-                (!s?.installed ? '未启用' : s.suspended ? '已暂停' : (s.counts.complete ?? 0) + String(unit)),
-            )
-            .join(' · ')}
-        />
+      {(
+        [
+          ['照片画面检索', data.vision, workers.vision, data.pluginBytes.vision],
+          ['视频画面检索', data.videoVision, workers.video, data.pluginBytes.video],
+          ['重复与相似照片', data.duplicates, workers.duplicates, data.pluginBytes.duplicates],
+        ] as const
+      ).map(
+        ([name, index, meter, storage]) =>
+          index &&
+          (index.installed || !!storage || meter) && (
+            <Work
+              key={name}
+              name={name}
+              meter={meter ?? emptyWorker}
+              storage={storage ?? 0}
+              note={
+                !index.installed
+                  ? '未启用'
+                  : (index.suspended ? '已暂停 · ' : '') + '已完成 ' + (index.counts.complete ?? 0) + ' 项'
+              }
+            />
+          ),
+      )}
+      {data.aiOnline && !data.splitVideo && (
+        <p>旧版推理容器的照片和视频推理用量合并在照片检索行，更新推理容器后可分别查看。</p>
       )}
       <details className="metricHelp">
         <summary>用量统计说明</summary>
@@ -461,7 +481,9 @@ export function Resources({ ocr, folders, plugins }: { ocr: Ocr; folders: () => 
           时间略过，用「≥」标明下限。各容器重启后分别重新计时。
         </p>
         <p>
-          临时文件只统计插件专用目录。预览和轻量识别通过内存传递画面。索引内容包含文字和命中小图，或照片和视频帧向量。两种画面检索共享推理进程，占用合并统计，已计入图库数据库。推理调用仅统计本地推理容器。
+          临时文件只统计插件专用目录。预览和轻量识别通过内存传递画面。索引内容包含文字和命中小图，或照片和视频帧向量。查重统计指纹内容。索引已计入图库数据库，不含表结构和页开销。照片和视频检索共享模型，推理耗时和
+          CPU
+          按调用归属，驻留内存和临时文件只记在最后使用的插件上。文字查询计入照片检索。累计运行是各工作进程耗时之和。
         </p>
       </details>
     </section>

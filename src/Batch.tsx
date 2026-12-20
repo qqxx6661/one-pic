@@ -110,7 +110,7 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
   }
   async function manage(action: Manage['action']) {
     if (!plan || pending || upgrade) return
-    const label = vision ? '画面索引' : '文字索引及命中小图'
+    const label = vision?.duplicate ? '照片指纹' : vision ? '画面索引' : '文字索引及命中小图'
     const range = name(scope) + ' · ' + (vision ? kinds[mediaKind] : kinds[kind])
     const rebuild = action === 'rebuild'
     if (
@@ -154,7 +154,13 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
     <div className="batch">
       <div className="batchFields">
         <label>
-          {vision ? (vision.video ? '视频索引范围' : '照片索引范围') : '识别范围'}
+          {vision?.duplicate
+            ? '查重范围'
+            : vision
+              ? vision.video
+                ? '视频索引范围'
+                : '照片索引范围'
+              : '识别范围'}
           <select
             disabled={pending}
             value={folder?.token ?? ''}
@@ -250,7 +256,9 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
             vision.video ? (
               '每 5 秒采样一次，每分钟视频约增加 36 KiB 索引。'
             ) : (
-              '画面索引预计增加 ' + size(plan.estimateBytes) + '。'
+              (vision.duplicate ? '照片指纹预计最多增加 ' : '画面索引预计增加 ') +
+              size(plan.estimateBytes) +
+              '。'
             )
           ) : (
             <>
@@ -290,11 +298,6 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
           >
             {suspended ? <Play size={15} /> : <Pause size={15} />}
             {suspended ? '恢复此队列' : '暂停此队列'}
-          </button>
-        )}
-        {!!vision && !!counts?.failed && (
-          <button className="textBtn" onClick={() => vision.change('retry')}>
-            重试失败项
           </button>
         )}
         <small>

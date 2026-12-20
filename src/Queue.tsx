@@ -209,7 +209,14 @@ export function Priorities({
             : [store.folders.find((f) => f.id === scope.mount)?.name ?? '图库文件夹', scope.relative]
                 .filter(Boolean)
                 .join(' / ')
-        const control = plugin === 'onepic.video' ? ai.clips : plugin === 'onepic.vision' ? ai : null
+        const control =
+          plugin === 'onepic.duplicates'
+            ? ai.duplicates
+            : plugin === 'onepic.video'
+              ? ai.clips
+              : plugin === 'onepic.vision'
+                ? ai
+                : null
         const status = control ? control.status : ocr.status
         const state = status?.suspended
           ? '已暂停'

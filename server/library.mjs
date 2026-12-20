@@ -1,6 +1,7 @@
 import { accounts } from './accounts.mjs'
 import { builtin } from './utilities.mjs'
 import { maintenance, spaceGuard } from './maintenance.mjs'
+import { createDuplicates } from './duplicates.mjs'
 import { createVision } from './vision.mjs'
 import { createWorkload } from './workload.mjs'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -273,6 +274,7 @@ export async function library(
       const automatic = registry.priority.policy().automatic && (stats.added > 0 || stats.updated > 0)
       if (automatic) ocr.onScan()
       vision.onScan(automatic)
+      duplicates.onScan(automatic)
       db.exec('DELETE FROM staging; COMMIT')
       lastScan = stats
     } catch (error) {
@@ -288,6 +290,7 @@ export async function library(
     previews?.reconcile()
     ocr.reconcile()
     vision.reconcile(true)
+    duplicates.reconcile(true)
     ready = true
   }
 
@@ -393,6 +396,7 @@ export async function library(
     db.exec(
       "INSERT INTO plugin_usage SELECT 'ocr',coalesce(sum(octet_length(text)+length(preview)),0) FROM ocr_hits",
     )
+  const duplicates = createDuplicates(db, openMedia, registry, mounts, workload)
   const usage = db.prepare('SELECT * FROM plugin_usage')
   // Serialize scans and filesystem mutations to prevent stale scan commits.
   let tail = Promise.resolve()
@@ -444,6 +448,11 @@ export async function library(
   return {
     ocr,
     vision,
+    duplicates,
+    duplicateBatch: (data) => exclusive(() => duplicates.batch(data)),
+    duplicateGroups(data) {
+      return duplicates.groups(data, this.describe)
+    },
     accounts: (options) =>
       accounts(db, mounts, db.prepare('SELECT mount,path,motion,parent FROM media WHERE id=?'), {
         database,
@@ -460,6 +469,9 @@ export async function library(
         selected: root.selection.map((f) => f.relative),
         containerPath: options.containerPaths ? root.path : undefined,
       })),
+    failures(data) {
+      return exclusive(() => registry.failures(data, this.describe))
+    },
     queuePolicy: registry.priority.policy,
     priorities: registry.priority.list,
     reorder: (data) => exclusive(() => registry.priority.change(data)),
@@ -539,6 +551,7 @@ export async function library(
           previews?.remove(id)
           ocr.reconcile()
           vision.reconcile()
+          duplicates.reconcile()
         }
       }),
     close() {
@@ -547,6 +560,7 @@ export async function library(
       previews?.close()
       ocr.close()
       vision.close()
+      duplicates.close()
       registry.close()
       workload.close()
       if (scanning) void tail.then(() => db.close())
