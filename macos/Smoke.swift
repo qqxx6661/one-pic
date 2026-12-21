@@ -19,7 +19,7 @@ func exerciseWindow(_ web: WKWebView, player: AVPlayerView) async {
         throw LibraryError.invalid
     }
     func run(_ expression: String) async throws {
-        _ = try await web.evaluateJavaScript(expression)
+        _ = try await web.evaluateJavaScript("(() => { \(expression); return true })()")
     }
     do {
         try await waitFor("!!document.querySelector('.macFolders')")

@@ -181,6 +181,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
                 }
                 replyHandler(folders.report(),nil)
             } catch {
+                #if MAC_SMOKE
+                print("Action error", action, error)
+                #endif
                 replyHandler(nil, (error as? LibraryError)?.errorDescription ?? "无法读取目录，请检查权限后重试。")
             }
         }

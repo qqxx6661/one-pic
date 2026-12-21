@@ -48,6 +48,9 @@ final class Folders {
             entries[id] = items
             issues.removeValue(forKey: id)
         } catch {
+            #if MAC_SMOKE
+            print("Folder error", error)
+            #endif
             disconnect(id)
             issues[id] = (error as? LibraryError)?.errorDescription ?? "目录不可用，请检查连接或重新授权。"
         }
