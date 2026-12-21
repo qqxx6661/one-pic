@@ -200,15 +200,15 @@ test('directory grants restrict search, albums, private favorites, previews and 
   const outside = all.find((i) => i.relativeName === '家人2/holiday.jpg')
   const pick = (row, album) => ({ action: 'set', media: row.id, version: row.version, album, selected: true })
   const collections = 'v1/collections'
-  for (const name of ['private', 'mixed']) {
-    const result = await json(owner, collections, {
-      action: 'create',
-      name,
-      media: outside.id,
-      version: outside.version,
-    })
-    if (name === 'mixed') await json(owner, collections, pick(inside, result.albums[1].id))
-  }
+  await json(owner, collections, {
+    action: 'merge',
+    confirm: 'merge',
+    favorites: [],
+    albums: [
+      { name: 'private', ids: [outside.id] },
+      { name: 'mixed', ids: [inside.id] },
+    ],
+  })
   const { key, user, pass } = await reader(owner, [scope])
   const empty = await reader(owner, [], 'no-access')
   assert.equal((await json(empty.key, query, {})).total, 0)

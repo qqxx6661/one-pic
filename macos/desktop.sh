@@ -14,8 +14,8 @@ node=$(node -p process.execPath)
 prefix=$(dirname "$(dirname "$node")")
 mkdir -p "$bin" "$res/server" "$res/dist" "$mods" "$tmp/OnePic.iconset"
 cp macos/Info.plist "$app/Contents/"
-plutil -replace CFBundleShortVersionString -string 0.2 "$app/Contents/Info.plist"
-plutil -replace CFBundleVersion -string 2 "$app/Contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$(node -p 'require("./package.json").version')" "$app/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$(node -p 'require("./package.json").version')" "$app/Contents/Info.plist"
 cp dist-mac/NOTICES.txt "$res/"
 cp -R dist-mac/site/{index.html,assets} "$res/dist/"
 cp server/*.mjs server/vision-terms.json "$res/server/"

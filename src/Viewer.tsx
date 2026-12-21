@@ -241,7 +241,7 @@ export function Viewer({
             />
           </button>
           {album && (
-            <button title="添加到相册" onClick={album}>
+            <button title="移入相册" onClick={album}>
               <FolderPlus size={21} />
             </button>
           )}
@@ -448,6 +448,7 @@ export function Viewer({
               </div>
             </>
           )}
+          {item.canFile === false && <small>来源只读，不能移动或删除原件。</small>}
           {item.writable && (
             <button className="danger textBtn" onClick={remove}>
               <Trash2 size={16} />

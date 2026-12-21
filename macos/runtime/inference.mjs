@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, constants, statSync } from 'node:fs'
+import { existsSync, constants, statSync, writeFileSync, unlinkSync } from 'node:fs'
 import { mkdir, open, rename, rm, mkdtemp } from 'node:fs/promises'
 import { join } from 'node:path'
 import { trackWorker } from '../server/resources.mjs'
@@ -11,21 +11,27 @@ const files = {
   'text_model_quantized.onnx': 'dbcd59207739cc2a222a881b766d32f37a7297e981f5f9594d36d52b741b0164',
   'spiece.model': 'ef78f86560d809067d12bac6c09f19a462cb3af3f54d2b8acbba26e1433125d6',
 }
+const win = process.platform === 'win32'
 export const recognizer = {
   ...offlineOCR,
-  id: 'apple.vision.zh-en',
-  enhancedId: 'apple.vision.zh-en.enhanced',
+  id: win ? 'windows.ocr.local' : 'apple.vision.zh-en',
+  enhancedId: win ? 'windows.ocr.large' : 'apple.vision.zh-en.enhanced',
   recognize: (jpeg, signal) => recognize(jpeg, signal, false),
 }
 function recognize(jpeg, signal, high) {
   signal.throwIfAborted()
   return new Promise((resolve, reject) => {
-    const child = spawn('OnePicTool', ['ocr', high ? 'enhanced' : 'basic'], {
-      stdio: ['pipe', 'pipe', 'ignore'],
-      signal,
-      timeout: 30000,
-      killSignal: 'SIGKILL',
-    })
+    const child = spawn(
+      win ? join(process.env.ONEPIC_BIN, 'OnePic.exe') : 'OnePicTool',
+      ['ocr', high ? 'enhanced' : 'basic'],
+      {
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'ignore'],
+        signal,
+        timeout: 30000,
+        killSignal: 'SIGKILL',
+      },
+    )
     trackWorker(child, high ? 'enhanced' : 'ocr')
     let output = ''
     child.stdout.setEncoding('utf8')
@@ -47,7 +53,52 @@ function recognize(jpeg, signal, high) {
   })
 }
 export function localModels(state) {
+  const flag = join(state, 'hardware.enabled')
+  let accelerated = existsSync(flag),
+    provider = 'idle',
+    downloadState = { phase: 'idle', bytes: 0 }
+  const hardware = () => ({ enabled: accelerated, provider, preferred: win ? 'DirectML' : 'Core ML' })
+  function enable(value) {
+    if (value) writeFileSync(flag, '1', { mode: 0o600 })
+    else if (existsSync(flag)) unlinkSync(flag)
+    accelerated = value
+    provider = 'idle'
+    chain = chain.then(unload).catch(() => {})
+    return hardware()
+  }
   const root = join(state, 'SigLIP-443f7a60')
+  async function download() {
+    if (downloadState.phase === 'loading' || hasModels()) return
+    downloadState = { phase: 'loading', bytes: 0 }
+    let path
+    try {
+      path = await mkdtemp(join(state, '.weights-'))
+      for (const name of Object.keys(files)) {
+        const url =
+          'https://huggingface.co/pulsejet/siglip-base-patch16-256-multilingual-onnx/resolve/443f7a60fb4cd33e220fcf9e6a9a1fdc948e8d82/' +
+          (name.endsWith('.onnx') ? 'onnx/' : '') +
+          name
+        const response = await fetch(url, { signal: AbortSignal.timeout(900000) })
+        if (!response.ok || !response.url.startsWith('https://')) throw Error('Model download failed')
+        const file = await open(join(path, name), 'wx', 0o600)
+        try {
+          for await (const buf of response.body) {
+            downloadState.bytes += buf.byteLength
+            if (downloadState.bytes > 380 * 1024 * 1024) throw Error('Model too large')
+            await file.writeFile(buf)
+          }
+        } finally {
+          await file.close()
+        }
+      }
+      await models({ path })
+      downloadState.phase = 'installed'
+    } catch {
+      downloadState.phase = 'failed'
+    } finally {
+      if (path) await rm(path, { recursive: true, force: true }).catch(() => {})
+    }
+  }
   const hasModels = () => Object.keys(files).every((name) => existsSync(join(root, name)))
   async function models({ path }) {
     if (hasModels()) return
@@ -115,11 +166,13 @@ export function localModels(state) {
           await unload()
           m.startedAt = Date.now()
           const { encoder } = await import('./model.mjs')
-          model = await encoder(root, kind)
+          model = await encoder(root, kind, accelerated)
           current = kind
         }
         signal.throwIfAborted()
-        return await model.run(data)
+        const vec = await model.run(data)
+        provider = model.provider
+        return vec
       } catch (e) {
         m.failures++
         throw e
@@ -147,5 +200,14 @@ export function localModels(state) {
   }
   const modelBytes = () =>
     hasModels() ? Object.keys(files).reduce((total, name) => total + statSync(join(root, name)).size, 0) : 0
-  return { models, hasModels, modelBytes, ai: { run, status, close: () => chain.then(unload) } }
+  return {
+    models,
+    hasModels,
+    modelBytes,
+    download,
+    downloadStatus: () => downloadState,
+    hardware,
+    enable,
+    ai: { run, status, close: () => chain.then(unload) },
+  }
 }

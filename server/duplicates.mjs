@@ -13,10 +13,14 @@ const pixels = 9 * 8 * 3
 async function helper(command, args, input, signal, max) {
   signal.throwIfAborted()
   const pipe = Buffer.isBuffer(input)
-  const mac = process.platform === 'darwin'
+  const mac = process.platform !== 'linux'
   const child = spawn(mac ? command : 'nice', mac ? args : ['-n', '15', command, ...args], {
     stdio: [pipe ? 'pipe' : input, 'pipe', 'ignore'],
-    env: { PATH: process.env.PATH, OMP_NUM_THREADS: '1', MALLOC_ARENA_MAX: '1' },
+    windowsHide: true,
+    env:
+      process.platform === 'win32'
+        ? process.env
+        : { PATH: process.env.PATH, OMP_NUM_THREADS: '1', MALLOC_ARENA_MAX: '1' },
   })
   trackWorker(child, 'duplicates')
   const stop = () => child.kill('SIGKILL')
@@ -47,7 +51,7 @@ async function helper(command, args, input, signal, max) {
 }
 
 async function digest(file, signal) {
-  if (process.platform === 'darwin') {
+  if (process.platform !== 'linux') {
     const hash = createHash('sha256')
     const buffer = Buffer.alloc(256 * 1024)
     for (let offset = 0; offset < file.size; ) {
@@ -89,7 +93,7 @@ async function thumbnail(file, signal) {
       '-protocol_whitelist',
       'pipe',
       '-f',
-      process.platform === 'darwin' ? 'jpeg_pipe' : 'mjpeg',
+      process.platform !== 'linux' ? 'jpeg_pipe' : 'mjpeg',
       '-i',
       'pipe:0',
       '-frames:v',

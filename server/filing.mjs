@@ -1,0 +1,638 @@
+// One real directory per album. Clients only send IDs, never filesystem paths.
+import { randomBytes, randomUUID } from 'node:crypto'
+import {
+  constants,
+  accessSync,
+  linkSync,
+  unlinkSync,
+  lstatSync,
+  realpathSync,
+  mkdirSync,
+  rmdirSync,
+} from 'node:fs'
+import { basename, dirname, join, relative, sep } from 'node:path'
+import { directory, target, matchesScope, visibleDirectory } from './directories.mjs'
+import { key, version, pin } from './mounts.mjs'
+
+export function check(ok, status = 409, message = '目录或文件已更改，请刷新后重试') {
+  if (!ok) throw Object.assign(Error(message), { status })
+}
+export function leaf(value) {
+  const name = typeof value === 'string' ? value.trim().normalize('NFC') : ''
+  check(
+    name &&
+      name.length <= 170 &&
+      Buffer.byteLength(name) <= 240 &&
+      visibleDirectory(name) &&
+      !/[<>:"|?*]/.test(name) &&
+      !/[. ]$/.test(name) &&
+      !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) &&
+      !/(?:\.photoslibrary|\.app|\.bundle|\.photolibrary|\.framework|\.package|\.library|\.sparsebundle)$/i.test(
+        name,
+      ),
+    400,
+    '名称无效，请换一个简短的名称',
+  )
+  return name
+}
+const stamp = (s) => [s.dev, s.ino, s.size, s.mtimeNs].join(':')
+const stat = (p) => lstatSync(p, { bigint: true })
+function maybe(p) {
+  try {
+    return stat(p)
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e
+  }
+}
+function within(parent, p) {
+  return p === parent || p.startsWith(parent + sep)
+}
+export function guarded(folder, fn) {
+  check(realpathSync(folder) === folder)
+  const d = process.platform === 'linux' ? pin(folder) : null
+  try {
+    return fn(d?.base ?? folder)
+  } finally {
+    d?.close()
+  }
+}
+export function transaction(db, fn) {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const value = fn()
+    db.exec('COMMIT')
+    return value
+  } catch (e) {
+    db.exec('ROLLBACK')
+    throw e
+  }
+}
+function writable(folder) {
+  try {
+    accessSync(folder, constants.W_OK | constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+export function filingStore(db, mounts, collections, changed) {
+  db.exec(`
+ CREATE TABLE IF NOT EXISTS locations(
+ id TEXT PRIMARY KEY,mount TEXT NOT NULL,relative TEXT NOT NULL,token TEXT NOT NULL,
+ base TEXT,name TEXT NOT NULL,owner TEXT NOT NULL,mode TEXT NOT NULL, UNIQUE(mount,relative));
+ CREATE TABLE IF NOT EXISTS inbox(media TEXT PRIMARY KEY,root TEXT NOT NULL,ordinal INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS inbox_order ON inbox(ordinal,media);
+ CREATE TABLE IF NOT EXISTS previous_albums(media TEXT NOT NULL,root TEXT NOT NULL,album TEXT NOT NULL,label TEXT NOT NULL,PRIMARY KEY(media,root,album));
+ CREATE TABLE IF NOT EXISTS reserved_ids(id TEXT PRIMARY KEY);
+ CREATE TABLE IF NOT EXISTS moved_media(id TEXT PRIMARY KEY,mount TEXT NOT NULL,path TEXT NOT NULL,physical TEXT NOT NULL,logical TEXT NOT NULL, UNIQUE(mount,path));
+ CREATE TABLE IF NOT EXISTS moves(token TEXT PRIMARY KEY,actor TEXT NOT NULL,entry TEXT NOT NULL,created INTEGER NOT NULL,done INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS media_path_lookup ON media(mount,path);
+ CREATE INDEX IF NOT EXISTS library_inbox_member ON collection_items(root,media,album);`)
+  const loc = db.prepare('SELECT * FROM locations WHERE id=?')
+  const places = db.prepare('SELECT * FROM locations ORDER BY rowid')
+  const item = db.prepare('SELECT * FROM media WHERE id=?')
+  const mapping = db.prepare('SELECT * FROM moved_media WHERE mount=? AND path=?')
+  const mapped = db.prepare('SELECT * FROM moved_media WHERE id=?')
+  const reserved = db.prepare('SELECT 1 FROM reserved_ids WHERE id=?')
+  const note = db.prepare('INSERT OR REPLACE INTO moved_media VALUES(?,?,?,?,?)')
+  const enqueue = db.prepare('INSERT OR IGNORE INTO inbox VALUES(?,?,?)')
+  const drop = db.prepare('DELETE FROM inbox WHERE media=?')
+  const bump = () => db.exec('UPDATE collection_state SET revision=revision+1 WHERE id=1')
+  const previous = db.prepare(
+    'SELECT c.album,k.name FROM collection_items c JOIN collections k ON k.id=c.album WHERE c.media=? AND c.root=? AND k.name IS NOT NULL',
+  )
+  const clear = db.prepare(
+    'DELETE FROM collection_items WHERE media=? AND root=? AND album IN (SELECT id FROM collections WHERE name IS NOT NULL)',
+  )
+  const add = db.prepare('INSERT OR IGNORE INTO collection_items VALUES(?,?,?)')
+  const names = db.prepare('SELECT label FROM previous_albums WHERE media=? AND root=?')
+  const old = db.prepare('INSERT OR IGNORE INTO previous_albums VALUES(?,?,?,?)')
+  const start = db.prepare('SELECT coalesce(max(ordinal),0)+1 n FROM inbox')
+  function identity(mount, path) {
+    const moved = mapping.get(mount, path)
+    if (moved) return moved
+    let id = key(path)
+    // Never give a newly imported file the ID of an original moved elsewhere.
+    while (reserved.get(id) || mapped.get(id)) id = key(id + '\0' + mount + '\0' + path)
+    return { id }
+  }
+  function logical(id, physical) {
+    const m = mapped.get(id)
+    return m?.physical === physical ? m.logical : physical
+  }
+  function details(row) {
+    const record = mapped.get(row.id)
+    return {
+      physical: record?.logical === row.version ? record.physical : row.version,
+      location: key(row.mount + '\0' + row.path + '\0' + row.version),
+    }
+  }
+  const locationPath = (root, l) => join(root.path, ...l.relative.split('/'))
+  function source(root, path) {
+    const rel = relative(root.path, dirname(path)).split(sep).join('/')
+    let name = rel
+    for (;;) {
+      const row = byPath.get(root.id, name)
+      if (row) return row
+      if (!name) break
+      name = name.includes('/') ? name.slice(0, name.lastIndexOf('/')) : ''
+    }
+  }
+  const byPath = db.prepare('SELECT * FROM locations WHERE mount=? AND relative=?')
+  function resolve(l, scope, write = false) {
+    check(l, 404, '找不到此位置')
+    const root = mounts.get(l.mount)
+    const p = target(root, l)
+    check(matchesScope(root, join(p, 'file')), 403)
+    const parent = l.base && loc.get(l.base)
+    if (parent) {
+      check(l.owner === parent.owner && l.mount === parent.mount)
+      check(dirname(p) === target(root, parent))
+    }
+    if (scope) check(l.owner === scope.user, 403, '没有该空间的写入权限')
+    const ok =
+      root.mode === 'rw' &&
+      root.allowWrite &&
+      l.mode === 'rw' &&
+      (!parent || parent.mode === 'rw') &&
+      writable(p)
+    if (write) check(ok, 403, '目录为只读，无法修改原件')
+    return { root, path: p, ok }
+  }
+  // Each reader automatically sees their assigned space. A broader grant on
+  // the enclosing share must never reveal another account's private space.
+  mounts.personal = () =>
+    places
+      .all()
+      .filter((l) => !l.base && l.owner)
+      .flatMap((l) => {
+        const root = mounts.roots.find((r) => r.id === l.mount)
+        if (!root) return []
+        let active = false
+        try {
+          resolve(l)
+          active = true
+        } catch {}
+        return [{ owner: l.owner, mount: l.mount, path: locationPath(root, l) + sep, active }]
+      })
+  function canChange(row, scope) {
+    const root = mounts.roots.find((r) => r.id === row.mount)
+    if (!root?.allowWrite || root.mode !== 'rw') return false
+    const l = source(root, row.path)
+    return (
+      (!scope || l?.owner === scope.user) &&
+      (!l || l.mode === 'rw') &&
+      (!l?.base || loc.get(l.base)?.mode !== 'ro')
+    )
+  }
+  function checkSource(row, scope) {
+    const root = mounts.get(row.mount)
+    check(
+      root.mode === 'rw' && root.allowWrite && matchesScope(root, row.path),
+      403,
+      '来源只读，无法移动或删除',
+    )
+    const l = source(root, row.path)
+    if (l) resolve(l, scope, true)
+    else check(!scope, 403, '此目录未授权写入')
+    check(writable(dirname(row.path)), 403, '来源没有写入权限')
+    return l
+  }
+  function list(scope) {
+    const folders = [],
+      spaces = [],
+      albums = []
+    if (!scope)
+      for (const r of mounts.roots) {
+        if (!r.mode) continue
+        for (const c of r.selection) {
+          try {
+            const p = target(mounts.get(r.id), c)
+            if (source(r, join(p, 'file'))) continue
+            folders.push({
+              id: c.token,
+              mount: r.id,
+              relative: c.relative,
+              name: [r.name, c.relative].filter(Boolean).join(' / '),
+              writable: r.mode === 'rw' && r.allowWrite && writable(p),
+            })
+          } catch {}
+        }
+      }
+    for (const l of places.all()) {
+      if (scope && l.owner !== scope.user) continue
+      try {
+        const { root, ok } = resolve(l, scope)
+        const parent = l.base && loc.get(l.base)
+        const canEnable =
+          root.mode === 'rw' &&
+          root.allowWrite &&
+          (!parent || parent.mode === 'rw') &&
+          writable(target(root, l))
+        const info = {
+          id: l.id,
+          name: l.name,
+          writable: ok,
+          mode: l.mode,
+          base: l.base,
+          canEnable,
+          ...(!scope && { relative: l.relative, mount: l.mount, source: root.name, owner: l.owner }),
+        }
+        if (l.base) albums.push(info)
+        else spaces.push(info)
+      } catch {}
+    }
+    const allowed = scope ? ' AND m.id IN (' + scope.ids + ')' : ''
+    const summary = db
+      .prepare(
+        'SELECT count(*) n FROM inbox i JOIN media m ON m.id=i.media AND i.root=m.mount WHERE m.parent IS NULL' +
+          allowed,
+      )
+      .get(...(scope ? [scope.json] : []))
+    return { folders, spaces, albums, count: summary.n }
+  }
+  function base(id, scope, write) {
+    const space = loc.get(id)
+    if (space) {
+      check(!space.base, 400)
+      return { ...resolve(space, scope, write), owner: space.owner, relative: space.relative }
+    }
+    check(!scope, 403)
+    for (const root of mounts.roots) {
+      const c = root.selection.find((x) => x.token === id)
+      if (c) {
+        const p = target(mounts.get(root.id), c)
+        check(root.mode && !source(root, join(p, 'file')), 403)
+        if (write) check(root.allowWrite && root.mode === 'rw' && writable(p), 403, '需要可写的图库文件夹')
+        return { root, path: p, owner: '', relative: c.relative }
+      }
+    }
+    check(false, 404)
+  }
+  function create(data, scope) {
+    const isAlbum = data.action === 'album',
+      bind = data.action === 'bind'
+    check(isAlbum || !scope, 403)
+    const name = leaf(data.name)
+    check(name.length <= 50, 400)
+    if (!isAlbum) check(!loc.get(data.base), 400)
+    const from = base(data.base, scope, !bind)
+    const owner = isAlbum ? from.owner : data.owner || ''
+    if (!isAlbum && owner)
+      check(
+        !bind && db.prepare("SELECT 1 FROM users WHERE id=? AND role='reader' AND disabled=0").get(owner),
+        400,
+      )
+    const rel = [from.relative, name].filter(Boolean).join('/')
+    const path = join(from.path, name)
+    check(!byPath.get(from.root.id, rel), 409, '此目录已关联')
+    const id = isAlbum || bind ? randomBytes(16).toString('hex') : randomUUID()
+    if (isAlbum || bind)
+      check(
+        !db.prepare('SELECT 1 FROM locations WHERE base IS NOT NULL AND owner=? AND name=?').get(owner, name),
+        409,
+        '已有同名相册',
+      )
+    const exists = maybe(path)
+    if (bind) {
+      check(
+        exists?.isDirectory() && data.token === directory(from.root, rel).token,
+        409,
+        '请在当前目录重新选择',
+      )
+      check(!places.all().some((l) => l.mount === from.root.id && within(path, locationPath(from.root, l))))
+    } else {
+      check(!exists, 409, '磁盘上已有同名目录，请换名或关联已有目录')
+      guarded(from.path, (p) => mkdirSync(join(p, name), { mode: 0o700 }))
+    }
+    try {
+      const d = directory(from.root, rel)
+      const mode = bind ? 'ro' : 'rw'
+      transaction(db, () => {
+        if (isAlbum || bind) {
+          // Internal collection keys are unique even for identically named albums of two accounts.
+          db.prepare('INSERT INTO collections VALUES(?,?)').run(id, 'album:' + id)
+        }
+        db.prepare('INSERT INTO locations VALUES(?,?,?,?,?,?,?,?)').run(
+          id,
+          from.root.id,
+          rel,
+          d.token,
+          isAlbum || bind ? data.base : null,
+          name,
+          owner,
+          mode,
+        )
+        if (bind) indexAlbum(loc.get(id), path)
+        bump()
+      })
+      changed()
+      return { id }
+    } catch (e) {
+      if (!bind)
+        try {
+          rmdirSync(path)
+        } catch {}
+      throw e
+    }
+  }
+  function setMode(data, scope) {
+    const row = loc.get(data.id)
+    check(row && ['ro', 'rw'].includes(data.mode) && data.previous === row.mode)
+    check(!scope || row.base, 403)
+    resolve(row, scope)
+    if (data.mode === 'rw') {
+      check(data.confirmWrite === true, 403)
+      resolve({ ...row, mode: 'rw' }, scope, true)
+    }
+    db.prepare('UPDATE locations SET mode=? WHERE id=?').run(data.mode, row.id)
+    changed()
+  }
+  function indexAlbum(l, path) {
+    // Files directly inside an associated folder. Nested albums never inherit parent membership.
+    const rows = db.prepare(
+      'SELECT id,mount FROM media WHERE mount=? AND path>=? AND path<? AND instr(substr(path,length(?)+1),?)=0 AND parent IS NULL',
+    )
+    const prefix = path + sep
+    for (const row of rows.iterate(
+      l.mount,
+      prefix,
+      path + String.fromCharCode(sep.charCodeAt(0) + 1),
+      prefix,
+      sep,
+    )) {
+      if (!previous.all(row.id, row.mount).some((c) => c.album === l.id)) {
+        clear.run(row.id, row.mount)
+        add.run(l.id, row.id, row.mount)
+      }
+    }
+  }
+  function reconcile() {
+    let n = start.get().n
+    for (const row of db
+      .prepare(
+        `SELECT c.media,c.root FROM collection_items c JOIN collections k ON c.album=k.id WHERE k.name IS NOT NULL GROUP BY c.root,c.media HAVING count(*)>1`,
+      )
+      .all()) {
+      for (const a of previous.all(row.media, row.root)) old.run(row.media, row.root, a.album, a.name)
+      clear.run(row.media, row.root)
+      enqueue.run(row.media, row.root, n++)
+    }
+    for (const l of places.all()) {
+      if (!l.base) continue
+      try {
+        indexAlbum(l, resolve(l).path)
+      } catch (e) {
+        if (e.code === 'ERR_SQLITE_ERROR') throw e
+      }
+    }
+    db.exec('DELETE FROM moves WHERE done=1 AND created<unixepoch()*1000-86400000')
+  }
+  function queue(data, scope) {
+    let n = start.get().n,
+      added = 0
+    if (data.base) {
+      const { root, path } = base(data.base, scope, false)
+      const prefix = path + sep
+      added = db
+        .prepare(
+          `INSERT OR IGNORE INTO inbox SELECT m.id,m.mount,?+row_number() OVER (ORDER BY m.sortTime DESC,m.id)
+    FROM media m WHERE m.mount=? AND instr(m.path,?)=1 AND m.parent IS NULL AND NOT EXISTS
+    (SELECT 1 FROM collection_items c JOIN collections k ON k.id=c.album AND k.name IS NOT NULL WHERE c.media=m.id AND c.root=m.mount)`,
+        )
+        .run(n, root.id, prefix).changes
+    } else {
+      check(Array.isArray(data.ids) && data.ids.length <= 500, 400)
+      for (const id of data.ids) {
+        const row = item.get(id)
+        check(row && !row.parent && (!scope || scope.allows(id)), 404)
+        if (scope) checkSource(row, scope)
+        added += enqueue.run(row.id, row.mount, n++).changes
+      }
+    }
+    changed()
+    return { added }
+  }
+  function notify(row, scope) {
+    const { location } = details(row)
+    const prev = scope ? [] : names.all(row.id, row.mount).map((a) => a.label)
+    return {
+      placement: location,
+      ...(prev.length ? { previousAlbums: prev } : {}),
+      ...(!row.parent && { canFile: canChange(row, scope) }),
+    }
+  }
+  function pending(scope, limit = 12) {
+    check(Number.isInteger(limit) && limit > 0 && limit <= 48, 400)
+    return db
+      .prepare(
+        `SELECT m.* FROM inbox i JOIN media m ON m.id=i.media AND i.root=m.mount
+  WHERE m.parent IS NULL ${scope ? 'AND m.id IN (' + scope.ids + ')' : ''} ORDER BY i.ordinal,i.media LIMIT ?`,
+      )
+      .all(...(scope ? [scope.json] : []), limit)
+  }
+  function skip(id, scope) {
+    check(!scope || scope.allows(id), 404)
+    if (scope) {
+      const row = item.get(id)
+      check(row && source(mounts.get(row.mount), row.path)?.owner === scope.user, 403)
+    }
+    db.prepare('UPDATE inbox SET ordinal=? WHERE media=?').run(start.get().n, id)
+  }
+  const history = db.prepare('SELECT * FROM moves WHERE token=?')
+  function pinPair(part, work) {
+    const a = mounts.get(part.mount),
+      b = mounts.get(part.destMount)
+    check(target(a, part.dir) === dirname(part.before) && target(b, part.toDir) === dirname(part.after))
+    checkSource({ mount: a.id, path: part.before })
+    checkSource({ mount: b.id, path: part.after })
+    return guarded(dirname(part.before), (p) =>
+      guarded(dirname(part.after), (q) =>
+        work(join(p, basename(part.before)), join(q, basename(part.after))),
+      ),
+    )
+  }
+  function same(s, f) {
+    return s?.isFile() && stamp(s) === f
+  }
+  function rollBack(entry) {
+    for (const part of entry.parts) {
+      pinPair(part, (src, dst) => {
+        let s = maybe(src),
+          d = maybe(dst)
+        if (!s) {
+          check(same(d, part.stamp))
+          linkSync(dst, src)
+          s = stat(src)
+        }
+        check(same(s, part.stamp))
+        if (same(d, part.stamp) && s.nlink === 2n) unlinkSync(dst)
+        check(stat(src).nlink === 1n)
+        note.run(part.id, part.mount, part.before, version(stat(src)), part.logical)
+      })
+    }
+  }
+  function recover() {
+    for (const j of db.prepare('SELECT * FROM moves WHERE done=0').all()) {
+      const entry = JSON.parse(j.entry)
+      rollBack(entry)
+      db.prepare('DELETE FROM moves WHERE token=?').run(j.token)
+    }
+  }
+  function move(data, scope, actor) {
+    let undo
+    if (data.action === 'undo') {
+      const j = history.get(data.token)
+      check(j?.actor === actor && j.done && j.created >= Date.now() - 86400000, 409, '本次操作已无法撤销')
+      undo = JSON.parse(j.entry)
+    }
+    const row = item.get(undo?.parts[0].id ?? data.media)
+    check(row && !row.parent && (!scope || scope.allows(row.id)), 404)
+    const location = details(row).location
+    check((undo ? undo.after : data.location) === location)
+    checkSource(row, scope)
+    const album = undo ? null : loc.get(data.album)
+    check(undo || album?.base, 400)
+    const dest = album && resolve(album, scope, true)
+    const rows = row.motion ? [row, item.get(row.motion)] : [row]
+    if (undo) check(undo.parts.length === rows.length)
+    const parts = rows.map((r, i) => {
+      const from = checkSource(r, scope)
+      const root = mounts.get(r.mount)
+      const to = undo ? mounts.get(undo.parts[i].mount) : dest.root
+      const after = undo ? undo.parts[i].before : join(dest.path, leaf(basename(r.path)))
+      if (undo)
+        check(
+          undo.parts[i].id === r.id && undo.parts[i].after === r.path && undo.parts[i].logical === r.version,
+        )
+      const next = checkSource({ mount: to.id, path: after }, scope)
+      check((from?.owner || '') === (next?.owner || ''), 403, '请在同一账号的空间内整理')
+      check(r.mount === to.id, 409, '跨挂载移动暂不可用，请选择同一来源的相册')
+      check(r.path !== after, 409, '已经在此相册')
+      const s = stat(r.path)
+      check(s.isFile() && s.nlink === 1n && version(s) === details(r).physical)
+      check(s.dev === stat(dirname(after)).dev, 409, '无法跨磁盘移动，请保留原件')
+      check(
+        !maybe(after) && !db.prepare('SELECT 1 FROM media WHERE path=?').get(after),
+        409,
+        '目标已有同名文件，原件未移动',
+      )
+      const dir = directory(root, relative(root.path, dirname(r.path)).split(sep).join('/'))
+      const toDir = directory(to, relative(to.path, dirname(after)).split(sep).join('/'))
+      return {
+        id: r.id,
+        mount: r.mount,
+        destMount: to.id,
+        before: r.path,
+        after,
+        dir,
+        toDir,
+        stamp: stamp(s),
+        logical: r.version,
+        original: previous.all(r.id, r.mount),
+      }
+    })
+    const token = randomUUID()
+    const after = key(parts[0].destMount + '\0' + parts[0].after + '\0' + row.version)
+    const pendingRow = db.prepare('SELECT * FROM inbox WHERE media=?').get(row.id)
+    const entry = { parts, after, pending: pendingRow, history: names.all(row.id, row.mount) }
+    db.prepare('INSERT INTO moves VALUES(?,?,?,?,0)').run(token, actor, JSON.stringify(entry), Date.now())
+    try {
+      // link is exclusive. Never overwrite another file. Retain ALL sources
+      // until both members of a Live Photo have been materialized and verified.
+      for (const p of parts)
+        pinPair(p, (src, dst) => {
+          const s = stat(src)
+          check(s.nlink === 1n && same(s, p.stamp) && version(s) === details(item.get(p.id)).physical)
+          linkSync(src, dst)
+          check(same(stat(dst), p.stamp))
+        })
+      for (const p of parts)
+        pinPair(p, (src, dst) => {
+          check(same(stat(src), p.stamp) && same(stat(dst), p.stamp) && stat(src).nlink === 2n)
+          unlinkSync(src)
+        })
+      transaction(db, () => {
+        for (const [i, p] of parts.entries()) {
+          const s = stat(p.after)
+          check(same(s, p.stamp) && s.nlink === 1n)
+          db.prepare('INSERT OR IGNORE INTO reserved_ids VALUES(?)').run(p.id)
+          note.run(p.id, p.destMount, p.after, version(s), p.logical)
+          db.prepare('UPDATE media SET path=?, name=?,mount=? WHERE id=?').run(
+            p.after,
+            basename(p.after),
+            p.destMount,
+            p.id,
+          )
+          clear.run(p.id, p.mount)
+          drop.run(p.id)
+          if (undo)
+            for (const c of undo.parts[i].original)
+              if (db.prepare('SELECT 1 FROM collections WHERE id=?').get(c.album))
+                add.run(c.album, p.id, p.destMount)
+        }
+        if (album) add.run(album.id, row.id, dest.root.id)
+        if (undo?.pending) enqueue.run(row.id, row.mount, undo.pending.ordinal)
+        db.prepare('DELETE FROM previous_albums WHERE media=?').run(row.id)
+        if (undo) for (const { label } of undo.history) old.run(row.id, row.mount, randomUUID(), label)
+        if (undo) db.prepare('DELETE FROM moves WHERE token IN (?,?)').run(data.token, token)
+        else db.prepare('UPDATE moves SET done=1 WHERE token=?').run(token)
+        bump()
+      })
+    } catch (e) {
+      rollBack(entry)
+      db.prepare('DELETE FROM moves WHERE token=?').run(token)
+      throw e
+    }
+    changed()
+    return { id: row.id, undo: undo ? null : token }
+  }
+  function destination(data, scope) {
+    const space = loc.get(data.space)
+    check(space && !space.base, 400, '请选择自建图库')
+    const chosen = data.album ? loc.get(data.album) : space
+    check(chosen && (!data.album || chosen.base === space.id), 403, '相册不属于此图库')
+    return resolve(chosen, scope, true)
+  }
+  function imported(row, album) {
+    if (album) add.run(album, row.id, row.mount)
+    else enqueue.run(row.id, row.mount, start.get().n)
+    bump()
+  }
+  function apply(data, scope, actor) {
+    check(data && typeof data.action === 'string', 400)
+    switch (data.action) {
+      case 'space':
+      case 'album':
+      case 'bind':
+        return create(data, scope)
+      case 'mode':
+        return setMode(data, scope)
+      case 'queue':
+        return queue(data, scope)
+      case 'skip':
+        return skip(data.media, scope)
+      case 'move':
+      case 'undo':
+        return move(data, scope, actor)
+      default:
+        check(false, 400)
+    }
+  }
+  return {
+    identity,
+    logical,
+    details,
+    notify,
+    list,
+    apply,
+    reconcile,
+    recover,
+    checkSource,
+    pending,
+    imported,
+    destination,
+    bound: (id) => !!loc.get(id),
+    changed,
+  }
+}

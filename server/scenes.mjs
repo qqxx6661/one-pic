@@ -53,7 +53,7 @@ export async function detectScenes(file, signal, startMs) {
     '-skip_frame',
     'noref',
     '-fd',
-    '3',
+    process.platform === 'win32' ? '0' : '3',
     '-i',
     'fd:',
     '-map',
@@ -70,13 +70,20 @@ export async function detectScenes(file, signal, startMs) {
     '-',
   ]
   const child = spawn(
-    process.platform === 'darwin' ? 'ffmpeg' : '/bin/sh',
-    process.platform === 'darwin'
+    process.platform !== 'linux' ? 'ffmpeg' : '/bin/sh',
+    process.platform !== 'linux'
       ? args
       : ['-c', 'ulimit -s 1024 && ulimit -d 131072 && exec nice -n 15 ffmpeg "$@"', 'onepic-scenes', ...args],
     {
-      stdio: ['ignore', 'pipe', 'pipe', file.handle.fd],
-      env: { PATH: process.env.PATH, MALLOC_ARENA_MAX: '1', OMP_NUM_THREADS: '1', LC_ALL: 'C' },
+      windowsHide: true,
+      stdio:
+        process.platform === 'win32'
+          ? [file.handle.fd, 'pipe', 'pipe']
+          : ['ignore', 'pipe', 'pipe', file.handle.fd],
+      env:
+        process.platform === 'win32'
+          ? process.env
+          : { PATH: process.env.PATH, MALLOC_ARENA_MAX: '1', OMP_NUM_THREADS: '1', LC_ALL: 'C' },
     },
   )
   trackWorker(child, 'scenes')

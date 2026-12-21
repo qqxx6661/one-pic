@@ -29,10 +29,10 @@ export function grantsFor(mounts, input) {
 // Materialize only the few directory grants. A timeline page can keep its
 // indexed cursor without first building a list of every visible media id.
 const withRoots = `WITH visible_roots AS MATERIALIZED (
-  SELECT json_extract(value,'$.mount') AS root,json_extract(value,'$.path') AS base FROM json_each(?)
+  SELECT json_extract(value,'$.mount') AS root,json_extract(value,'$.path') AS base, json_extract(value,'$.hidden') AS hidden FROM json_each(?)
 ) `
 const inside = (alias) => `EXISTS (SELECT 1 FROM visible_roots
-  WHERE root=${alias}.mount AND instr(${alias}.path,base)=1)`
+  WHERE root=${alias}.mount AND instr(${alias}.path,base)=1 AND NOT EXISTS (SELECT 1 FROM json_each(hidden) WHERE instr(${alias}.path,value)=1))`
 const paired = (column) => `(media.${column} IS NULL OR EXISTS (
   SELECT 1 FROM media partner WHERE partner.id=media.${column} AND ${inside('partner')}))`
 const visible = `${inside('media')} AND ${paired('motion')} AND ${paired('parent')}`
@@ -41,20 +41,33 @@ const ids = withRoots + 'SELECT id FROM media WHERE ' + visible
 export function readerScope(mounts, get, user) {
   const grants = JSON.parse(user.grants)
   function paths() {
-    return grants.flatMap((grant) => {
-      try {
-        return [prefix(mounts, grant)]
-      } catch {
-        return []
-      }
-    })
+    const personal = mounts.personal?.() ?? []
+    const assigned = personal
+      .filter((p) => p.owner === user.id && p.active)
+      .map(({ mount, path }) => ({ mount, path }))
+    return assigned.concat(
+      grants.flatMap((grant) => {
+        try {
+          const row = prefix(mounts, grant)
+          return [{ ...row, hidden: personal.filter((p) => p.mount === row.mount).map((p) => p.path) }]
+        } catch {
+          return []
+        }
+      }),
+    )
   }
   const active = paths()
   const json = JSON.stringify(active)
   function permitted(id, roots) {
     const row = get.get(id)
     const visible = (file) =>
-      file && roots.some((g) => file.mount === g.mount && file.path.startsWith(g.path))
+      file &&
+      roots.some(
+        (g) =>
+          file.mount === g.mount &&
+          file.path.startsWith(g.path) &&
+          !g.hidden?.some((h) => file.path.startsWith(h)),
+      )
     return (
       visible(row) &&
       (!row.motion || visible(get.get(row.motion))) &&
@@ -62,6 +75,7 @@ export function readerScope(mounts, get, user) {
     )
   }
   return {
+    user: user.id,
     ids,
     withRoots,
     visible,
@@ -79,6 +93,8 @@ export function readerScope(mounts, get, user) {
 export function readerRoute(path, method) {
   if (method === 'POST')
     return [
+      '/api/v1/filing',
+      '/api/v1/upload',
       '/api/v1/media/query',
       '/api/v1/media/insights',
       '/api/v1/search/vision',

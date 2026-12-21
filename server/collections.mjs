@@ -34,7 +34,12 @@ export function collectionStore(db) {
       id INTEGER PRIMARY KEY, revision INTEGER NOT NULL
     );
     INSERT OR IGNORE INTO collection_state VALUES(1,0)`)
-  const albums = db.prepare('SELECT id,name FROM collections WHERE name IS NOT NULL ORDER BY rowid')
+  db.exec(`CREATE TABLE IF NOT EXISTS locations(
+ id TEXT PRIMARY KEY,mount TEXT NOT NULL,relative TEXT NOT NULL,token TEXT NOT NULL,
+ base TEXT,name TEXT NOT NULL,owner TEXT NOT NULL,mode TEXT NOT NULL, UNIQUE(mount,relative))`)
+  const albums = db.prepare(
+    'SELECT c.id,coalesce(l.name,c.name) AS name FROM collections c LEFT JOIN locations l ON l.id=c.id WHERE c.name IS NOT NULL ORDER BY c.rowid',
+  )
   const revision = db.prepare('SELECT revision FROM collection_state WHERE id=1')
   const byId = db.prepare('SELECT * FROM collections WHERE id=?')
   const byName = db.prepare('SELECT id FROM collections WHERE name=?')
@@ -54,11 +59,11 @@ export function collectionStore(db) {
       ? albums.all()
       : db
           .prepare(
-            `SELECT id,name FROM collections WHERE name IS NOT NULL AND id IN
+            `SELECT k.id,coalesce(l.name,k.name) AS name FROM collections k LEFT JOIN locations l ON l.id=k.id WHERE k.name IS NOT NULL AND (l.owner=? OR k.id IN
       (SELECT c.album FROM collection_items c JOIN media m ON m.id=c.media AND m.mount=c.root
-       WHERE m.id IN (${scope.ids})) ORDER BY rowid`,
+       WHERE m.id IN (${scope.ids}))) ORDER BY k.rowid`,
           )
-          .all(scope.json),
+          .all(scope.user, scope.json),
   })
   const memberships = (id, motion, root, scope) =>
     membership
@@ -80,6 +85,15 @@ export function collectionStore(db) {
   function select(album, row, selected) {
     if (selected) {
       if (has.get(album, row.mount, row.id, row.motion)) return 0
+      if (album !== 'favorites' && !album.startsWith('user:')) {
+        // Even old clients may never create a second ordinary membership.
+        if (
+          membership
+            .all(row.mount, row.id, row.motion)
+            .some((a) => a.album !== 'favorites' && !a.album.startsWith('user:'))
+        )
+          return 0
+      }
       return include.run(album, row.id, row.mount).changes
     }
     // A formerly independent MOV may have been selected before Live Photo pairing.
@@ -139,6 +153,7 @@ export function collectionStore(db) {
         if (action !== 'create') {
           check(typeof album === 'string' && (scope ? album === scope.favorites : collectionId.test(album)))
           check(byId.get(album), 404)
+          check(!db.prepare('SELECT 1 FROM locations WHERE id=?').get(album), 409)
         }
         if (action === 'rename' || action === 'delete') {
           check(album !== 'favorites')

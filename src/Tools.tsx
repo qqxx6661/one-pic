@@ -84,7 +84,7 @@ function TextPlugin({
           <summary>识别方式与资源占用</summary>
           <p>
             {desktop
-              ? '使用这台 Mac 自带的 Apple Vision 离线识别中英文。'
+              ? '使用本机系统文字识别引擎 离线识别中英文。'
               : ai.status?.enhanced
                 ? '增强模式使用 PP-OCRv4，长边最多 2240 像素。'
                 : '轻量模式使用 Tesseract，长边最多 1120 像素。'}
@@ -234,7 +234,8 @@ function OfflinePlugins({ ai, queues, tab, choose, show, toggle, children }: Off
   const videoOn = ai.clips.status?.installed
   const sceneOn = ai.scenes.status?.installed
   const duplicateOn = ai.duplicates.status?.installed
-  const total = [state?.thumbnails, ocrOn, visionOn, videoOn, sceneOn, duplicateOn].filter(
+  const gpu = ai.status?.hardware
+  const total = [gpu?.enabled, state?.thumbnails, ocrOn, visionOn, videoOn, sceneOn, duplicateOn].filter(
     (v) => v !== undefined,
   )
   const count = total.filter(Boolean).length
@@ -317,6 +318,56 @@ function OfflinePlugins({ ai, queues, tab, choose, show, toggle, children }: Off
       {ocr.problem && <p role="alert">{ocr.problem}</p>}
       {tab !== '规划中' ? (
         <>
+          {desktop && gpu && gpu.enabled === installed && (
+            <Disclosure
+              title="硬件加速"
+              icon={Plug}
+              color="blue"
+              summary={'画面检索 · ' + gpu.preferred}
+              status={installed ? '已启用' : '可安装'}
+            >
+              <div className="offlinePlugin">
+                <p>
+                  照片与视频的画面检索优先使用 {gpu.preferred}。系统决定哪些算子交给硬件，无法使用时回退
+                  CPU。可能占用更多显存，首次加载可能较慢。无需重建索引。
+                </p>
+                {installed && (
+                  <p>
+                    最近使用的推理后端 ·{' '}
+                    {gpu.provider === 'idle'
+                      ? '等待首次推理'
+                      : gpu.provider === 'cpu'
+                        ? 'CPU 回退'
+                        : gpu.preferred + ' + CPU'}
+                  </p>
+                )}
+                <button
+                  className="soft"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true)
+                    fail('')
+                    try {
+                      const res = await operation('desktop', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ action: 'hardware', enabled: !installed }),
+                      })
+                      if (!res.ok) throw Error()
+                      ai.refresh()
+                      choose(installed ? '未安装' : '已安装')
+                    } catch {
+                      fail('未能切换硬件加速。')
+                    } finally {
+                      setBusy(false)
+                    }
+                  }}
+                >
+                  {installed ? '停用并卸载' : '安装并启用'}
+                </button>
+              </div>
+            </Disclosure>
+          )}
           {installed ? (
             <TaskCenter
               {...queues}

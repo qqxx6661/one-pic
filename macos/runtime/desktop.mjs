@@ -9,8 +9,9 @@ import { issueRecovery } from '../server/recover.mjs'
 import { macSampler } from '../server/resources.mjs'
 import { localModels, recognizer } from './inference.mjs'
 
-process.umask(0o077)
-const native = createRequire(import.meta.url)('./desktop.node')
+const win = process.platform === 'win32'
+if (!win) process.umask(0o077)
+const native = win ? await import('./windows.mjs') : createRequire(import.meta.url)('./desktop.node')
 const input = createInterface({ input: process.stdin })
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\n')
 const initial = await new Promise((resolve) => input.once('line', (line) => resolve(JSON.parse(line))))
@@ -32,7 +33,7 @@ for (const item of initial.roots) {
 }
 let reply
 const secret = randomBytes(32).toString('hex')
-const { ai, models, hasModels, modelBytes } = localModels(state)
+const { ai, models, hasModels, modelBytes, download, downloadStatus, hardware, enable } = localModels(state)
 const desktop = {
   secret,
   legacy: initial.legacy,
@@ -41,6 +42,10 @@ const desktop = {
   offline,
   hasModels,
   modelBytes,
+  download,
+  downloadStatus,
+  hardware,
+  enable,
   models,
   remember: (id) => send({ event: 'remember', id }),
   forget: (id) => send({ event: 'forget', id }),

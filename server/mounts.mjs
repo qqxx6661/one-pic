@@ -13,7 +13,7 @@ import {
   rmdirSync,
   unlinkSync,
 } from 'node:fs'
-import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, join, isAbsolute, relative, resolve, sep } from 'node:path'
 
 import { browseDirectories, matchesScope, scopeRevision, target, validateSelection } from './directories.mjs'
 
@@ -22,7 +22,8 @@ const identity = (s) => s.dev + ':' + s.ino
 // Link count and change time change during a move. Keep the stable part for crash recovery.
 const fingerprint = (s) => identity(s) + ':' + s.size + ':' + s.mtimeNs
 export const version = (s) => key(fingerprint(s) + ':' + s.ctimeNs)
-export const inside = (root, path) => relative(root, path).split(sep)[0] !== '..'
+export const inside = (root, path) =>
+  !isAbsolute(relative(root, path)) && relative(root, path).split(sep)[0] !== '..'
 const stat = (path) => lstatSync(path, { bigint: true })
 function check(value, status = 409) {
   if (!value) throw Object.assign(Error('Folder operation refused'), { status })
@@ -34,7 +35,7 @@ function optionalStat(path) {
     if (error.code !== 'ENOENT') throw error
   }
 }
-function pin(path) {
+export function pin(path) {
   check(realpathSync(path) === path)
   const fd = openSync(path, constants.O_DIRECTORY | constants.O_NOFOLLOW | constants.O_RDONLY)
   const base = '/proc/self/fd/' + fd

@@ -27,3 +27,8 @@ dist-design/
 dist-mac/
 
 .mac-codec/
+
+.win-codec/
+dist-win/
+windows/bin/
+windows/obj/

@@ -40,7 +40,10 @@ function changed() {
   location.reload()
 }
 const recoveryHelp = desktop ? (
-  <p>在 Mac 菜单栏选择「One Pic → 获取管理员恢复码」，验证 Mac 登录身份后获取一次性恢复码。10 分钟内有效。</p>
+  <p>
+    在 Mac 菜单栏选择「One Pic → 获取管理员恢复码」，或在 Windows 开始菜单选择「One Pic -
+    Recovery」获取一次性恢复码。10 分钟内有效。
+  </p>
 ) : (
   <details className="recoverHelp">
     <summary>如何获取管理员恢复码？</summary>
@@ -252,12 +255,12 @@ export function AccountGate({ children, brand }: { children: (u: User) => ReactN
           <p>
             {desktop
               ? localSetup
-                ? '创建这台 Mac 的本机账号，下一步选择图库文件夹。与 NAS 账号相互独立。'
+                ? '创建本机 的本机账号，下一步选择图库文件夹。与 NAS 账号相互独立。'
                 : setup || recovery
                   ? '请使用本机管理员恢复码。普通用户请联系管理员。'
                   : pair
                     ? '输入本机账号生成的登录码。'
-                    : '使用这台 Mac 上的 One Pic 账号。'
+                    : '使用本机 上的 One Pic 账号。'
               : setup
                 ? migrate
                   ? '用旧密码确认图库归属。注册后请使用新账号登录。'

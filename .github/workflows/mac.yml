@@ -1,7 +1,7 @@
 name: One Pic for Mac
 on:
   push:
-    branches: [feat/mac-local]
+    branches: [feat/mac-local, feat/onepic-022, feat/gallery-prototype]
   workflow_dispatch:
 permissions:
   contents: read

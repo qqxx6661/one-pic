@@ -1,3 +1,5 @@
+import { uploads } from './uploads.mjs'
+import { filingStore, check } from './filing.mjs'
 import { importPreviewLists } from './desktop-collections.mjs'
 import { accounts } from './accounts.mjs'
 import { maintenance, spaceGuard } from './maintenance.mjs'
@@ -107,6 +109,10 @@ export async function library(
   let ready = false
   let revision = 0
   let backgroundRevision = 0
+  const filing = filingStore(db, mounts, collections, () => {
+    backgroundRevision = ++revision
+  })
+  const incoming = uploads(db, filing, types, space)
   let lastScan,
     syncedAt = null,
     scanFailed = false,
@@ -126,6 +132,7 @@ export async function library(
     }
   }
   async function scan(changedRoot, scheduled = false) {
+    filing.recover()
     walking = true
     try {
       await walk(changedRoot, scheduled)
@@ -182,7 +189,8 @@ export async function library(
           types.get(ext) ??
           (options.desktop && { '.m4v': 'video/mp4', '.tiff': 'image/tiff', '.tif': 'image/tiff' }[ext])
         if (!dirent.isFile() || !type) continue
-        const id = key(path)
+        const alias = filing.identity(root.id, path)
+        const id = alias.id
         const prev = previous.get(id)
         const info = prev && (await lstat(path, { bigint: true }))
         if (
@@ -190,7 +198,7 @@ export async function library(
           prev.mount === root.id &&
           prev.sortTime !== null &&
           info.isFile() &&
-          version(info) === prev.version
+          (alias.physical === version(info) ? alias.logical : version(info)) === prev.version
         ) {
           entries.push(prev.rid)
           stats.reused++
@@ -214,7 +222,7 @@ export async function library(
               stat.mtimeMs,
               new Date(time).toISOString().slice(0, 10),
               root.id,
-              stamp,
+              alias.physical === stamp ? alias.logical : stamp,
               time,
               details === '{}' ? null : details,
               contentId ? key(contentId) : null,
@@ -284,6 +292,8 @@ export async function library(
           WHERE cid IS NOT NULL AND (motion IS NOT (SELECT video FROM pairs WHERE photo=media.id)
             OR parent IS NOT (SELECT photo FROM pairs WHERE video=media.id));
           DELETE FROM pairs`)
+      incoming.reconcile()
+      filing.reconcile()
       const automatic = registry.priority.policy().automatic && (stats.added > 0 || stats.updated > 0)
       if (automatic) ocr.onScan()
       vision.onScan(automatic)
@@ -324,6 +334,7 @@ export async function library(
     const url = '/api/file/' + id
     const video = type.startsWith('video/')
     const clip = motion && get.get(motion)
+    const placement = filing.notify({ id, mount, path, version, parent }, scope)
     const tags = collections.memberships(id, motion, mount, scope)
     const display = isHeif(type) && previews ? '/api/v1/display/' + id + '/' + version + '.jpg' : undefined
     return {
@@ -353,7 +364,8 @@ export async function library(
       }),
       ...(scope ? {} : { folder: root.name, relativeName: relative(root.path, path) }),
       version,
-      writable: !scope && root.mode === 'rw' && !motion && !parent,
+      ...placement,
+      writable: placement.canFile && root.mode === 'rw' && !motion && !parent,
     }
   }
   // Use a stable cursor and release each SQLite statement before yielding to a
@@ -385,7 +397,11 @@ export async function library(
     const root = mounts.get(row.mount)
     if (!matchesScope(root, row.path)) return null
     const { handle, stat, stamp } = await access(root, row.path)
-    if (stamp !== row.version || row.bytes !== stat.size || row.modified !== stat.mtimeMs) {
+    if (
+      filing.logical(id, stamp) !== row.version ||
+      row.bytes !== stat.size ||
+      row.modified !== stat.mtimeMs
+    ) {
       await handle.close()
       return null
     }
@@ -547,6 +563,26 @@ export async function library(
     open: openMedia,
     prepare,
     collections,
+    filing,
+    async upload(data, scope, actor, valid = () => true) {
+      if (data.action === 'sync') {
+        check(valid(), 401)
+        await prepare(false)
+        return { ok: true }
+      }
+      return exclusive(() => incoming.apply(data, scope, actor, valid))
+    },
+    async organize(data, scope, actor, valid = () => true) {
+      await prepare(true)
+      return exclusive(() => {
+        check(valid(), 401)
+        filing.recover()
+        if (data.action === 'state') return filing.list(scope)
+        if (data.action === 'pending')
+          return { items: filing.pending(scope, data.limit).map((r) => present(r, scope)) }
+        return filing.apply(data, scope, actor) ?? { ok: true }
+      })
+    },
     page: (data, scope) =>
       pages.page(data, [revision, data?.collection ? collections.current() : 0, scope?.key], scope),
     totalVideos: pages.totalVideos,
@@ -622,14 +658,23 @@ export async function library(
           throw err
         }
       }),
-    modify: (id, action, data) =>
+    modify: (id, action, data, scope, valid = () => true) =>
       exclusive(() => {
         if (!['trash', 'restore', 'purge'].includes(action)) throw Error('Unknown action')
         const trashing = action === 'trash'
         const row = trashing ? get.get(id) : db.prepare('SELECT * FROM trash WHERE id=?').get(id)
         if (trashing && (row?.motion || row?.parent))
           throw Object.assign(Error('Live Photo pairs are protected'), { status: 409 })
-        mounts.modify(row, action, data)
+        check(row, 404)
+        check(valid(), 401)
+        if (scope) check(action !== 'purge' && (!trashing || scope.allows(row.id)), 403)
+        filing.checkSource(row, scope)
+        if (trashing) {
+          check(data?.version === row.version && (!scope || data.location === filing.details(row).location))
+          if (data.location) check(data.location === filing.details(row).location)
+          const v = filing.details(row).physical
+          mounts.modify({ ...row, version: v }, action, { ...data, version: v })
+        } else mounts.modify(row, action, data)
         revision++
         if (action === 'restore') ready = false
         if (trashing) {

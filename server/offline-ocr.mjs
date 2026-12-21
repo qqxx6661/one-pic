@@ -78,7 +78,7 @@ async function recognize(jpeg, signal) {
 async function sample(file, signal, atMs, kind = 'text') {
   signal.throwIfAborted()
   const handle =
-    process.platform === 'darwin'
+    process.platform !== 'linux'
       ? (await file.reopen())?.handle
       : await open('/proc/self/fd/' + file.handle.fd, 'r')
   if (!handle) throw Error('Media changed')

@@ -490,7 +490,7 @@ export function Resources({ ocr, folders }: { ocr: Ocr; folders: () => void }) {
           paused={ocr.status?.suspended}
           source={
             desktop
-              ? '本机 · Apple Vision'
+              ? '本机 · 系统文字识别'
               : ocr.status?.enhanced
                 ? '主容器抽帧 · 推理容器增强识别'
                 : '主容器 · 文字识别'

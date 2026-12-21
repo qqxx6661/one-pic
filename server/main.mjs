@@ -131,7 +131,12 @@ export async function createApp({
     if (read && path === '/')
       return send(
         200,
-        desktop ? html.replace('<head>', '<head><meta name="desktop" content="mac">') : html,
+        desktop
+          ? html.replace(
+              '<head>',
+              '<head><meta name="desktop" content="' + (process.platform === 'win32' ? 'win' : 'mac') + '">',
+            )
+          : html,
         'text/html; charset=utf-8',
       )
     const type = { js: 'text/javascript', css: 'text/css', webp: 'image/webp', mp4: 'video/mp4' }[
@@ -199,9 +204,15 @@ export async function createApp({
       if (reader || req.method !== 'POST' || req.headers['content-type'] !== 'application/json')
         return send(403)
       const { data } = await readJson(req)
+      if (data?.action === 'hardware' && typeof data.enabled === 'boolean' && desktop.enable && valid())
+        return json(desktop.enable(data.enabled))
+      if (data?.action === 'download' && desktop.download && !desktop.picking && valid()) {
+        void desktop.download()
+        return json(desktop.downloadStatus())
+      }
       if (!data || Object.keys(data).length !== 1 || !['add', 'models'].includes(data.action))
         return send(400)
-      if (desktop.picking) return send(409)
+      if (desktop.picking || desktop.downloadStatus?.().phase === 'loading') return send(409)
       desktop.picking = true
       try {
         const config = await desktop.pick(data.action)
@@ -284,7 +295,9 @@ export async function createApp({
           locations: catalog.locations(),
           history: trends.samples(),
           dataPath: desktop
-            ? '~/Library/Containers/local.onepic.desktop/Data/Library/Application Support/One Pic'
+            ? process.platform === 'win32'
+              ? '%LOCALAPPDATA%/One Pic/Data'
+              : '~/Library/Containers/local.onepic.desktop/Data/Library/Application Support/One Pic'
             : maintenanceOptions?.containerPaths
               ? dirname(database)
               : undefined,
@@ -311,6 +324,8 @@ export async function createApp({
         const state = async () => ({
           configured: !!ai,
           desktopModels: desktop ? desktop.hasModels() : undefined,
+          hardware: desktop?.hardware?.(),
+          download: desktop?.downloadStatus?.(),
           online: !!(await ai?.status()),
           enhanced: ocr.enhanced,
           ...vision.status(),
@@ -399,6 +414,64 @@ export async function createApp({
         }
       }
       const progress = () => ocr.status(req.headers['x-onepic-compact'] === '1' ? [] : undefined)
+      if (path === '/api/v1/upload') {
+        if (req.method !== 'POST') return send(405)
+        let data
+        if (req.headers['content-type'] === 'application/octet-stream') {
+          const buffers = []
+          let n = 0
+          for await (const buf of req) {
+            if ((n += buf.length) > 2097152) return send(413)
+            buffers.push(buf)
+          }
+          data = {
+            action: 'chunk',
+            chunk: Buffer.concat(buffers),
+            offset: Number(req.headers['x-onepic-offset']),
+            id: req.headers['x-onepic-upload'],
+          }
+        } else {
+          if (req.headers['content-type'] !== 'application/json') return send(415)
+          const body = await readJson(req)
+          if (!body.data || !['start', 'finish', 'cancel', 'sync'].includes(body.data.action))
+            return send(400)
+          data = body.data
+        }
+        try {
+          return json(await catalog.upload(data, scope, session.user.id, valid))
+        } catch (e) {
+          return send(
+            e.status || 409,
+            JSON.stringify({ error: e.status ? e.message : '写入失败，请检查存储位置和权限' }),
+            'application/json',
+          )
+        }
+      }
+      if (path === '/api/v1/filing') {
+        if (req.method !== 'POST' || req.headers['content-type'] !== 'application/json') return send(415)
+        const { data, error } = await readJson(req, 65536)
+        if (error || !data) return send(error || 400)
+        try {
+          if (data.action === 'trash') {
+            await catalog.modify(data.media, 'trash', { ...data, confirm: data.confirm }, scope, valid)
+            return json({ ok: true })
+          }
+          return json(await catalog.organize(data, scope, session.user.id, valid))
+        } catch (e) {
+          const code = e.status || (['EPERM', 'EACCES', 'EROFS'].includes(e.code) ? 403 : 409)
+          return send(
+            code,
+            JSON.stringify({
+              error: e.status
+                ? e.message
+                : code === 403
+                  ? '没有写入权限'
+                  : '无法操作，请检查目录、文件名和磁盘是否支持硬链接',
+            }),
+            'application/json',
+          )
+        }
+      }
       if (path === '/api/v1/collections') {
         if (!read && req.method !== 'POST') return send(405)
         if (!read && req.headers['content-type'] !== 'application/json') return send(415)
@@ -407,6 +480,13 @@ export async function createApp({
         await catalog.prepare(true)
         if (!valid()) return send(401)
         try {
+          if (
+            !scope &&
+            !read &&
+            (body.data?.action === 'create' ||
+              (body.data?.action === 'set' && body.data.album !== 'favorites'))
+          )
+            return send(409)
           return json(read ? catalog.collections.list(scope) : catalog.collections.update(body.data, scope))
         } catch (err) {
           if ([400, 403, 404, 409, 413].includes(err.status)) return send(err.status)

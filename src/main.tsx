@@ -1,3 +1,5 @@
+import { Inbox } from 'lucide-react'
+import { useFiling, InboxView, AlbumMode, AlbumPanel, FilingLocations } from './Filing'
 import { desktop } from './library'
 import { version as appVersion } from '../package.json'
 import { useInference, usePictureSearch } from './Inference'
@@ -91,6 +93,7 @@ const primary = [
   ['相册', Albums],
   ['视频', Video],
   ['收藏', Heart],
+  ['待整理', Inbox],
 ] as const
 const nav = [
   ...primary,
@@ -244,6 +247,7 @@ const links: Record<Page, string> = {
   图库: '',
   视频: '#videos',
   收藏: '#favorites',
+  待整理: '#inbox',
   相册: '#albums',
   图库文件夹: '#folders',
   智能搜索: '#search',
@@ -363,6 +367,19 @@ function App({
   }, [])
   const store = useFolders(lock, toast)
   const shared = useCollections(disk && auth === 'ready', lock, toast, () => setGeneration((n) => n + 1))
+  const filing = useFiling(
+    disk && auth === 'ready',
+    page === '待整理',
+    () => {
+      shared.rescan()
+      setGeneration((i) => i + 1)
+      if (disk && !reader) void store.refresh().catch(() => {})
+    },
+    toast,
+  )
+  useEffect(() => {
+    if (disk && (sheet === 'album' || page === '相册' || page === '图库文件夹')) void filing.load()
+  }, [generation, page, sheet])
   const albums: Album[] = disk ? shared.albums : localAlbums
   function liked(item: Media) {
     return disk ? shared.contains(item) : containsMedia(favs, item)
@@ -572,7 +589,12 @@ function App({
         }
       : flags
   const hasFolders = store.folders.some((f) => f.mode)
-  const books: Album[] = [...albums, ...(showDemo ? demoAlbums : [])]
+  const books: Album[] = showcase
+    ? filing.albums.map((a) => ({
+        name: a.name,
+        ids: Object.keys(filing.groups).filter((id) => filing.groups[id] === a.id),
+      }))
+    : [...albums, ...(showDemo ? demoAlbums : [])]
   const current = books.find((x) => (disk ? x.id : x.name) === album)
   useEffect(() => {
     if (disk && album && !current) {
@@ -783,26 +805,16 @@ function App({
     setAlbum('')
   }
   async function putAlbum(name: string) {
-    if (disk) {
-      const book = albums.find((a) => a.name === name)
-      const item = focus?.item
-      const result =
-        book?.id && item
-          ? await shared.select(item, book.id)
-          : await shared.write({ action: 'create', name, media: item?.id, version: item?.version })
-      if (!result) return
-      if (current && current.id === book?.id) setFocus(null)
-      const removed = book?.id && !result.item?.collections.includes(book.id)
-      setSheet(null)
-      setDraft('')
-      toast(!item ? '已创建相册' : removed ? '已从相册移除' : '已添加到 ' + name)
-      return
-    }
     const existing = albums.find((a) => a.name === name)
     const id = focus?.item.id
     const ids = existing?.ids ?? []
     const next = focus ? toggleMedia(ids, focus.item) : []
-    const updated = [...albums.filter((a) => a.name !== name), { name, ids: next }]
+    const updated = [
+      ...albums
+        .filter((a) => a.name !== name)
+        .map((a) => ({ ...a, ids: a.ids.filter((i) => i !== id && i !== focus?.item.live?.id) })),
+      { name, ids: next },
+    ]
     setAlbums(updated)
     persist('albums', updated)
     setDraft('')
@@ -891,12 +903,14 @@ function App({
     setAlbum(id)
     window.scrollTo(0, 0)
   }
-  const tabs = primary.map(([name, Icon]) => (
-    <button key={name} aria-current={page === name ? 'page' : undefined} onClick={() => go(name)}>
-      <Icon size={20} />
-      {name}
-    </button>
-  ))
+  const tabs = primary
+    .filter(([name]) => managed || name !== '待整理')
+    .map(([name, Icon]) => (
+      <button key={name} aria-current={page === name ? 'page' : undefined} onClick={() => go(name)}>
+        <Icon size={20} />
+        {name}
+      </button>
+    ))
   return (
     <>
       <header data-collapsed={collapsed} className={page === '智能搜索' ? 'searching' : undefined}>
@@ -1024,8 +1038,9 @@ function App({
           {nav
             .filter(([name]) =>
               reader
-                ? ['图库', '视频', '收藏', '相册', '智能搜索'].includes(name)
-                : managed || ((!mac || name !== '插件中心') && !['资源监控', '账号管理'].includes(name)),
+                ? ['图库', '视频', '收藏', '相册', '待整理', '智能搜索'].includes(name)
+                : managed ||
+                  ((!mac || name !== '插件中心') && !['资源监控', '账号管理', '待整理'].includes(name)),
             )
             .map(([name, Icon]) => (
               <div key={name}>
@@ -1070,7 +1085,13 @@ function App({
             <Settings2 size={17} />
           </button>
           <small className="appVersion">
-            {mac ? 'Mac 预览版' : desktop ? 'Mac 0.2 · 核心 ' + appVersion : 'One Pic · v' + appVersion}
+            {mac
+              ? 'Mac 预览版'
+              : desktop
+                ? (document.querySelector('meta[name=desktop]')?.getAttribute('content') === 'win'
+                    ? 'Windows '
+                    : 'Mac ') + appVersion
+                : 'One Pic · v' + appVersion}
           </small>
         </div>
       </aside>
@@ -1086,6 +1107,15 @@ function App({
               : ''
         }
       >
+        {managed && page === '待整理' && (
+          <InboxView
+            s={filing}
+            paused={!!sheet || drawer || !!focus}
+            liked={liked}
+            like={like}
+            create={() => setSheet('album')}
+          />
+        )}
         {gallery && months && months.length > 1 && (
           <Timeline months={months} loaded={visible.length} jump={jump} />
         )}
@@ -1105,7 +1135,8 @@ function App({
                 </button>
               )}
               <h1 className={album ? 'albumTitle' : undefined}>{current?.name || page}</h1>
-              {disk && !reader && current && (
+              {current && managed && <AlbumMode s={filing} id={current.id ?? current.name} />}
+              {disk && !reader && current && !filing.albums.some((a) => a.id === current.id) && (
                 <button className="icon" title="管理相册" onClick={() => setSheet('manage')}>
                   <Ellipsis size={20} />
                 </button>
@@ -1281,7 +1312,7 @@ function App({
           <>
             <div className="heading">
               <h1>相册</h1>
-              {!reader && (
+              {(!reader || filing.spaces.length > 0) && (
                 <button
                   className="primary right"
                   onClick={() => {
@@ -1298,7 +1329,7 @@ function App({
               <p className="intro">
                 {reader
                   ? '只显示你有权查看的相册内容。'
-                  : '同一张照片或同一个视频可以加入多个相册。收藏只对自己可见。'}
+                  : '每项影像只归属一个相册。更换相册会移动原件，收藏仅自己可见。'}
               </p>
             )}
             {disk && !reader && <LegacyCollections store={shared} compact />}
@@ -1526,6 +1557,7 @@ function App({
                 await changed(text)
               }}
             />
+            <FilingLocations s={filing} />
             <div className="tool folderExtras">
               <ScanSchedule ocr={ocr} />
               <Trash store={store} changed={changed} />
@@ -1633,7 +1665,7 @@ function App({
           liked={liked(focus.item)}
           like={() => like(focus.item)}
           album={
-            reader
+            reader && !focus.item.canFile
               ? undefined
               : () => {
                   setSlideshow(false)
@@ -1658,7 +1690,7 @@ function App({
               filter: '筛选图库',
               manage: '管理相册',
               import: '导入到浏览器',
-              album: focus ? '添加到相册' : '新建相册',
+              album: focus ? '移入相册' : '新建相册',
               delete: focus?.item.writable ? '移入回收站？' : '移除导入副本',
             }[sheet]
           }
@@ -1783,7 +1815,17 @@ function App({
               </label>
             </>
           )}
-          {sheet === 'album' && (
+          {sheet === 'album' && managed && (
+            <AlbumPanel
+              s={filing}
+              item={focus?.item}
+              done={() => {
+                setSheet(null)
+                setFocus(null)
+              }}
+            />
+          )}
+          {sheet === 'album' && !managed && (
             <>
               {focus &&
                 albums.map((a) => (

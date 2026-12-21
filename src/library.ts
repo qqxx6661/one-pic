@@ -31,6 +31,9 @@ export type Media = {
   origin: 'sample' | 'browser' | 'disk' | 'linked'
   bytes?: number
   folder?: string
+  canFile?: boolean
+  previousAlbums?: string[]
+  placement?: string
   writable?: boolean
   relativeName?: string
   version?: string

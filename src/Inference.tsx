@@ -18,6 +18,8 @@ type IndexStatus = {
 }
 type State = IndexStatus & {
   desktopModels?: boolean
+  download?: { phase: string; bytes: number }
+  hardware?: { preferred: string; enabled: boolean; provider: string }
   configured: boolean
   online: boolean
   enhanced: boolean
@@ -53,7 +55,8 @@ export function useInference(enabled: boolean, ocr: Ocr) {
         if (data.configured || data.duplicates)
           timer = window.setTimeout(
             poll,
-            data.counts.running ||
+            data.download?.phase === 'loading' ||
+              data.counts.running ||
               data.counts.queued ||
               data.video?.counts.running ||
               data.video?.counts.queued ||
@@ -96,7 +99,7 @@ export function useInference(enabled: boolean, ocr: Ocr) {
         : video
           ? '视频画面检索'
           : '照片画面检索'
-    async function installModels() {
+    async function installModels(download = false) {
       if (!desktop || pending) return
       busy(true)
       fail('')
@@ -104,7 +107,7 @@ export function useInference(enabled: boolean, ocr: Ocr) {
         const r = await fetch('/api/v1/desktop', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'models' }),
+          body: JSON.stringify({ action: download ? 'download' : 'models' }),
         })
         if (r.status === 401) {
           lock()
@@ -113,7 +116,11 @@ export function useInference(enabled: boolean, ocr: Ocr) {
         if (!r.ok) throw Error()
         if (r.status !== 204) refresh((n) => n + 1)
       } catch {
-        fail('请先解压模型包，再选择包含三个模型文件的文件夹。文件不完整或版本不匹配时不会安装。')
+        fail(
+          download
+            ? '未能开始下载，请稍后重试。'
+            : '请先解压模型包，再选择包含三个模型文件的文件夹。文件不完整或版本不匹配时不会安装。',
+        )
       } finally {
         busy(false)
       }
@@ -177,6 +184,8 @@ export function useInference(enabled: boolean, ocr: Ocr) {
           ? status?.[target] && {
               ...status[target],
               desktopModels: undefined,
+              download: undefined,
+              hardware: undefined,
               configured: true,
               online: true,
               enhanced: false,
@@ -185,6 +194,8 @@ export function useInference(enabled: boolean, ocr: Ocr) {
             ? status?.video && {
                 ...status.video,
                 desktopModels: status.desktopModels,
+                download: status.download,
+                hardware: status.hardware,
                 configured: status.configured,
                 online: status.online,
                 enhanced: status.enhanced,
@@ -247,10 +258,26 @@ export function VisionPlugin({ ai, changed }: { ai: VisionControl; changed: (ins
       ) : needsModels ? (
         <>
           <p>
-            照片和视频共用一个本机 SigLIP 模型包，约 365
-            MiB。解压并选择模型目录，校验后复制到本机应用数据目录。原片不会上传。
+            照片和视频共用一个本机 SigLIP 模型包，约 365 MiB。点击下载会连接 Hugging
+            Face，校验后安装至本机。也可离线选择解压目录。原片不会上传。
           </p>
-          <button className="primary" disabled={ai.pending} onClick={() => void ai.installModels()}>
+          <button
+            className="primary"
+            disabled={ai.pending || s.download?.phase === 'loading'}
+            onClick={() => void ai.installModels(true)}
+          >
+            {s.download?.phase === 'loading'
+              ? '正在下载和校验 · ' + Math.floor(s.download.bytes / 1048576) + ' MiB'
+              : '下载并安装模型'}
+          </button>{' '}
+          {s.download?.phase === 'failed' && (
+            <p role="alert">下载或校验失败。请检查网络及可用空间，也可以选择本地目录。</p>
+          )}
+          <button
+            className="soft"
+            disabled={ai.pending || s.download?.phase === 'loading'}
+            onClick={() => void ai.installModels()}
+          >
             {ai.pending ? '正在校验…' : '选择模型文件夹'}
           </button>
         </>
@@ -347,7 +374,7 @@ export function EnhancedText({ ai }: { ai: Inference }) {
           <strong>关闭 · 轻量模式</strong>
           <p>
             {desktop
-              ? '使用 Apple Vision 离线识别中英文，长边最多 1120 像素。适合清晰文字，资源占用较低。'
+              ? '使用 系统文字识别引擎离线识别，长边最多 1120 像素。适合清晰文字，资源占用较低。'
               : '内置 Tesseract。内存需求较低，适合清晰的印刷文字。小字、倾斜和中英混排更容易漏读。'}
           </p>
         </div>
@@ -355,13 +382,16 @@ export function EnhancedText({ ai }: { ai: Inference }) {
           <strong>开启 · 增强模式</strong>
           <p>
             {desktop
-              ? '长边提高至 2240 像素，并启用系统语言纠错。有助于识别小字，速度较慢，也可能误改专有名词。'
+              ? '长边提高至 2240 像素，在 Mac 上同时启用语言纠错。有助于识别小字，速度较慢，也可能误改专有名词。'
               : 'PP-OCRv4 更擅长中文、小字和复杂背景，会增加 CPU 和内存负载，英文空格仍可能丢失。'}
           </p>
         </div>
       </div>
       {desktop ? (
-        <p>两种模式都使用 Mac 自带的文字识别，无需安装画面检索模型。切换影响新任务，也可重新识别已有照片。</p>
+        <p>
+          两种模式都使用系统自带的文字识别，Windows 需安装对应语言的 OCR
+          包，无需安装画面检索模型。切换影响新任务，也可重新识别已有照片。
+        </p>
       ) : (
         <>
           <p>

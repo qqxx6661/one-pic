@@ -1,4 +1,5 @@
 import { trackWorker } from './resources.mjs'
+import { join } from 'node:path'
 import { spawn } from 'node:child_process'
 
 // The bundled FFmpeg is built without external x86 assembler. Its remaining
@@ -6,7 +7,9 @@ import { spawn } from 'node:child_process'
 // implementation there for every decode, including scene and duplicate jobs.
 export const codecFlags = process.platform === 'darwin' && process.arch === 'x64' ? ['-cpuflags', '0'] : []
 
+const win = process.platform === 'win32'
 const formats = {
+  'image/tiff': 'tiff_pipe',
   'image/jpeg': 'jpeg_pipe',
   'image/png': 'png_pipe',
   'image/webp': 'webp_pipe',
@@ -29,7 +32,7 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
   const video = type.startsWith('video/')
   const semantic = kind === 'vision' || kind === 'videoVision' || kind === 'scene'
   if (signal.aborted || !size || (!heif && !formats[type]) || (motion && !(paired && video))) return null
-  if (heif && !apple) {
+  if (heif && !apple && !win) {
     // libvips auto-detects loaders. Refuse disguised files before invoking it.
     const head = Buffer.alloc(12)
     if (
@@ -77,7 +80,9 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
           '-c:v',
           ...(apple
             ? ['h264_videotoolbox', '-allow_sw', '1', '-b:v', '2400k']
-            : ['libx264', '-preset', 'ultrafast', '-crf', '24']),
+            : win
+              ? ['h264_mf', '-b:v', '2400k']
+              : ['libx264', '-preset', 'ultrafast', '-crf', '24']),
           '-pix_fmt',
           'yuv420p',
           '-c:a',
@@ -118,60 +123,64 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
   const command =
     apple && heif
       ? ['OnePicTool', 'photo', String(kind === 'display' ? 1920 : edge)]
-      : heif
-        ? [
-            'vipsthumbnail',
-            '--vips-concurrency=1',
-            '--vips-cache-max=0',
-            '-s',
-            kind === 'display' ? '1920>' : edge + '>',
-            '--output',
-            '.jpg[strip,Q=84]',
-            '/proc/self/fd/3',
-          ]
-        : [
-            'ffmpeg',
-            ...codecFlags,
-            '-nostdin',
-            '-hide_banner',
-            '-loglevel',
-            video ? 'info' : 'error',
-            '-nostats',
-            '-max_alloc',
-            '67108864',
-            '-filter_threads',
-            '1',
-            '-threads',
-            '1',
-            '-probesize',
-            '1048576',
-            '-analyzeduration',
-            '1000000',
-            '-max_pixels',
-            '64000000',
-            '-protocol_whitelist',
-            'fd',
-            '-f',
-            formats[type],
-            ...(video && !motion && !text && !semantic && kind !== 'sample' ? ['-skip_frame', 'nokey'] : []),
-            ...(kind === 'scene' ? ['-skip_frame', 'noref'] : []),
-            ...(atMs ? ['-ss', String(atMs / 1000)] : []),
-            // Slow read-ahead for long clips while the decoder produces its first frame.
-            ...(video && !motion && !text && !semantic && size > 8 * 1024 * 1024
-              ? ['-readrate', '12', '-readrate_initial_burst', '0.1']
-              : []),
-            ...(!enhanced && type === 'image/jpeg' && size >= 131072 ? ['-lowres', '1'] : []),
-            '-fd',
-            '3',
-            '-i',
-            'fd:',
-            '-map',
-            video ? '0:V:0' : '0:v:0',
-            ...encode,
-          ]
+      : win && heif
+        ? [join(process.env.ONEPIC_BIN, 'OnePic.exe'), 'photo', String(kind === 'display' ? 1920 : edge)]
+        : heif
+          ? [
+              'vipsthumbnail',
+              '--vips-concurrency=1',
+              '--vips-cache-max=0',
+              '-s',
+              kind === 'display' ? '1920>' : edge + '>',
+              '--output',
+              '.jpg[strip,Q=84]',
+              '/proc/self/fd/3',
+            ]
+          : [
+              'ffmpeg',
+              ...codecFlags,
+              '-nostdin',
+              '-hide_banner',
+              '-loglevel',
+              video ? 'info' : 'error',
+              '-nostats',
+              '-max_alloc',
+              '67108864',
+              '-filter_threads',
+              '1',
+              '-threads',
+              '1',
+              '-probesize',
+              '1048576',
+              '-analyzeduration',
+              '1000000',
+              '-max_pixels',
+              '64000000',
+              '-protocol_whitelist',
+              'fd',
+              '-f',
+              formats[type],
+              ...(video && !motion && !text && !semantic && kind !== 'sample'
+                ? ['-skip_frame', 'nokey']
+                : []),
+              ...(kind === 'scene' ? ['-skip_frame', 'noref'] : []),
+              ...(atMs ? ['-ss', String(atMs / 1000)] : []),
+              // Slow read-ahead for long clips while the decoder produces its first frame.
+              ...(video && !motion && !text && !semantic && size > 8 * 1024 * 1024
+                ? ['-readrate', '12', '-readrate_initial_burst', '0.1']
+                : []),
+              ...(!enhanced && type === 'image/jpeg' && size >= 131072 ? ['-lowres', '1'] : []),
+              '-fd',
+              win ? '0' : '3',
+              '-i',
+              'fd:',
+              '-map',
+              video ? '0:V:0' : '0:v:0',
+              ...encode,
+            ]
   const child = spawn(
-    apple ? command[0] : '/bin/sh',
-    apple
+    apple || win ? command[0] : '/bin/sh',
+    apple || win
       ? command.slice(1)
       : [
           '-c',
@@ -181,8 +190,9 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
           ...command,
         ],
     {
-      stdio: ['ignore', 'pipe', 'pipe', handle.fd],
-      env: { PATH: process.env.PATH, MALLOC_ARENA_MAX: '1', OMP_NUM_THREADS: '1' },
+      windowsHide: true,
+      stdio: win ? [handle.fd, 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe', handle.fd],
+      env: win ? process.env : { PATH: process.env.PATH, MALLOC_ARENA_MAX: '1', OMP_NUM_THREADS: '1' },
     },
   )
   trackWorker(

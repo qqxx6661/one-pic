@@ -94,7 +94,7 @@ export function FolderPicker({ store, done }: Props) {
                   <strong>选择第一个文件夹</strong>
                   <small>
                     {desktop ? (
-                      '从 Mac 或外接硬盘选择 · 可写时默认读写'
+                      '从电脑或外接硬盘选择 · 可写时默认读写'
                     ) : (
                       <>可用来源 {store.folders.length} 个 · 默认只读</>
                     )}
