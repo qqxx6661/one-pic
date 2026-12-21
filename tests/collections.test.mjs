@@ -67,7 +67,8 @@ test('collections persist in a read-only library and targeted writes do not repl
   lib = await start()
   assert.deepEqual(lib.collections.list(), { revision: renamed.revision, albums: renamed.albums })
   assert.equal(lib.page({ collection: album }).total, 3)
-  assert.deepEqual(lib.page({ collection: 'favorites' }).items[0].collections, [album, 'favorites'])
+  // SQLite orders by album ID. Random hex IDs such as "fe…" sort after "favorites".
+  assert.deepEqual(lib.page({ collection: 'favorites' }).items[0].collections, [album, 'favorites'].sort())
   assert.throws(() => lib.collections.update({ action: 'delete', album, revision: renamed.revision }), {
     status: 400,
   })
