@@ -1,3 +1,4 @@
+import { desktop } from './library'
 import { operation } from './operations'
 import { useEffect, useState } from 'react'
 import {
@@ -37,7 +38,7 @@ type Worker = {
 }
 const reasons = {
   waiting: '正在采样，暂时逐项处理',
-  full: '全速处理，仍受容器配额和内存余量限制',
+  full: desktop ? '全速处理，仍会在内存不足时减速' : '全速处理，仍受容器配额和内存余量限制',
   fallback: '资源信息不完整，暂时逐项处理',
   eco: '保持单任务，减少对其他服务的影响',
   memory: '可用内存不足，暂缓后台识别和索引',
@@ -145,7 +146,7 @@ function Meters({ data }: { data: Report }) {
   const cpu = container.cpuCores
   const memory = container.memory?.used ?? data.processRss
   const storage = appBytes(data)
-  const main = container.isolated ? '主容器' : '进程估算'
+  const main = desktop ? '图库服务' : container.isolated ? '主容器' : '进程估算'
   return (
     <div className="meters">
       <section>
@@ -434,8 +435,8 @@ export function Resources({ ocr, folders }: { ocr: Ocr; folders: () => void }) {
         <details>
           <summary>调节依据与间隔</summary>
           <p>
-            模式对整个图库生效，统一调度扫描、缩略图、文字识别和画面索引。全速可能影响其他服务，仍遵守 Docker
-            限额。本次最高并行 {workload.peak}。
+            模式对整个图库生效，统一调度扫描、缩略图、文字识别和画面索引。全速可能影响其他应用。本次最高并行{' '}
+            {workload.peak}。
           </p>
           <p>数据卷可用空间低于 {bytes(data.schedule.reserve)} 时暂缓后台工作，空间恢复后继续。</p>
           <p>
@@ -458,14 +459,15 @@ export function Resources({ ocr, folders }: { ocr: Ocr; folders: () => void }) {
       <div className="pluginMeters">
         {data.vision && (
           <p>
-            本地推理容器{data.aiOnline ? '在线，空闲约 45 秒释放模型。' : '离线，当前仅显示图库进程数据。'}
+            {desktop ? '本机推理引擎' : '本地推理容器'}
+            {data.aiOnline ? '在线，空闲约 45 秒释放模型。' : '离线，当前仅显示图库进程数据。'}
           </p>
         )}
         {previews && (
           <Work
             name="缩略图"
             icon={Images}
-            source="主容器 · 照片缩略图与视频封面"
+            source={desktop ? '本机 · 照片缩略图与视频封面' : '主容器 · 照片缩略图与视频封面'}
             installed={previews.installed}
             paused={previews.paused}
             cache
@@ -485,7 +487,13 @@ export function Resources({ ocr, folders }: { ocr: Ocr; folders: () => void }) {
           icon={ScanText}
           installed={!!ocr.status?.engine}
           paused={ocr.status?.suspended}
-          source={ocr.status?.enhanced ? '主容器抽帧 · 推理容器增强识别' : '主容器 · 文字识别'}
+          source={
+            desktop
+              ? '本机 · Apple Vision'
+              : ocr.status?.enhanced
+                ? '主容器抽帧 · 推理容器增强识别'
+                : '主容器 · 文字识别'
+          }
           meter={workers.ocr}
           storage={data.pluginBytes.ocr ?? 0}
           note={!ocr.status?.engine ? '未启用' : ocr.status.suspended ? '已暂停' : unfinished + ' 项待完成'}
@@ -509,12 +517,12 @@ export function Resources({ ocr, folders }: { ocr: Ocr; folders: () => void }) {
                 paused={index.suspended}
                 source={
                   name === '视频智能分段'
-                    ? '主容器 · 镜头检测与预览，索引只统计时间点'
+                    ? '本地 · 镜头检测与预览，索引只统计时间点'
                     : name === '重复与相似照片'
-                      ? '主容器 · 文件指纹和画面特征'
+                      ? '本地 · 文件指纹和画面特征'
                       : name === '视频画面检索'
-                        ? '主容器抽帧 · 推理容器编码视频帧'
-                        : '主容器读取照片 · 推理容器编码照片和查询文字'
+                        ? '本地抽帧和视频画面编码'
+                        : '本地照片和查询文字编码'
                 }
                 meter={meter ?? emptyWorker}
                 storage={storage ?? 0}
@@ -533,11 +541,14 @@ export function Resources({ ocr, folders }: { ocr: Ocr; folders: () => void }) {
       <details className="metricHelp">
         <summary>用量统计说明</summary>
         <p>
-          主服务与推理容器分开统计。无法读取配额时用进程用量估算。整机数据以容器可见的系统统计为准。数据卷已用空间包含同卷其他文件。
+          {desktop
+            ? '统计图库服务和可采样的解码、识别进程，不含界面进程。模型计算与图库服务共享内存，CPU 归属为估算。系统可用内存含非活跃页。'
+            : '主服务与推理容器分开统计。无法读取配额时用进程用量估算。整机数据以容器可见的系统统计为准。'}
+          数据卷已用空间包含同卷其他文件。
         </p>
         <p>
           近期 CPU 按两次采样之间的用量估算。峰值取采到的单个工作进程最高内存。不同插件并行时无法分摊的 CPU
-          时间略过，用「≥」标明下限。各容器重启后分别重新计时。
+          时间略过，用「≥」标明下限。重启后重新计时。
         </p>
         <p>
           临时文件只统计插件专用目录。预览和轻量识别通过内存传递画面。索引内容包含文字和命中小图，或照片和视频帧向量。查重统计指纹内容。索引已计入图库数据库，不含表结构和页开销。照片和视频检索共享模型，推理耗时和
@@ -557,7 +568,7 @@ function Storage({ data, folders }: { data: Report; folders: () => void }) {
     <Disclosure
       icon={Folder}
       title="存储位置"
-      status={data.locations.length + ' 个映射'}
+      status={data.locations.length + (desktop ? ' 个目录' : ' 个映射')}
       summary={
         '选中 ' +
         selected +
@@ -574,10 +585,10 @@ function Storage({ data, folders }: { data: Report; folders: () => void }) {
         <article>
           <h3>
             <Folder size={18} />
-            原片 · {data.locations.length} 个媒体映射
+            原片 · {data.locations.length} 个媒体来源
           </h3>
           <p>
-            已使用 {paths.length} 个映射，选中 {selected} 个文件夹。挂载不会复制照片和视频。
+            已使用 {paths.length} 个来源，选中 {selected} 个文件夹。挂载不会复制照片和视频。
           </p>
           {data.locations.map((root) => (
             <details key={root.id} className="mapEntry">
@@ -586,14 +597,14 @@ function Storage({ data, folders }: { data: Report; folders: () => void }) {
                 {root.mode ? (root.mode === 'rw' ? '读写' : '只读') : '未启用'} · {root.selected.length} 项
               </summary>
               {root.selected.length ? (
-                root.selected.map((path) => <small key={path}>{path || '整个映射目录'}</small>)
+                root.selected.map((path) => <small key={path}>{path || '整个目录'}</small>)
               ) : (
                 <small>还没有选择文件夹</small>
               )}
               {root.mode === 'rw' && <small>回收站在原文件同级的隐藏目录，移入后仍占原盘空间。</small>}
             </details>
           ))}
-          <p>容器内的路径对应哪个 NAS 目录，可在 Container Station 的卷设置中核对。</p>
+          {!desktop && <p>容器内的路径对应哪个 NAS 目录，可在 Container Station 的卷设置中核对。</p>}
         </article>
         <article>
           <h3>
@@ -618,10 +629,10 @@ function Storage({ data, folders }: { data: Report; folders: () => void }) {
             )}
           </div>
           <p>
-            合计按数据库文件和缓存页大小计算，已包含文字、命中小图和画面索引。原件、Docker
-            镜像、容器日志和备份另计。
+            合计按数据库文件和缓存页大小计算，已包含文字、命中小图和画面索引。
+            {desktop ? '原件、应用和可选的画面检索模型另计。' : '原件、Docker 镜像、容器日志和备份另计。'}
           </p>
-          {data.vision && (
+          {!desktop && data.vision && (
             <p>
               默认推理配置另用 1 个通信卷 <code>/run/onepic-ai</code>，临时目录 <code>/tmp</code> 使用最多 16
               MiB 内存。模型随镜像安装。

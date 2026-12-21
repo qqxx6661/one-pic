@@ -128,7 +128,13 @@ export function mountStore(db, configs, database, desktop) {
     const allowWrite = capable && writable(path)
     const stored = adding ? undefined : choices.get(id)
     const initialMode =
-      desktop && !stored ? (allowWrite && config.preferWrite ? 'rw' : 'ro') : config.legacy ? 'ro' : null
+      desktop && !stored
+        ? adding && allowWrite && config.preferWrite
+          ? 'rw'
+          : 'ro'
+        : config.legacy
+          ? 'ro'
+          : null
     let current = (adding ? null : mode.get(id)?.mode) ?? initialMode
     if (current === 'rw' && !allowWrite) {
       current = 'ro'

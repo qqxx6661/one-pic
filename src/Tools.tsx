@@ -1,3 +1,4 @@
+import { desktop } from './library'
 import { operation } from './operations'
 import { Disclosure } from './Disclosure'
 import { PreviewSettings } from './Previews'
@@ -82,11 +83,12 @@ function TextPlugin({
         <details>
           <summary>识别方式与资源占用</summary>
           <p>
-            {ai.status?.enhanced
-              ? '增强模式使用 PP-OCRv4，长边最多 2240 像素。'
-              : '轻量模式使用 Tesseract，长边最多 1120 像素。'}
-            在 NAS 上使用
-            CPU，与媒体预览共享资源。可在「资源监控」调节处理速度。照片识别一次，实况只读静态照片，视频每 2
+            {desktop
+              ? '使用这台 Mac 自带的 Apple Vision 离线识别中英文。'
+              : ai.status?.enhanced
+                ? '增强模式使用 PP-OCRv4，长边最多 2240 像素。'
+                : '轻量模式使用 Tesseract，长边最多 1120 像素。'}
+            与媒体预览共享资源。可在「资源监控」调节处理速度。照片识别一次，实况只读静态照片，视频每 2
             秒识别一帧。短暂、小字或复杂背景可能漏识或误识。卸载时默认保留进度和索引，重新安装会继续之前的任务。
           </p>
         </details>

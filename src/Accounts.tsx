@@ -1,3 +1,4 @@
+import { desktop } from './library'
 import { useEffect, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, Folder, KeyRound, Plus, ShieldCheck, UserRound, X } from 'lucide-react'
 import type { Choice, useFolders } from './Folders'
@@ -38,7 +39,9 @@ function changed() {
   }
   location.reload()
 }
-const recoveryHelp = (
+const recoveryHelp = desktop ? (
+  <p>在 Mac 菜单栏选择「One Pic → 获取管理员恢复码」，验证 Mac 登录身份后获取一次性恢复码。10 分钟内有效。</p>
+) : (
   <details className="recoverHelp">
     <summary>如何获取管理员恢复码？</summary>
     <p>在 NAS 的 One Pic 主容器终端执行以下命令。恢复码仅能使用一次，10 分钟后过期。</p>
@@ -196,6 +199,7 @@ export function AccountGate({ children, brand }: { children: (u: User) => ReactN
   const setup = profile.phase !== 'login'
   const recovery = !setup && way === 'recover'
   const pair = !setup && way === 'pair'
+  const localSetup = desktop && profile.phase === 'setup'
   const migrate = profile.phase === 'migration'
   const codeLabel = migrate ? '原图库密码' : setup && profile.phase === 'setup' ? '初始化码' : '管理员恢复码'
   function switchTo(mode: typeof way) {
@@ -246,21 +250,29 @@ export function AccountGate({ children, brand }: { children: (u: User) => ReactN
                   : '登录私人图库'}
           </h2>
           <p>
-            {setup
-              ? migrate
-                ? '用旧密码确认图库归属。注册后请使用新账号登录。'
-                : profile.phase === 'claim'
-                  ? '已发现原有图库，请在容器终端获取恢复码。'
-                  : '请从主容器 /data/setup-code.txt 读取一次性初始化码。'
-              : recovery
-                ? '普通用户请联系管理员重置密码。管理员可通过 NAS 本地终端恢复。'
-                : pair
-                  ? '在已登录设备的「我的账号」中生成登录码，5 分钟内有效。'
-                  : '使用这台 NAS 上的 One Pic 账号。'}
+            {desktop
+              ? localSetup
+                ? '创建这台 Mac 的本机账号，下一步选择图库文件夹。与 NAS 账号相互独立。'
+                : setup || recovery
+                  ? '请使用本机管理员恢复码。普通用户请联系管理员。'
+                  : pair
+                    ? '输入本机账号生成的登录码。'
+                    : '使用这台 Mac 上的 One Pic 账号。'
+              : setup
+                ? migrate
+                  ? '用旧密码确认图库归属。注册后请使用新账号登录。'
+                  : profile.phase === 'claim'
+                    ? '已发现原有图库，请在容器终端获取恢复码。'
+                    : '请从主容器 /data/setup-code.txt 读取一次性初始化码。'
+                : recovery
+                  ? '普通用户请联系管理员重置密码。管理员可通过 NAS 本地终端恢复。'
+                  : pair
+                    ? '在已登录设备的「我的账号」中生成登录码，5 分钟内有效。'
+                    : '使用这台 NAS 上的 One Pic 账号。'}
           </p>
         </div>
         {!recovery && <Identity />}
-        {(setup || recovery || pair) && (
+        {!localSetup && (setup || recovery || pair) && (
           <label>
             {pair ? '一次性登录码' : codeLabel}
             <input
@@ -283,7 +295,7 @@ export function AccountGate({ children, brand }: { children: (u: User) => ReactN
             </label>
           )
         )}
-        {(setup || recovery) && recoveryHelp}
+        {!localSetup && (setup || recovery) && recoveryHelp}
         {error && <p role="alert">{error}</p>}
         <button className="primary" disabled={saving}>
           {saving ? '正在验证…' : setup ? '创建管理员并进入' : recovery ? '重置密码并进入' : '进入图库'}

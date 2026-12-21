@@ -1,3 +1,4 @@
+import { desktop } from './library'
 import { operation } from './operations'
 import { Disclosure } from './Disclosure'
 import { useEffect, useState } from 'react'
@@ -16,6 +17,7 @@ type IndexStatus = {
   counts: Partial<Record<'queued' | 'running' | 'complete' | 'failed' | 'paused', number>>
 }
 type State = IndexStatus & {
+  desktopModels?: boolean
   configured: boolean
   online: boolean
   enhanced: boolean
@@ -94,6 +96,28 @@ export function useInference(enabled: boolean, ocr: Ocr) {
         : video
           ? '视频画面检索'
           : '照片画面检索'
+    async function installModels() {
+      if (!desktop || pending) return
+      busy(true)
+      fail('')
+      try {
+        const r = await fetch('/api/v1/desktop', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'models' }),
+        })
+        if (r.status === 401) {
+          lock()
+          return
+        }
+        if (!r.ok) throw Error()
+        if (r.status !== 204) refresh((n) => n + 1)
+      } catch {
+        fail('请先解压模型包，再选择包含三个模型文件的文件夹。文件不完整或版本不匹配时不会安装。')
+      } finally {
+        busy(false)
+      }
+    }
     async function change(action: Action, value?: boolean, discard = false) {
       if (pending || !enabled) return
       if (
@@ -150,10 +174,17 @@ export function useInference(enabled: boolean, ocr: Ocr) {
     return {
       status:
         target === 'scenes' || target === 'duplicates'
-          ? status?.[target] && { ...status[target], configured: true, online: true, enhanced: false }
+          ? status?.[target] && {
+              ...status[target],
+              desktopModels: undefined,
+              configured: true,
+              online: true,
+              enhanced: false,
+            }
           : video
             ? status?.video && {
                 ...status.video,
+                desktopModels: status.desktopModels,
                 configured: status.configured,
                 online: status.online,
                 enhanced: status.enhanced,
@@ -166,6 +197,7 @@ export function useInference(enabled: boolean, ocr: Ocr) {
       pending,
       error,
       change,
+      installModels,
       batch,
     }
   }
@@ -183,8 +215,16 @@ export type VisionControl = Inference['clips']
 export function VisionPlugin({ ai, changed }: { ai: VisionControl; changed: (installed: boolean) => void }) {
   const s = ai.status
   const [discard, setDiscard] = useState(false)
-  const state =
-    ai.duplicate || ai.scene ? '可安装' : !s?.configured ? '需配置' : !s.online ? '服务离线' : '可安装'
+  const needsModels = desktop && !ai.duplicate && !ai.scene && s?.desktopModels === false
+  const state = needsModels
+    ? '需模型包'
+    : ai.duplicate || ai.scene
+      ? '可安装'
+      : !s?.configured
+        ? '需配置'
+        : !s.online
+          ? '服务离线'
+          : '可安装'
   const body = (
     <div className="offlinePlugin">
       <p>
@@ -198,12 +238,22 @@ export function VisionPlugin({ ai, changed }: { ai: VisionControl; changed: (ins
       </p>
       {ai.scene ? (
         <p>
-          每秒检查两帧，优先识别明显切换，可能漏掉渐变和短镜头。只保存时间点，预览图按需读取。无需推理容器。
+          每秒检查两帧，优先识别明显切换，可能漏掉渐变和短镜头。只保存时间点，预览图按需读取。无需下载模型。
         </p>
       ) : ai.duplicate ? (
-        <p>无需推理容器。首次比对需要顺序读取原片，可按文件夹分批加入。</p>
+        <p>无需下载模型。首次比对需要顺序读取原片，可按文件夹分批加入。</p>
       ) : !s ? (
         <p>正在检查本地推理服务…</p>
+      ) : needsModels ? (
+        <>
+          <p>
+            照片和视频共用一个本机 SigLIP 模型包，约 365
+            MiB。解压并选择模型目录，校验后复制到本机应用数据目录。原片不会上传。
+          </p>
+          <button className="primary" disabled={ai.pending} onClick={() => void ai.installModels()}>
+            {ai.pending ? '正在校验…' : '选择模型文件夹'}
+          </button>
+        </>
       ) : !s.configured ? (
         <p>
           需要部署本地推理容器。使用 <code>compose.ai.yaml</code>{' '}
@@ -214,7 +264,7 @@ export function VisionPlugin({ ai, changed }: { ai: VisionControl; changed: (ins
       ) : (
         <p>推理服务在线 · 模型按需加载，空闲约 45 秒释放。</p>
       )}
-      {s?.configured && (
+      {s?.configured && (!needsModels || s.installed) && (
         <div className="pluginActions">
           {s?.installed && (
             <label className="batchAuto uninstallOption">
@@ -229,7 +279,7 @@ export function VisionPlugin({ ai, changed }: { ai: VisionControl; changed: (ins
           )}
           <button
             className={s.installed ? 'soft' : 'primary'}
-            disabled={ai.pending || (!s.online && !s.installed)}
+            disabled={ai.pending || ((!s.online || needsModels) && !s.installed)}
             onClick={async () => {
               if (await ai.change(s.installed ? 'uninstall' : 'install', undefined, s.installed && discard))
                 changed(!s.installed)
@@ -295,25 +345,39 @@ export function EnhancedText({ ai }: { ai: Inference }) {
       <div className="modeChoices">
         <div className={!s?.enhanced ? 'current' : ''}>
           <strong>关闭 · 轻量模式</strong>
-          <p>内置 Tesseract。内存需求较低，适合清晰的印刷文字。小字、倾斜和中英混排更容易漏读。</p>
+          <p>
+            {desktop
+              ? '使用 Apple Vision 离线识别中英文，长边最多 1120 像素。适合清晰文字，资源占用较低。'
+              : '内置 Tesseract。内存需求较低，适合清晰的印刷文字。小字、倾斜和中英混排更容易漏读。'}
+          </p>
         </div>
         <div className={s?.enhanced ? 'current' : ''}>
           <strong>开启 · 增强模式</strong>
-          <p>PP-OCRv4 更擅长中文、小字和复杂背景，会增加 CPU 和内存负载，英文空格仍可能丢失。</p>
+          <p>
+            {desktop
+              ? '长边提高至 2240 像素，并启用系统语言纠错。有助于识别小字，速度较慢，也可能误改专有名词。'
+              : 'PP-OCRv4 更擅长中文、小字和复杂背景，会增加 CPU 和内存负载，英文空格仍可能丢失。'}
+          </p>
         </div>
       </div>
-      <p>
-        增强模式和画面检索共用一个推理镜像，首次拉取约 438
-        MiB，解压后占用更多磁盘。已部署时切换无需再下载，关闭也不会删除镜像。两种模式都会保存识别结果和命中小图。
-      </p>
-      <p>
-        {!s?.configured
-          ? '需要先部署 compose.ai.yaml 中的本地推理容器。'
-          : !s.online
-            ? '推理容器未连接。'
-            : '默认推理上限为 1 核、896 MiB，空闲约 45 秒释放模型。'}
-        切换只影响新任务，可在下方选择旧照片重新识别。
-      </p>
+      {desktop ? (
+        <p>两种模式都使用 Mac 自带的文字识别，无需安装画面检索模型。切换影响新任务，也可重新识别已有照片。</p>
+      ) : (
+        <>
+          <p>
+            增强模式和画面检索共用一个推理镜像，首次拉取约 438
+            MiB，解压后占用更多磁盘。已部署时切换无需再下载，关闭也不会删除镜像。两种模式都会保存识别结果和命中小图。
+          </p>
+          <p>
+            {!s?.configured
+              ? '需要先部署 compose.ai.yaml 中的本地推理容器。'
+              : !s.online
+                ? '推理容器未连接。'
+                : '默认推理上限为 1 核、896 MiB，空闲约 45 秒释放模型。'}
+            切换只影响新任务，可在下方选择旧照片重新识别。
+          </p>
+        </>
+      )}
     </section>
   )
 }

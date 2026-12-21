@@ -1,3 +1,4 @@
+import { desktop } from './library'
 import { version as appVersion } from '../package.json'
 import { useInference, usePictureSearch } from './Inference'
 import { SyncStatus, type SyncInfo } from './Queue'
@@ -495,7 +496,10 @@ function App({
         toast('无法扫描图库，请检查所选文件夹及读取权限')
         return
       }
-      if (!reader) await store.refresh()
+      if (!reader) {
+        const storage = await store.refresh()
+        if (desktop && auth === 'waiting' && !storage?.folders.some((f) => f.mode)) go('图库文件夹')
+      }
       if (disk && auth === 'ready') shared.rescan()
       seenBackground.current = Number(res.headers.get('X-OnePic-Background'))
       setLastSync(JSON.parse(res.headers.get('X-OnePic-Sync') ?? 'null'))
@@ -1065,7 +1069,9 @@ function App({
             </div>
             <Settings2 size={17} />
           </button>
-          <small className="appVersion">{mac ? 'Mac 预览版' : 'One Pic · v' + appVersion}</small>
+          <small className="appVersion">
+            {mac ? 'Mac 预览版' : desktop ? 'Mac 0.2 · 核心 ' + appVersion : 'One Pic · v' + appVersion}
+          </small>
         </div>
       </aside>
       <div className="pocketNav" role="navigation" aria-label="浏览">

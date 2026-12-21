@@ -560,6 +560,28 @@ export async function library(
       exclusive(async () => {
         if (!options.desktop || !valid()) throw Object.assign(Error(), { status: 403 })
         prepareState([config], database)
+        const existing = mounts.roots.find((r) => r.path === config.path)
+        if (existing) {
+          mounts.verify(existing)
+          const previous = { ...existing }
+          existing.capable = config.allowWrite === true
+          existing.nativeId = config.nativeId
+          mounts.verify(existing)
+          try {
+            if (!config.preferWrite) existing.mode = 'ro'
+            // Renew the grant without widening a selection or escalating the saved mode.
+            ready = false
+            await scan(existing)
+            return existing.id
+          } catch (err) {
+            Object.assign(existing, previous)
+            if (!config.preferWrite || !config.allowWrite) {
+              existing.mode = 'ro'
+              mounts.persist(existing)
+            }
+            throw err
+          }
+        }
         const root = mounts.register(config, true)
         try {
           ready = false

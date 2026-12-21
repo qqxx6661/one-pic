@@ -1,3 +1,4 @@
+import { desktop } from './library'
 import { useState } from 'react'
 import { ChevronRight, Trash2 } from 'lucide-react'
 import { showcase, type Media } from './library'
@@ -16,7 +17,7 @@ export type FolderInfo = {
   selection?: Choice[]
 }
 type Trashed = { id: string; mount: string; title: string; created: number }
-type Storage = { folders: FolderInfo[]; trash: Trashed[] }
+type Storage = { folders: FolderInfo[]; trash: Trashed[]; offline?: string[] }
 type Action = 'restore' | 'purge'
 
 export function useFolders(lock: () => void, toast: (text: string) => void) {
@@ -26,7 +27,9 @@ export function useFolders(lock: () => void, toast: (text: string) => void) {
     if (showcase) return
     const res = await fetch('/api/v1/folders')
     if (!res.ok) throw Error()
-    set(await res.json())
+    const result: Storage = await res.json()
+    set(result)
+    return result
   }
   async function write(path: string, body: object, simulate: () => Storage) {
     if (saving) return false
@@ -64,6 +67,30 @@ export function useFolders(lock: () => void, toast: (text: string) => void) {
   }
   return {
     ...data,
+    async pick() {
+      if (!desktop || saving) return false
+      setSaving(true)
+      try {
+        const r = await fetch('/api/v1/desktop', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'add' }),
+        })
+        if (r.status === 401) {
+          lock()
+          return false
+        }
+        if (r.status === 204) return false
+        if (!r.ok) throw Error()
+        await refresh()
+        return true
+      } catch {
+        toast('未能添加，请检查目录授权、磁盘连接或是否与已选文件夹重叠。')
+        return false
+      } finally {
+        setSaving(false)
+      }
+    },
     saving,
     refresh,
     async browse(

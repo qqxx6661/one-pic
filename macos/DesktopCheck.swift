@@ -10,7 +10,8 @@ func desktopCheck(_ web: WKWebView) async {
         let page = try await web.evaluateJavaScript("document.body.innerText.slice(0,180)")
         print("Page",page ?? "unavailable")
         let seed = CommandLine.arguments.contains("seed")
-        let value = try await web.callAsyncJavaScript("""
+        let value:Any? = try await withCheckedThrowingContinuation { continuation in
+            web.callAsyncJavaScript("""
             async function request(path, data) {
               const response = await fetch('/api/'+path, data ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})
               if(!response.ok)throw Error(path+' '+response.status)
@@ -44,7 +45,8 @@ func desktopCheck(_ web: WKWebView) async {
               }
               return 'OK'
             } catch(error) {return error.message}
-            """,arguments:["seed":seed],in:nil,in:.page)
+            """,arguments:["seed":seed],in:nil,in:.page) { result in continuation.resume(with:result) }
+        }
         guard value as? String == "OK" else {print("Desktop validation failed",value ?? "empty");exit(1)}
         web.reload()
         for _ in 0..<100 {

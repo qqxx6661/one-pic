@@ -1,3 +1,4 @@
+import { desktop } from './library'
 import { showcase } from './library'
 import { useEffect, useState } from 'react'
 import {
@@ -32,6 +33,10 @@ export function FolderPicker({ store, done }: Props) {
     setStep(next)
     window.scrollTo(0, 0)
   }
+  async function add() {
+    if (!desktop) return open({ kind: 'sources' })
+    if (await store.pick()) await done('已添加并扫描文件夹')
+  }
   const edit = (f: FolderInfo) => open({ kind: 'edit', id: f.id })
   const back = () => open(step?.kind === 'add' ? { kind: 'sources' } : undefined)
   return (
@@ -39,7 +44,7 @@ export function FolderPicker({ store, done }: Props) {
       <div className="heading">
         <h1>图库文件夹</h1>
         {!step ? (
-          <button className="primary" onClick={() => open({ kind: 'sources' })}>
+          <button className="primary" onClick={add} disabled={store.saving}>
             <FolderPlus size={17} />
             添加文件夹
           </button>
@@ -56,6 +61,12 @@ export function FolderPicker({ store, done }: Props) {
             {count ? '已加入 ' + count + ' 个文件夹，包含其中的子目录。' : '还没有加入文件夹。'}{' '}
             只扫描已加入的范围，原件留在原处。
           </p>
+          {desktop && !!store.offline?.length && (
+            <p role="alert">
+              暂时无法访问 {store.offline.join('、')}。请接回磁盘后重新打开应用，或重新添加原文件夹。
+            </p>
+          )}
+          {desktop && store.saving && <p role="status">正在读取所选文件夹…</p>}
           <div className="folderInventory">
             {active.map((f) => (
               <button key={f.id} className="folderSource" onClick={() => edit(f)}>
@@ -77,11 +88,17 @@ export function FolderPicker({ store, done }: Props) {
               </button>
             ))}
             {!active.length && (
-              <button className="folderSource" onClick={() => open({ kind: 'sources' })}>
+              <button className="folderSource" onClick={add} disabled={store.saving}>
                 <Folder size={21} />
                 <span>
                   <strong>选择第一个文件夹</strong>
-                  <small>可用来源 {store.folders.length} 个 · 默认只读</small>
+                  <small>
+                    {desktop ? (
+                      '从 Mac 或外接硬盘选择 · 可写时默认读写'
+                    ) : (
+                      <>可用来源 {store.folders.length} 个 · 默认只读</>
+                    )}
+                  </small>
                 </span>
                 <ChevronRight size={16} />
               </button>
@@ -132,13 +149,21 @@ export function FolderPicker({ store, done }: Props) {
               key={step.kind + current.id + current.revision}
               root={current}
               store={store}
-              done={done}
+              done={async (message) => {
+                open()
+                await done(message)
+              }}
               adding={step.kind === 'add'}
             />
           </section>
         )
       )}
-      {!showcase && (!step || step.kind === 'sources') && (
+      {desktop && !step && (
+        <p className="intro">
+          可在「管理」里切换只读和读写。移出图库会保留磁盘原件。读写时删除会将原件移入回收站。
+        </p>
+      )}
+      {!desktop && !showcase && (!step || step.kind === 'sources') && (
         <details className="mappingHelp">
           <summary>找不到要添加的文件夹？</summary>
           {docker ? (
@@ -155,6 +180,11 @@ export function FolderPicker({ store, done }: Props) {
   )
 }
 
+function dockerHint(root: FolderInfo) {
+  return root.containerPath || showcase
+    ? '映射或系统权限只允许读取。需同时开通 Docker 卷写入和来源的 allowWrite。'
+    : '当前来源只允许读取。'
+}
 function Picker({ root, store, done, adding }: Props & { root: FolderInfo; adding: boolean }) {
   const original = root.selection ?? []
   // Additions cannot drop an earlier selection, even when a parent is toggled twice.
@@ -350,7 +380,13 @@ function Picker({ root, store, done, adding }: Props & { root: FolderInfo; addin
         ) : (
           <p className="pickLock">
             <LockKeyhole size={14} />
-            {mode === 'rw' ? '沿用读写权限' : '只读 · 保留所有原件'}
+            {mode === 'rw'
+              ? '沿用读写权限'
+              : !root.allowWrite
+                ? desktop
+                  ? '当前仅有读取权限。请检查磁盘权限后，从「添加文件夹」重新授权原目录。'
+                  : dockerHint(root)
+                : '只读 · 保留所有原件'}
           </p>
         ))}
       {mode === 'rw' && !!selected.length && (
@@ -361,7 +397,7 @@ function Picker({ root, store, done, adding }: Props & { root: FolderInfo; addin
             checked={confirmed}
             onChange={(e) => confirm(e.target.checked)}
           />
-          我了解读写适用于此映射下的所有已选文件夹，删除会移走原件
+          我了解读写适用于此来源下的所有已选文件夹，删除会移走原件
         </label>
       )}
       {removing && (
