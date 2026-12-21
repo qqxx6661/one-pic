@@ -19,6 +19,8 @@
   margin-bottom: 14px;
 }
 .macStack i {
+  width: auto;
+  height: auto;
   position: absolute;
   inset: 6px 5px;
   z-index: -1;

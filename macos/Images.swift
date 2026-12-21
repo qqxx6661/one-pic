@@ -37,6 +37,7 @@ enum Images {
 
 @MainActor
 final class ImageHandler: NSObject, WKURLSchemeHandler {
+    var page: (URL, Data)?
     var assets = [String: Asset]()
     private let queue = OperationQueue()
     private var pending: [ObjectIdentifier: (BlockOperation,WKURLSchemeTask)] = [:]
@@ -49,7 +50,6 @@ final class ImageHandler: NSObject, WKURLSchemeHandler {
         cache.countLimit = 300
     }
     func clear() {
-
         cache.removeAllObjects()
         assets.removeAll()
         let obsolete = pending
@@ -57,6 +57,12 @@ final class ImageHandler: NSObject, WKURLSchemeHandler {
         for (op,task) in obsolete.values { op.cancel(); task.didFailWithError(URLError(.cancelled)) }
     }
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        if let (url, html) = page, task.request.url == url {
+            task.didReceive(URLResponse(url: url, mimeType: "text/html", expectedContentLength: html.count, textEncodingName: "utf-8"))
+            task.didReceive(html)
+            task.didFinish()
+            return
+        }
         guard let url = task.request.url, let kind = url.host, ["thumb","photo"].contains(kind),
               let asset = assets[url.lastPathComponent], url.query == asset.version else {
             task.didFailWithError(URLError(.fileDoesNotExist))

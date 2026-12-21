@@ -11,8 +11,11 @@ func exerciseWindow(_ web: WKWebView, player: AVPlayerView) async {
             try await Task.sleep(nanoseconds: 180_000_000)
         }
         print("Timed out:", expression)
-        let body = try? await web.evaluateJavaScript("document.body.innerText.slice(0,500)")
-        print("Page:", body ?? "Unavailable")
+        print("WebKit state", web.url as Any, web.isLoading, web.estimatedProgress, web.frame)
+        do {
+            let body = try await web.evaluateJavaScript("JSON.stringify([document.readyState,document.body?.innerText.slice(0,500),document.title])")
+            print("Page:", body ?? "Unavailable")
+        } catch { print("Script error:", error) }
         throw LibraryError.invalid
     }
     func run(_ expression: String) async throws {

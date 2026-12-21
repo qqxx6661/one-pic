@@ -6,7 +6,7 @@ import AVKit
 @main @MainActor
 final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
     private var window: NSWindow?
-    private var page: URL?
+    private let page = URL(string: "onepic-media://app/index.html")!
     private let images = ImageHandler()
     private lazy var folders = Folders(images: images)
     private var busy = false
@@ -23,11 +23,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        guard let source = Bundle.main.url(forResource: "OnePic", withExtension: "html") else {
+        guard let source = Bundle.main.url(forResource: "OnePic", withExtension: "html"),
+              let html = try? Data(contentsOf: source) else {
             NSApp.terminate(nil)
             return
         }
-        page = source.standardizedFileURL
+        images.page = (page, html)
         let menu = NSMenu()
         let appMenu = NSMenu(title: "One Pic")
         menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = appMenu
@@ -62,7 +63,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
-        webView.loadFileURL(source, allowingReadAccessTo: source)
+        webView.load(URLRequest(url: page))
         #if MAC_SMOKE
         Task { await exerciseWindow(webView, player: player) }
         #endif
@@ -72,8 +73,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
-        guard action.targetFrame?.isMainFrame == true, let allowed = page,
-              action.request.url?.standardizedFileURL == allowed else {
+        #if MAC_SMOKE
+        print("Navigation", action.request.url?.absoluteString ?? "none", action.targetFrame?.isMainFrame ?? false)
+        #endif
+        guard action.targetFrame?.isMainFrame == true, action.request.url == page else {
             decisionHandler(.cancel)
             return
         }
@@ -84,6 +87,21 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
         player.player?.pause()
         folders.close()
     }
+
+    #if MAC_SMOKE
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        print("Provisional loading error", error)
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        print("Loading error", error)
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        print("WebView ready", webView.frame)
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        print("WebKit process terminated")
+    }
+    #endif
 
     private func choose(_ window: NSWindow) async -> URL? {
         #if MAC_SMOKE
@@ -134,7 +152,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
-        guard message.frameInfo.isMainFrame, let page, message.webView?.url?.standardizedFileURL == page,
+        guard message.frameInfo.isMainFrame, message.webView?.url == page,
               let window, let body = message.body as? [String:String], let action = body["action"] else {
             replyHandler(nil, "无法执行请求。")
             return
