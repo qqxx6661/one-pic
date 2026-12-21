@@ -209,6 +209,54 @@ async function diskUsage(database) {
     : null
 }
 
+const meterRatio = (meter) => (meter?.total ? meter.used / meter.total : null)
+const capacity = 120
+export function trendRecorder(report, timer = setTimeout) {
+  const history = []
+  let timeout,
+    closed = false
+  async function record() {
+    try {
+      const { host, container, processRss, disk } = await report()
+      if (closed) return
+      const cpu = container.cores
+        ? container.cpu
+        : container.cpuCores != null && host.cores
+          ? container.cpuCores / host.cores
+          : null
+      const memory = container.memory
+        ? meterRatio(container.memory)
+        : host.memory?.total
+          ? processRss / host.memory.total
+          : null
+      history.push({
+        time: Date.now(),
+        cpu,
+        memory,
+        hostCpu: host.cpu,
+        hostMemory: meterRatio(host.memory),
+        disk: meterRatio(disk),
+      })
+      if (history.length > capacity) history.shift()
+    } catch {
+      // Drop a failed reading instead of plotting fictitious zeroes.
+    }
+    if (!closed) {
+      timeout = timer(record, 5000)
+      timeout?.unref?.()
+    }
+  }
+  void record()
+  return {
+    samples: () => history.slice(),
+    close() {
+      closed = true
+      clearTimeout(timeout)
+      history.length = 0
+    },
+  }
+}
+
 // Trend sampling must not wake the AI companion or reset per-plugin CPU rates.
 export async function trendReading(database, sample) {
   const disk = await diskUsage(database)

@@ -112,6 +112,6 @@ await copyFile(new URL('demo-icon.svg', import.meta.url), out + '/icon.svg')
 for (const name of await readdir(out + '/assets')) {
   if (!/^index-[\w-]+\.(js|css)$/.test(name)) throw new Error('Unexpected asset: ' + name)
   const text = await readFile(out + '/assets/' + name, 'utf8')
-  if (/indexedDB|localStorage|\/api\/|ONEPIC_|sourceMappingURL/.test(text))
+  if (/indexedDB|localStorage|showDirectoryPicker|\/api\/|ONEPIC_|sourceMappingURL/.test(text))
     throw new Error('Check for private APIs or source maps in ' + name)
 }

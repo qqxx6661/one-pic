@@ -1,5 +1,4 @@
 import { accounts } from './accounts.mjs'
-import { builtin } from './utilities.mjs'
 import { maintenance, spaceGuard } from './maintenance.mjs'
 import { createScenes } from './scenes.mjs'
 import { createInsights } from './insights.mjs'
@@ -479,7 +478,6 @@ export async function library(
       }),
     pluginBytes: () => Object.fromEntries(usage.all().map((row) => [row.plugin, row.bytes])),
     schedule,
-    trends: builtin(db, 'onepic.trends'),
     locations: () =>
       mounts.roots.map((root) => ({
         id: root.id,

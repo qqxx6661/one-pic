@@ -1,12 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DatabaseSync } from 'node:sqlite'
 import { setImmediate as tick } from 'node:timers/promises'
-import { builtin, trendRecorder } from '../server/utilities.mjs'
+import { trendRecorder } from '../server/resources.mjs'
 
-test('trends are opt-in, bounded, volatile and independent of the saved installation flag', async (t) => {
-  const db = new DatabaseSync(':memory:')
-  t.after(() => db.close())
+test('resource history starts automatically, is bounded and restarts empty', async () => {
   let next,
     count = 0
   const timer = (fn, ms) => {
@@ -18,12 +15,9 @@ test('trends are opt-in, bounded, volatile and independent of the saved installa
     container: { cores: 2, cpu: ++count / 200, memory: { used: 3, total: 5 } },
     disk: { used: 10, total: 20 },
   })
-  const record = () => trendRecorder(builtin(db, 'onepic.trends'), report, timer)
+  const record = () => trendRecorder(report, timer)
   const trends = record()
-  assert.equal(trends.samples(), undefined)
-  assert.equal(count, 0)
-  trends.set(true)
-  trends.set(true)
+  assert.equal(trends.set, undefined)
   await tick()
   assert.equal(count, 1)
   for (let i = 0; i < 124; i++) await next()
@@ -37,31 +31,29 @@ test('trends are opt-in, bounded, volatile and independent of the saved installa
   const restarted = record()
   await tick()
   assert.equal(restarted.samples().length, 1)
-  restarted.set(false)
-  assert.equal(restarted.samples(), undefined)
-  assert.equal(record().samples(), undefined)
+  restarted.close()
+  assert.deepEqual(restarted.samples(), [])
 })
 
-test('uninstall during a pending sample cannot resurrect a timer or inject an old sample', async (t) => {
-  const db = new DatabaseSync(':memory:')
-  t.after(() => db.close())
+test('closing during a pending sample cannot resurrect the recording timer', async () => {
   const gate = Promise.withResolvers()
   let timers = 0
   const trends = trendRecorder(
-    builtin(db, 'onepic.trends'),
     () => gate.promise,
     () => {
       timers++
     },
   )
-  trends.set(true)
-  trends.set(false)
+  trends.close()
   gate.resolve({ host: {}, container: {} })
   await tick()
   assert.equal(timers, 0)
-  trends.set(true)
+  assert.deepEqual(trends.samples(), [])
+})
+
+test('missing counters remain unknown', async () => {
+  const trends = trendRecorder(async () => ({ host: {}, container: {} }))
   await tick()
-  assert.equal(timers, 1)
   assert.equal(trends.samples().length, 1)
   assert.equal(trends.samples()[0].memory, null)
   assert.equal(trends.samples()[0].disk, null)

@@ -19,7 +19,7 @@ type Command = {
   scope?: Rule['scope']
   id?: string | number
   action?: string
-  plugin?: Plugin | 'thumbnails' | 'trends'
+  plugin?: Plugin | 'thumbnails'
   discard?: boolean
   enabled?: boolean
   suspended?: boolean
@@ -42,9 +42,18 @@ type Account = {
 const sceneImage = (id: string, sec: number) => './thumbs/' + id + '-' + sec + '.webp'
 const MiB = 1024 ** 2
 const choice = (mount: string, relative = '') => ({ relative, token: mount + '-' + relative })
-const mountOf = (id: string) => (id.includes('-') ? '2' : Number(id.slice(1)) < 9 ? '0' : '1')
+const mountOf = (id: string) =>
+  id === 's7-copy' ? '3' : id.includes('-') ? '2' : Number(id.slice(1)) < 9 ? '0' : '1'
 const directory = (m: Media) =>
-  m.id.includes('-') ? (m.id.endsWith('-copy') ? '原片副本' : '小图') : m.video ? '视频' : '照片'
+  m.id === 's7-copy'
+    ? '旅行照片'
+    : m.id.includes('-')
+      ? m.id.endsWith('-copy')
+        ? '原片副本'
+        : '小图'
+      : m.video
+        ? '视频'
+        : '照片'
 
 export function createDemo(samples: Media[], clock = Date.now) {
   const start = clock()
@@ -61,8 +70,19 @@ export function createDemo(samples: Media[], clock = Date.now) {
     containerPath: ['/photos/coast', '/photos/hiking', '/photos/shared'][i],
     selection: [choice(String(i))],
   }))
+  // An unbound source lets visitors try adding a directory without local files.
+  folders.push({
+    id: '3',
+    name: '相机存储卡',
+    mode: null,
+    allowWrite: false,
+    revision: '0',
+    containerPath: '/photos/camera',
+    selection: [],
+  })
   const media = samples.map((m) => ({ ...m, date: mountOf(m.id) === '1' ? '2025-09-08' : m.date }))
   const pairs = [
+    { kind: 'exact', ids: ['s7', 's7-copy'] },
     { kind: 'exact', ids: ['s6', 's6-copy'] },
     { kind: 'exact', ids: ['s10', 's10-copy'] },
     { kind: 'similar', ids: ['s0', 's0-small'] },
@@ -84,8 +104,9 @@ export function createDemo(samples: Media[], clock = Date.now) {
   }
   // Keep the showcase search in sync with the inspector. OCR and visual
   // labels sample at different times within the same four-second scene.
+  const captureFor = (id: string) => measured[id === 's7-copy' ? 's7' : id]
   for (const m of media) {
-    const capture = measured[m.id]
+    const capture = captureFor(m.id)
     if (!m.video) {
       m.sampleText = capture.text[0]?.[1]
       m.tags = capture.labels[0][1].join(' ')
@@ -174,16 +195,16 @@ export function createDemo(samples: Media[], clock = Date.now) {
   const video = queues['onepic.video']
   const eligible = (plugin: Plugin, m: Media) =>
     plugin === 'onepic.ocr' || m.video === (plugin === 'onepic.video' || plugin === 'onepic.scenes')
-  const utilities = { trends: true, thumbnails: true }
+  const utilities = { thumbnails: true }
   let mode: Report['workload']['mode'] = 'auto',
     enhanced = false,
     paused = false,
     warm = true,
-    cached = media.length
+    cached = items().length
   let batches: PriorityBatch[] = [],
     sequence = 0
   for (const p of policy.order) {
-    for (const m of media.filter((m) => eligible(p, m))) queues[p].jobs.set(m.id, { state: 'complete' })
+    for (const m of items().filter((m) => eligible(p, m))) queues[p].jobs.set(m.id, { state: 'complete' })
   }
   for (const id of ['s9', 's4', 's8', 's13', 's14', 's15']) text.jobs.set(id, { state: 'queued' })
   text.jobs.set('s3', { state: 'failed', cause: 'timeout' })
@@ -213,7 +234,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
     revision++
     return stats
   }
-  let previous = new Set(media.map((m) => m.id))
+  let previous = new Set(items().map((m) => m.id))
   let stats = { added: 2, updated: 0, removed: 0 }
   function bind(id: string, selection: Choice[], access: 'ro' | 'rw') {
     const root = folders.find((f) => f.id === id)!
@@ -449,11 +470,9 @@ export function createDemo(samples: Media[], clock = Date.now) {
     const running = active(),
       load = running.length
     const snapshot = sample(now, load)
-    if (utilities.trends) {
-      const next = Math.max(now - 595000, (history.at(-1)?.time ?? now - 5000) + 5000)
-      for (let time = next; time <= now; time += 5000) history.push(sample(time, load))
-      history = history.slice(-120)
-    }
+    const next = Math.max(now - 595000, (history.at(-1)?.time ?? now - 5000) + 5000)
+    for (let time = next; time <= now; time += 5000) history.push(sample(time, load))
+    history = history.slice(-120)
     function worker(p: Plugin | 'previews', n: number, ram: number) {
       const busy = p !== 'previews' && running.includes(p)
       return {
@@ -512,7 +531,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
       databaseBytes: 1.75 * MiB,
       journalBytes: 0.25 * MiB,
       locations: folders.map((f) => ({ ...f, selected: f.selection?.map((s) => s.relative) ?? [] })),
-      history: utilities.trends ? history : undefined,
+      history,
       previews: preview(),
       vision,
       videoVision,
@@ -544,7 +563,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
       return s === 'queued' && q.suspended ? 'paused' : s
     }
     const result: Insights = {}
-    const capture = measured[id]
+    const capture = captureFor(id)
     if (text.installed && !d.hideText) {
       result.text = {
         state: state(text),
@@ -629,10 +648,10 @@ export function createDemo(samples: Media[], clock = Date.now) {
       return report()
     }
     if (path === 'utilities') {
-      if (d.plugin === 'trends' || d.plugin === 'thumbnails') {
+      if (d.plugin && d.plugin !== 'thumbnails') throw 400
+      if (d.plugin === 'thumbnails') {
         utilities[d.plugin] = d.action === 'install'
-        if (d.plugin === 'trends') history = []
-        else if (d.discard) {
+        if (d.discard) {
           cached = 0
           warm = false
         }

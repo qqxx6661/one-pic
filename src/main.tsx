@@ -62,6 +62,7 @@ import {
 } from './library'
 import { useCollections, LegacyCollections, AlbumSettings } from './Collections'
 import { ActiveFilters, GalleryFilters, type Selection } from './GalleryFilters'
+import { LocalFolders, useLocalFolders } from './LocalFolders'
 import { FolderPicker } from './FolderPicker'
 import { simulation } from './operations'
 import { Trash, useFolders } from './Folders'
@@ -264,7 +265,11 @@ function demoPage(): Page {
   if (demoPanel() || location.hash === '#tasks' || location.hash === '#colab') return '插件中心'
   return nav.find(([name]) => links[name] === location.hash)?.[0] ?? '图库'
 }
-function App({ user }: { user?: User }) {
+function BrowserApp() {
+  const local = useLocalFolders()
+  return <App local={local} />
+}
+function App({ user, local }: { user?: User; local?: ReturnType<typeof useLocalFolders> }) {
   const reader = user?.role === 'reader'
   const [page, setPage] = useState<Page>(demoPage)
   const [pluginTab, setPluginTab] = useState<PluginTab>('已安装')
@@ -590,7 +595,9 @@ function App({ user }: { user?: User }) {
   }, [focus?.item.id, tasks])
   const all = disk
     ? catalog.items
-    : [...personal, ...demoItems].sort((a, b) => a.date.localeCompare(b.date) * (reverse ? 1 : -1))
+    : [...personal, ...(local?.sources.flatMap((s) => s.items ?? []) ?? []), ...demoItems].sort(
+        (a, b) => a.date.localeCompare(b.date) * (reverse ? 1 : -1),
+      )
   const taskItems = tasks
     ? all.filter((m) => {
         if (showcase)
@@ -980,7 +987,7 @@ function App({ user }: { user?: User }) {
             .filter(([name]) =>
               reader
                 ? ['图库', '视频', '收藏', '相册', '智能搜索'].includes(name)
-                : managed || !['图库文件夹', '资源监控', '账号管理'].includes(name),
+                : managed || !['资源监控', '账号管理'].includes(name),
             )
             .map(([name, Icon]) => (
               <div key={name}>
@@ -1171,16 +1178,11 @@ function App({ user }: { user?: User }) {
                           : hasFolders
                             ? '检查已选文件夹，或点击顶部的已同步。'
                             : '先选择一个目录，并设置原件的访问权限。'
-                        : '导入本地媒体或在设置中开启示例图库。'}
+                        : '在图库文件夹中连接本机目录，或导入本地媒体。'}
                 </p>
                 {(!reader || page !== '图库') && (
-                  <button
-                    className="soft"
-                    onClick={() =>
-                      page !== '图库' ? go('图库') : managed ? go('图库文件夹') : setSheet('import')
-                    }
-                  >
-                    {page !== '图库' ? '浏览图库' : managed ? '选择文件夹' : '导入文件'}
+                  <button className="soft" onClick={() => (page !== '图库' ? go('图库') : go('图库文件夹'))}>
+                    {page !== '图库' ? '浏览图库' : '选择文件夹'}
                   </button>
                 )}
               </div>
@@ -1453,6 +1455,9 @@ function App({ user }: { user?: User }) {
           </section>
         )}
         {managed && !reader && page === '账号管理' && <Accounts store={store} lock={lock} />}
+        {!showcase && page === '图库文件夹' && local && (
+          <LocalFolders local={local} gallery={() => go('图库')} importFiles={() => setSheet('import')} />
+        )}
         {page === '图库文件夹' && managed && !reader && (
           <>
             <FolderPicker
@@ -1476,7 +1481,7 @@ function App({ user }: { user?: User }) {
               <h1>资源监控</h1>
               {showcase && <span className="chip">模拟数据</span>}
             </div>
-            <Resources ocr={ocr} folders={() => go('图库文件夹')} plugins={() => go('插件中心', true)} />
+            <Resources ocr={ocr} folders={() => go('图库文件夹')} />
           </section>
         )}
         {!reader && page === '插件中心' && (
@@ -1487,7 +1492,6 @@ function App({ user }: { user?: User }) {
               selectPanel(panel)
             }}
             ai={ai}
-            monitor={() => go('资源监控')}
             items={demoItems}
             queues={
               managed
@@ -1681,6 +1685,11 @@ function App({ user }: { user?: User }) {
           {!showcase && sheet === 'import' && (
             <>
               <StorageNote />
+              {local?.supported && (
+                <button className="textBtn" onClick={() => go('图库文件夹')}>
+                  只读关联本机文件夹
+                </button>
+              )}
               <label
                 className="drop"
                 onDragOver={(e) => e.preventDefault()}
@@ -1785,8 +1794,10 @@ createRoot(document.getElementById('root')!).render(
   <ThemeProvider>
     {!showcase && disk ? (
       <AccountGate brand={<Brand />}>{(user) => <App key={user.id} user={user} />}</AccountGate>
-    ) : (
+    ) : showcase ? (
       <App />
+    ) : (
+      <BrowserApp />
     )}
   </ThemeProvider>,
 )

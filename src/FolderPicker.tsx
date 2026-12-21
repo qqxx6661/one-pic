@@ -1,6 +1,15 @@
 import { showcase } from './library'
 import { useEffect, useState } from 'react'
-import { ArrowUp, ChevronRight, Folder, FolderOpen, LockKeyhole, X } from 'lucide-react'
+import {
+  ArrowUp,
+  ArrowLeft,
+  FolderPlus,
+  ChevronRight,
+  Folder,
+  FolderOpen,
+  LockKeyhole,
+  X,
+} from 'lucide-react'
 import type { FolderInfo, Choice, BrowsePage, useFolders } from './Folders'
 
 type Store = ReturnType<typeof useFolders>
@@ -9,67 +18,151 @@ const covers = (a: string, b: string) => a === '' || a === b || b.startsWith(a +
 const leaf = (relative: string) => relative.split('/').at(-1)
 const label = (choice: Choice) => choice.relative || '整个目录'
 
+type Step = { kind: 'sources' } | { kind: 'add' | 'edit'; id: string }
+const full = (f: FolderInfo) => !!f.selection?.some((c) => c.relative === '')
+
 export function FolderPicker({ store, done }: Props) {
-  const [id, select] = useState('')
-  const root = store.folders.find((f) => f.id === id) ?? store.folders[0]
-  const count = store.folders.reduce((sum, f) => sum + (f.selection?.length ?? 0), 0)
+  const [step, setStep] = useState<Step>()
+  const active = store.folders.filter((f) => f.mode)
+  const count = active.reduce((n, f) => n + (f.selection?.length ?? 0), 0)
+  const available = store.folders.filter((f) => !full(f))
+  const current = step && step.kind !== 'sources' ? store.folders.find((f) => f.id === step.id) : undefined
+  const docker = showcase || store.folders.some((f) => f.containerPath)
+  function open(next?: Step) {
+    setStep(next)
+    window.scrollTo(0, 0)
+  }
+  const edit = (f: FolderInfo) => open({ kind: 'edit', id: f.id })
+  const back = () => open(step?.kind === 'add' ? { kind: 'sources' } : undefined)
   return (
     <section className="tool folderPage">
       <div className="heading">
         <h1>图库文件夹</h1>
-      </div>
-      <p className="intro">
-        已配置 {store.folders.length} 个媒体映射，已选 {count} 个文件夹。One Pic
-        只扫描勾选的范围，包含子文件夹。
-      </p>
-      <div className="sourceGrid">
-        <section className="sourceList">
-          <h2>可用的媒体映射</h2>
-          <p>先在 Docker 映射目录，再在这里选择要浏览的内容。下方路径是容器内的位置。</p>
-          {store.folders.map((f) => (
-            <button key={f.id} aria-pressed={root === f} disabled={store.saving} onClick={() => select(f.id)}>
-              <Folder size={19} />
-              <span>
-                <strong>{f.name}</strong>
-                {f.containerPath && <code>{f.containerPath}</code>}
-                <small>
-                  {f.mode
-                    ? (f.mode === 'rw' ? '读写' : '只读') + ' · 已选 ' + (f.selection?.length ?? 0) + ' 项'
-                    : '尚未加入图库'}
-                </small>
-              </span>
-              <ChevronRight size={15} />
-            </button>
-          ))}
-          {!showcase && <MappingHelp />}
-        </section>
-        {root && (
-          <section className="folderSelection">
-            <h2>选择文件夹</h2>
-            <Picker key={root.id + root.revision} root={root} store={store} done={done} />
-          </section>
+        {!step ? (
+          <button className="primary" onClick={() => open({ kind: 'sources' })}>
+            <FolderPlus size={17} />
+            添加文件夹
+          </button>
+        ) : (
+          <button className="soft" disabled={store.saving} onClick={back}>
+            <ArrowLeft size={16} />
+            返回
+          </button>
         )}
       </div>
+      {!step ? (
+        <>
+          <p className="intro">
+            {count ? '已加入 ' + count + ' 个文件夹，包含其中的子目录。' : '还没有加入文件夹。'}{' '}
+            只扫描已加入的范围，原件留在原处。
+          </p>
+          <div className="folderInventory">
+            {active.map((f) => (
+              <button key={f.id} className="folderSource" onClick={() => edit(f)}>
+                <FolderOpen size={21} />
+                <span>
+                  <strong>{f.name}</strong>
+                  {f.selection?.map((c) => (
+                    <small key={c.relative} className={c.unavailable ? 'unavailable' : ''}>
+                      {[f.containerPath, c.relative].filter(Boolean).join('/') || '整个目录'}
+                      {c.unavailable ? ' · 不可访问' : ''}
+                    </small>
+                  ))}
+                </span>
+                <small>{f.mode === 'rw' ? '读写' : '只读'}</small>
+                <span className="sourceAction">
+                  管理
+                  <ChevronRight size={15} />
+                </span>
+              </button>
+            ))}
+            {!active.length && (
+              <button className="folderSource" onClick={() => open({ kind: 'sources' })}>
+                <Folder size={21} />
+                <span>
+                  <strong>选择第一个文件夹</strong>
+                  <small>可用来源 {store.folders.length} 个 · 默认只读</small>
+                </span>
+                <ChevronRight size={16} />
+              </button>
+            )}
+          </div>
+        </>
+      ) : step.kind === 'sources' ? (
+        <>
+          <h2>添加文件夹</h2>
+          <p className="intro">
+            {showcase
+              ? '这里仅展示合成示例。'
+              : docker
+                ? '这里只显示 Docker 已映射并登记的目录。'
+                : '这里只显示服务端已授权的目录。'}
+            选择一个来源，再勾选整个目录或其中的子文件夹。
+          </p>
+          <div className="folderInventory">
+            {[...available, ...store.folders.filter(full)].map((f) => (
+              <button
+                className="folderSource"
+                key={f.id}
+                onClick={() => (full(f) ? edit(f) : open({ kind: 'add', id: f.id }))}
+              >
+                <Folder size={21} />
+                <span>
+                  <strong>{f.name}</strong>
+                  {f.containerPath && <small>{f.containerPath}</small>}
+                  <small>{full(f) ? '已全部加入' : f.mode ? '已加入部分文件夹' : '尚未加入'}</small>
+                </span>
+                <span className="sourceAction">
+                  {full(f) ? '管理' : '选择'}
+                  <ChevronRight size={15} />
+                </span>
+              </button>
+            ))}
+          </div>
+          {!available.length && <p>当前没有可新增的文件夹。已加入整个目录时，下级文件夹会自动包含在内。</p>}
+        </>
+      ) : (
+        current && (
+          <section className="folderSelection">
+            <h2>
+              {step.kind === 'edit' ? '管理' : '添加到图库'} · {current.name}
+            </h2>
+            {current.containerPath && <code>{current.containerPath}</code>}
+            <Picker
+              key={step.kind + current.id + current.revision}
+              root={current}
+              store={store}
+              done={done}
+              adding={step.kind === 'add'}
+            />
+          </section>
+        )
+      )}
+      {!showcase && (!step || step.kind === 'sources') && (
+        <details className="mappingHelp">
+          <summary>找不到要添加的文件夹？</summary>
+          {docker ? (
+            <p>
+              在 Docker 中将照片的父目录（如 /share/Photos）只读映射到 /photos，重建 One Pic
+              后再打开这里。新增映射还需在 <code>ONEPIC_MOUNTS</code> 中登记容器路径。请勿映射整个 NAS。
+            </p>
+          ) : (
+            <p>请在运行 One Pic 的设备上配置媒体目录。更改配置后重新启动服务。</p>
+          )}
+        </details>
+      )}
     </section>
   )
 }
 
-function MappingHelp() {
-  return (
-    <details className="mappingHelp">
-      <summary>找不到 NAS 上的文件夹？</summary>
-      <p>
-        这里只能浏览 Docker 映射的目录。按默认配置，在 Container Station 将照片的父目录（如
-        /share/Photos）只读映射到 /photos，重建 One Pic 后再打开这里。其他映射还需在{' '}
-        <code>ONEPIC_MOUNTS</code> 中登记容器路径。请勿映射整个 NAS。
-      </p>
-    </details>
-  )
-}
-
-function Picker({ root, store, done }: Props & { root: FolderInfo }) {
+function Picker({ root, store, done, adding }: Props & { root: FolderInfo; adding: boolean }) {
   const original = root.selection ?? []
-  const [selected, setSelected] = useState<Choice[]>(original)
+  // Additions cannot drop an earlier selection, even when a parent is toggled twice.
+  const [pending, setSelected] = useState<Choice[]>(adding ? [] : original)
+  const selected = adding
+    ? [...original.filter((c) => !pending.some((p) => covers(p.relative, c.relative))), ...pending]
+    : pending
+  const included = (choice: Choice) => adding && original.some((c) => covers(c.relative, choice.relative))
   const [mode, setMode] = useState(root.mode ?? 'ro')
   const [confirmed, confirm] = useState(false)
   const [page, setPage] = useState<BrowsePage>()
@@ -125,7 +218,7 @@ function Picker({ root, store, done }: Props & { root: FolderInfo }) {
     return (
       <input
         type="checkbox"
-        checked={selected.some((c) => c.token === choice.token)}
+        checked={included(choice) || selected.some((c) => c.token === choice.token)}
         ref={(input) => {
           if (input)
             input.indeterminate = selected.some(
@@ -133,7 +226,7 @@ function Picker({ root, store, done }: Props & { root: FolderInfo }) {
             )
         }}
         aria-label={'选择' + label(choice)}
-        disabled={busy || choice.unavailable}
+        disabled={busy || choice.unavailable || included(choice)}
         onChange={() => toggle(choice)}
       />
     )
@@ -146,6 +239,9 @@ function Picker({ root, store, done }: Props & { root: FolderInfo }) {
   const parent = location.relative.split('/').slice(0, -1).join('/')
   return (
     <section className="picker">
+      {adding && !!original.length && (
+        <p>已加入的范围和权限会保留。如需缩小范围或更改权限，请返回「管理」。</p>
+      )}
       <p>点击名称进入下一层。勾选文件夹会包含所有子目录。</p>
       <div className="pickBox">
         <div className="pickPath">
@@ -203,12 +299,14 @@ function Picker({ root, store, done }: Props & { root: FolderInfo }) {
           )}
         </div>
       </div>
-      {selected.some((c) => covers(c.relative, location.relative)) && page?.entries.length ? (
+      {!adding && selected.some((c) => covers(c.relative, location.relative)) && page?.entries.length ? (
         <p className="scopeHint">当前目录已包含下方所有内容。单独勾选子目录会替换已选的上级目录。</p>
       ) : null}
       <div className="row">
-        <strong>已选 {selected.length} 项</strong>
-        {!!selected.length && (
+        <strong>
+          {adding ? '本次选择' : '已选'} {pending.length} 项
+        </strong>
+        {!!pending.length && (
           <button
             disabled={busy}
             onClick={() => {
@@ -221,7 +319,7 @@ function Picker({ root, store, done }: Props & { root: FolderInfo }) {
         )}
       </div>
       <div className="picked">
-        {selected.map((c) => (
+        {pending.map((c) => (
           <button key={c.token} disabled={busy} title={'取消选择 ' + label(c)} onClick={() => toggle(c)}>
             {label(c)}
             {c.unavailable ? '（不可访问）' : ''}
@@ -229,10 +327,10 @@ function Picker({ root, store, done }: Props & { root: FolderInfo }) {
           </button>
         ))}
       </div>
-      {missing && <p role="alert">请移除不可访问的目录，或检查挂载后重试。</p>}
+      {missing && <p role="alert">请在管理中移除不可访问的目录，或检查授权后重试。</p>}
       {selected.length > 128 && <p role="alert">每个映射最多选择 128 个文件夹。</p>}
       {!!selected.length &&
-        (root.allowWrite ? (
+        (root.allowWrite && !(adding && root.mode) ? (
           <div className="choices">
             <span>所选目录权限</span>
             {(['ro', 'rw'] as const).map((m) => (
@@ -252,7 +350,7 @@ function Picker({ root, store, done }: Props & { root: FolderInfo }) {
         ) : (
           <p className="pickLock">
             <LockKeyhole size={14} />
-            只读 · 保留所有原件
+            {mode === 'rw' ? '沿用读写权限' : '只读 · 保留所有原件'}
           </p>
         ))}
       {mode === 'rw' && !!selected.length && (
@@ -277,7 +375,9 @@ function Picker({ root, store, done }: Props & { root: FolderInfo }) {
               ? '确认移出图库'
               : removing
                 ? '确认更改范围'
-                : '保存并扫描'}
+                : adding
+                  ? '添加并扫描'
+                  : '保存并扫描'}
         </button>
       </div>
     </section>

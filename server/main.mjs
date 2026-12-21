@@ -1,5 +1,4 @@
-import { trendRecorder } from './utilities.mjs'
-import { resourceReport, trendReading } from './resources.mjs'
+import { resourceReport, trendReading, trendRecorder } from './resources.mjs'
 import { createServer } from 'node:http'
 import { existsSync } from 'node:fs'
 import { readerRoute } from './access.mjs'
@@ -86,8 +85,7 @@ export async function createApp({
       )
     : null
   const resources = catalog && resourceReport(database, catalog.workload.sample, ai)
-  const trends =
-    catalog && trendRecorder(catalog.trends, () => trendReading(database, catalog.workload.sample))
+  const trends = catalog && trendRecorder(() => trendReading(database, catalog.workload.sample))
   let auth
   try {
     auth = catalog?.accounts({ fresh, password })
@@ -216,14 +214,13 @@ export async function createApp({
           if (!['install', 'uninstall'].includes(data?.action) || data.confirm !== data.action)
             return send(400)
           if (data.discard !== undefined && typeof data.discard !== 'boolean') return send(400)
-          if (data.plugin === 'trends') trends.set(data.action === 'install')
-          else if (data.plugin === 'thumbnails' && previews) {
+          if (data.plugin === 'thumbnails' && previews) {
             if (data.discard && (data.action !== 'uninstall' || data.confirmDiscard !== true))
               return send(400)
             previews.control(data.action, data.discard)
           } else return send(400)
         }
-        return json({ trends: catalog.trends.installed, thumbnails: previews?.installed })
+        return json({ thumbnails: previews?.installed })
       }
       if (path === '/api/v1/resources') {
         if (!read) {

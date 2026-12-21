@@ -86,7 +86,7 @@ export type Report = {
   journalBytes: number | null
   locations: Source[]
   dataPath?: string
-  history?: Sample[]
+  history: Sample[]
   previews?: { installed: boolean; bytes: number; paused: boolean; count: number }
   startedAt: number
   uptime: number
@@ -344,7 +344,7 @@ export function ScanSchedule({ ocr }: { ocr: Ocr }) {
   )
 }
 
-export function Resources({ ocr, folders, plugins }: { ocr: Ocr; folders: () => void; plugins: () => void }) {
+export function Resources({ ocr, folders }: { ocr: Ocr; folders: () => void }) {
   const [data, set] = useState<Report>()
   const [error, fail] = useState(false)
   const [pending, busy] = useState(false)
@@ -451,19 +451,7 @@ export function Resources({ ocr, folders, plugins }: { ocr: Ocr; folders: () => 
         {saveError && <p role="alert">设置未保存，请重试。</p>}
       </section>
       <Meters data={data} />
-      {data.history ? (
-        <Trends data={data} points={data.history} />
-      ) : (
-        <div className="trendInvite">
-          <span>
-            <ChartLine size={17} />
-            当前用量 · 每 3 秒更新
-          </span>
-          <button className="textBtn" onClick={plugins}>
-            前往插件中心安装资源曲线
-          </button>
-        </div>
-      )}
+      <Trends data={data} points={data.history ?? []} />
       <Storage data={data} folders={folders} />
       <h2>插件资源占用</h2>
       <p>CPU 100% 表示一个逻辑核。展开可查看运行时间、峰值内存、临时文件和推理调用。横线表示暂无采样。</p>
@@ -539,20 +527,6 @@ export function Resources({ ocr, folders, plugins }: { ocr: Ocr; folders: () => 
             ),
         )}
       </div>
-      {data.history && (
-        <Disclosure
-          title="资源曲线"
-          icon={ChartLine}
-          status="采样中"
-          tone="good"
-          summary={'计入主容器 · 已保留 ' + data.history.length + ' / 120 个采样点'}
-        >
-          <p>
-            主服务每 5 秒采样一次，仅保留最近 10 分钟。CPU
-            和内存已计入主容器，无法单独拆分。历史不写入硬盘，重启或卸载后清空。
-          </p>
-        </Disclosure>
-      )}
       {data.aiOnline && !data.splitVideo && (
         <p>旧版推理容器的照片和视频推理用量合并在照片检索行，更新推理容器后可分别查看。</p>
       )}
@@ -779,7 +753,7 @@ function Trends({ data, points }: { data: Report; points: Sample[] }) {
         <span>{stamp(end)}</span>
       </div>
       <small>
-        {points.length < 2 ? '正在收集样本。' : ''}保留最近约 10 分钟。仅存内存，重启或卸载即清空。
+        {points.length < 2 ? '正在收集样本。' : ''}保留最近约 10 分钟。仅存于内存，服务重启后重新采样。
       </small>
     </section>
   )

@@ -28,7 +28,7 @@ export type Media = {
   summary?: string
   scenes?: Scene[]
   seconds?: number
-  origin: 'sample' | 'browser' | 'disk'
+  origin: 'sample' | 'browser' | 'disk' | 'linked'
   bytes?: number
   folder?: string
   writable?: boolean

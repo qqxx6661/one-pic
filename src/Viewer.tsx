@@ -380,9 +380,11 @@ export function Viewer({
               {item.origin === 'disk'
                 ? (item.folder ?? '共享图库') +
                   (item.live ? ' · 实况保护' : item.writable ? ' · 读写' : ' · 只读')
-                : '浏览器本地副本'}{' '}
+                : item.origin === 'linked'
+                  ? item.folder + ' / ' + item.relativeName + ' · 本机只读'
+                  : '浏览器本地副本'}{' '}
               · {((item.bytes ?? 0) / 1048576).toFixed(2)} MB
-              {item.origin === 'browser' && ' · 未分析'}
+              {(item.origin === 'browser' || item.origin === 'linked') && ' · 未分析'}
             </p>
           )}
           {ocr && (

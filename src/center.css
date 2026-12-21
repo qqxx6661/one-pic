@@ -451,19 +451,13 @@ main,
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.sourceGrid,
 .storageMap,
 .modeChoices {
   display: grid;
   gap: 16px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.sourceGrid {
-  grid-template-columns: minmax(235px, 1fr) minmax(0, 2fr);
-  align-items: start;
-  margin-top: 24px;
-}
-.sourceGrid > section,
+.folderSelection,
 .storageMap article,
 .historyChart {
   border: 1px solid var(--line);
@@ -472,10 +466,109 @@ main,
   background: var(--surface);
   min-width: 0;
 }
-.sourceGrid .sourceList h2,
-.sourceGrid .folderSelection h2 {
-  margin: 0 0 12px;
+.folderPage .heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.folderPage .heading button {
+  gap: 7px;
+  min-height: 40px;
+}
+.folderPage .heading h1 {
+  margin: 0;
+}
+.folderPage h2,
+.folderSelection h2 {
+  margin: 18px 0 8px;
   font-size: 17px;
+  overflow-wrap: anywhere;
+}
+.folderSelection {
+  margin-top: 18px;
+}
+.folderSelection h2 {
+  margin-top: 0;
+}
+.folderSelection .picker {
+  margin-top: 12px;
+}
+.folderInventory {
+  margin: 20px 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.folderInventory:empty {
+  display: none;
+}
+.folderInventory .folderSource {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+  padding: 18px 20px;
+  border-radius: 0;
+}
+.folderInventory .folderSource + .folderSource {
+  border-top: 1px solid var(--line);
+}
+.folderInventory button.folderSource:hover {
+  background: var(--pale);
+}
+.folderSource > svg,
+.sourceAction {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.folderSource > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.folderSource small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+.folderSource span small {
+  margin-top: 4px;
+}
+.folderSource small.unavailable {
+  color: var(--warn);
+}
+.sourceAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+}
+.folderPage .mappingHelp {
+  padding: 4px 0 8px;
+  font-size: 13px;
+}
+.folderPage .mappingHelp summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.folderPage .mappingHelp p {
+  margin: 6px 0;
+}
+@media (max-width: 550px) {
+  .folderPage .heading .primary,
+  .folderPage .heading .soft {
+    font-size: 13px;
+    padding: 8px 10px;
+  }
+  .folderInventory .folderSource {
+    padding: 14px 12px;
+    gap: 8px;
+  }
+  .folderSource strong {
+    font-size: 14px;
+  }
 }
 .folderPage p,
 .mappingExample p,
@@ -485,35 +578,11 @@ main,
   line-height: 1.7;
   color: var(--muted);
 }
-.sourceList > button {
-  width: 100%;
-  justify-content: flex-start;
-  gap: 12px;
-  text-align: left;
-  border: 1px solid var(--line);
-  padding: 14px;
-  margin: 12px 0;
-  border-radius: 12px;
-}
-.sourceList > button span {
-  flex: 1;
-  min-width: 0;
-}
-.sourceList > button[aria-pressed='true'] {
-  color: var(--accent);
-  background: var(--pale);
-  border-color: var(--track);
-}
-.sourceList > button small,
-.sourceList > button code,
 .mapEntry small {
   display: block;
   font-size: 13px;
   color: var(--muted);
   margin-top: 6px;
-}
-.sourceList > button svg {
-  flex-shrink: 0;
 }
 .storageMap {
   margin: 18px 0;
@@ -521,10 +590,6 @@ main,
 .mappingExample h3,
 .mappingExample p {
   margin: 6px 0;
-}
-.sourceList .mappingHelp {
-  font-size: 13px;
-  margin-top: 18px;
 }
 .folderPage code,
 .storageMap code {
@@ -595,8 +660,6 @@ main,
   margin-bottom: 12px;
 }
 .storageTitle,
-.trendInvite,
-.trendInvite span,
 .legend,
 .legend > span,
 .usageTotal,
@@ -607,7 +670,6 @@ main,
   flex-wrap: wrap;
 }
 .storageTitle,
-.trendInvite,
 .usageTotal,
 .axis {
   justify-content: space-between;
@@ -643,11 +705,6 @@ main,
 .folderExtras .maintenance {
   background: var(--surface);
   border-color: var(--line);
-}
-.trendInvite {
-  margin: 22px 0 12px;
-  color: var(--muted);
-  font-size: 13px;
 }
 .historyChart {
   margin: 16px 0;
@@ -716,12 +773,11 @@ main,
 }
 @media (max-width: 900px) {
   .storageMap,
-  .sourceGrid,
   .modeChoices {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
   }
-  .sourceGrid > section,
+  .folderSelection,
   .resources .storageMap article,
   .historyChart {
     padding: 15px;

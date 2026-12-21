@@ -377,9 +377,9 @@ test('only signed-in users can manage built-ins and see container paths, with co
   ).headers
     .get('set-cookie')
     .split(';')[0]
-  assert.deepEqual(await (await call(api)).json(), { trends: false, thumbnails: true })
+  assert.deepEqual(await (await call(api)).json(), { thumbnails: true })
   const initial = await (await call(resources)).json()
-  assert.equal(initial.history, undefined)
+  assert.ok(initial.history.length > 0)
   assert.equal(initial.dataPath, join(database, '..'))
   assert.equal(initial.libraryBytes, initial.databaseBytes + initial.journalBytes)
   assert.equal(initial.locations[0].containerPath, directory)
@@ -390,16 +390,15 @@ test('only signed-in users can manage built-ins and see container paths, with co
   assert.equal((await call(api, { ...remove, confirmDiscard: true, discard: 'false' })).status, 400)
   assert.equal((await call(api, { ...remove, confirmDiscard: true, confirm: 'install' })).status, 400)
   assert.deepEqual(await (await call(api, { ...remove, confirmDiscard: true })).json(), {
-    trends: false,
     thumbnails: false,
   })
   const install = { action: 'install', plugin: 'trends', confirm: 'install' }
-  assert.equal((await call(api, install)).status, 200)
+  assert.equal((await call(api, install)).status, 400)
   await sleep(50)
   const report = await (await call(resources, { mode: 'full' })).json()
-  assert.equal(report.history.length, 1)
+  assert.ok(report.history.length >= 1)
   assert.ok(report.history[0].disk >= 0)
   assert.equal(report.workload.mode, 'full')
-  assert.equal((await call(api, { ...remove, plugin: 'trends', discard: false })).status, 200)
-  assert.equal((await (await call(resources)).json()).history, undefined)
+  assert.equal((await call(api, { ...remove, plugin: 'trends', discard: false })).status, 400)
+  assert.ok((await (await call(resources)).json()).history.length > 0)
 })

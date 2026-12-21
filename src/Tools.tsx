@@ -4,7 +4,7 @@ import { PreviewSettings } from './Previews'
 import { TaskCenter, type QueueOptions, type TaskPanel } from './TaskCenter'
 import { useState, useEffect, type ReactNode } from 'react'
 import { EnhancedText, VisionPlugin, type Inference } from './Inference'
-import { Activity, ScanText, Images, Sparkles, Film, ShieldCheck, Plug } from 'lucide-react'
+import { ScanText, Images, Sparkles, Film, ShieldCheck, Plug } from 'lucide-react'
 import { initialFeatures, showcase, type Feature, type Features, type Media } from './library'
 import { Colab } from './Colab'
 import type { Ocr } from './Ocr'
@@ -153,13 +153,12 @@ function TextPlugin({
   )
 }
 
-type Utilities = { thumbnails?: boolean; trends: boolean }
+type Utilities = { thumbnails?: boolean }
 export type PluginTab = '已安装' | '未安装' | '规划中'
 type PluginProps = {
   tab: PluginTab
   choose: (tab: PluginTab, panel?: TaskPanel) => void
   ai: Inference
-  monitor: () => void
   children: ReactNode
 }
 type OfflineProps = PluginProps & {
@@ -167,7 +166,7 @@ type OfflineProps = PluginProps & {
   show: boolean
   toggle: () => void
 }
-function OfflinePlugins({ ai, queues, monitor, tab, choose, show, toggle, children }: OfflineProps) {
+function OfflinePlugins({ ai, queues, tab, choose, show, toggle, children }: OfflineProps) {
   const { ocr } = queues
   function changed(panel: TaskPanel) {
     return (installed: boolean) => choose('已安装', installed ? panel : undefined)
@@ -193,17 +192,16 @@ function OfflinePlugins({ ai, queues, monitor, tab, choose, show, toggle, childr
       })
     return () => ctl.abort()
   }, [ocr.lock])
-  async function togglePlugin(plugin: keyof Utilities) {
+  async function toggleThumbnails() {
     if (busy || !state) return
-    const removing = state[plugin]
-    const discard = plugin === 'thumbnails' && removing && clear
+    const plugin = 'thumbnails'
+    const removing = state.thumbnails
+    const discard = !!removing && clear
     if (
       removing &&
       !window.confirm(
-        plugin === 'trends'
-          ? '卸载资源曲线？将停止采样并清除内存中的历史。'
-          : '卸载缩略图？浏览时会直接读取原片。' +
-              (discard ? '同时清空缩略图缓存，原件保留。' : '缓存保留，重新安装后可复用。'),
+        '卸载缩略图？浏览时会直接读取原片。' +
+          (discard ? '同时清空缩略图缓存，原件保留。' : '缓存保留，重新安装后可复用。'),
       )
     )
       return
@@ -220,9 +218,8 @@ function OfflinePlugins({ ai, queues, monitor, tab, choose, show, toggle, childr
       if (!r.ok) throw Error()
       update(await r.json())
       setClear(false)
-      if (plugin === 'thumbnails') ocr.refresh()
-      if (plugin === 'thumbnails')
-        window.dispatchEvent(new CustomEvent('preview-change', { detail: removing ? 'pause' : 'resume' }))
+      ocr.refresh()
+      window.dispatchEvent(new CustomEvent('preview-change', { detail: removing ? 'pause' : 'resume' }))
     } catch {
       fail('未能更新插件，请刷新重试。')
     } finally {
@@ -235,51 +232,38 @@ function OfflinePlugins({ ai, queues, monitor, tab, choose, show, toggle, childr
   const videoOn = ai.clips.status?.installed
   const sceneOn = ai.scenes.status?.installed
   const duplicateOn = ai.duplicates.status?.installed
-  const total = [state?.thumbnails, state?.trends, ocrOn, visionOn, videoOn, sceneOn, duplicateOn].filter(
+  const total = [state?.thumbnails, ocrOn, visionOn, videoOn, sceneOn, duplicateOn].filter(
     (v) => v !== undefined,
   )
   const count = total.filter(Boolean).length
-  function utility(key: keyof Utilities) {
-    const thumb = key === 'thumbnails'
-    const title = thumb ? '缩略图' : '资源曲线'
-    const Icon = thumb ? Images : Activity
+  function thumbnails() {
     const mode = ocr.status?.sync?.previews
     const status = !installed
       ? '可安装'
-      : !thumb
-        ? '采样中'
-        : mode === 'paused'
-          ? '已暂停'
-          : mode === 'idle'
-            ? '空闲时生成'
-            : mode === 'demand'
-              ? '按需生成'
-              : '已安装'
+      : mode === 'paused'
+        ? '已暂停'
+        : mode === 'idle'
+          ? '空闲时生成'
+          : mode === 'demand'
+            ? '按需生成'
+            : '已安装'
     return (
       <Disclosure
-        title={title}
-        icon={Icon}
-        color={thumb ? 'blue' : 'green'}
-        summary={thumb ? '照片小图与视频封面' : '最近 10 分钟 · 仅保存在内存'}
+        title="缩略图"
+        icon={Images}
+        color="blue"
+        summary="照片小图与视频封面"
         status={status}
-        tone={!installed ? 'quiet' : thumb && mode === 'paused' ? 'warn' : 'good'}
+        tone={!installed ? 'quiet' : mode === 'paused' ? 'warn' : 'good'}
       >
         <div className="offlinePlugin">
           <p>
-            {thumb
-              ? '缓存独立保存在应用数据目录，不写入原片文件夹。卸载后直接读取原片，首次浏览可能变慢，HEIC 详情转换仍可使用。'
-              : '每 5 秒采样一次，最多保留 120 个点，不写历史文件。关闭网页后仍采样，重启或卸载即清空。未安装时可以查看当前数值。'}
+            缓存独立保存在应用数据目录，不写入原片文件夹。卸载后直接读取原片，首次浏览可能变慢，HEIC
+            详情转换仍可使用。
           </p>
-          {installed &&
-            (thumb ? (
-              <PreviewSettings refresh={ocr.refresh} />
-            ) : (
-              <button className="textBtn" onClick={monitor}>
-                查看资源曲线
-              </button>
-            ))}
+          {installed && <PreviewSettings refresh={ocr.refresh} />}
           <div className="pluginActions">
-            {installed && thumb && (
+            {installed && (
               <label className="batchAuto uninstallOption">
                 <input type="checkbox" checked={clear} onChange={(e) => setClear(e.target.checked)} />
                 卸载时清空小图缓存
@@ -288,10 +272,9 @@ function OfflinePlugins({ ai, queues, monitor, tab, choose, show, toggle, childr
             <button
               className={installed ? 'soft' : 'primary'}
               disabled={busy}
-              onClick={() => void togglePlugin(key)}
+              onClick={() => void toggleThumbnails()}
             >
-              {installed ? '卸载' : '安装'}
-              {title}
+              {installed ? '卸载缩略图' : '安装缩略图'}
             </button>
           </div>
         </div>
@@ -362,11 +345,10 @@ function OfflinePlugins({ ai, queues, monitor, tab, choose, show, toggle, childr
               )}
             </>
           )}
-          {(state?.thumbnails === installed || state?.trends === installed) && (
+          {state?.thumbnails === installed && (
             <>
-              <h2>浏览与监控</h2>
-              {state?.thumbnails === installed && utility('thumbnails')}
-              {state?.trends === installed && utility('trends')}
+              <h2>图库浏览</h2>
+              {thumbnails()}
             </>
           )}
           {!ai.status && <p className="intro">正在检查本地推理服务…</p>}
