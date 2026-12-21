@@ -2,8 +2,8 @@ import { operation } from './operations'
 import type { QueuePolicy, Pace } from './queueSummary'
 import type { PriorityBatch, SyncInfo } from './Queue'
 import { useEffect, useState } from 'react'
-import { ScanText, Trash2 } from 'lucide-react'
-import { showcase, time, type Media } from './library'
+import { Trash2 } from 'lucide-react'
+import { showcase, type Media } from './library'
 
 const states = {
   queued: '排队中',
@@ -317,84 +317,5 @@ export function OcrActions({ ocr, item, job, enabled }: ActionProps) {
         </button>
       )}
     </div>
-  )
-}
-
-export function MediaText({
-  ocr,
-  item,
-  enabled,
-  jump,
-  pos,
-}: {
-  ocr: Ocr
-  item: Media
-  enabled: boolean
-  jump: (s: number) => void
-  pos: number
-}) {
-  const job = ocr.status?.jobs.find((j) => j.id === item.id)
-  const matches = useTextHits(enabled && job?.done ? ocr : undefined, '', item.id)
-  const step = ocr.status?.stepMs ?? 2000
-  return (
-    <>
-      <h3>
-        <ScanText size={18} />
-        画面文字
-      </h3>
-      {ocr.problem && <p>{ocr.problem}</p>}
-      {ocr.status?.engine ? (
-        <>
-          <p>
-            {enabled
-              ? item.video
-                ? '点击文字跳到对应画面。短暂出现的文字可能漏掉。'
-                : '识别后可以搜索照片中的文字。'
-              : '请在插件中心开启画面文字。'}
-          </p>
-          {!ocr.status?.reader && <OcrActions ocr={ocr} item={item} job={job} enabled={enabled} />}
-          {matches.error && <p>暂时无法读取识别结果。</p>}
-          {enabled &&
-            job?.state === 'complete' &&
-            !matches.loading &&
-            !matches.hits.length &&
-            !matches.error && <p>暂未识别到文字。</p>}
-          {matches.hits.map((hit) =>
-            !item.video ? (
-              <p className="photoText" key={hit.atMs}>
-                {hit.text}
-              </p>
-            ) : (
-              <button
-                key={hit.atMs}
-                className={
-                  'chapter ocrHit' +
-                  (pos * 1000 >= hit.atMs && pos * 1000 < hit.lastMs + step ? ' current' : '')
-                }
-                onClick={() => jump(hit.atMs / 1000)}
-              >
-                <img loading="lazy" src={hit.preview} alt="" />
-                <div>
-                  {hit.text}
-                  <small>
-                    {time(hit.atMs / 1000)}
-                    {hit.confidence < 0.85 ? ' · 建议核对原画面' : ''}
-                  </small>
-                </div>
-              </button>
-            ),
-          )}
-          {matches.more}
-        </>
-      ) : (
-        <p>
-          {ocr.status?.reader
-            ? '尚未启用文字识别。'
-            : ocr.status
-              ? '请在插件中心查看文字识别的设置。'
-              : '正在读取插件状态…'}
-        </p>
-      )}
-    </>
   )
 }

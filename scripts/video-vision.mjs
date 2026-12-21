@@ -32,7 +32,7 @@ try {
   ])
   const ai = localInference(process.env.ONEPIC_SOCKET)
   catalog = await library(directory, ':memory:', undefined, 0, undefined, true, ai)
-  await catalog.scan()
+  const [movie] = await catalog.scan()
   const { video } = catalog.vision
   assert.ok(video.configure('install'))
   assert.deepEqual(video.batch({ action: 'start', scope: 'all', priority: true }), {
@@ -45,6 +45,14 @@ try {
     await wait(100)
   }
   assert.equal(catalog.pluginBytes().video, 3 * 768 * 4)
+  const { vision } = await catalog.insights(movie)
+  assert.deepEqual(
+    vision.entries.map((f) => f.atMs),
+    [0, 5000, 10000],
+  )
+  console.log('Video label suggestions', vision.entries)
+  assert.ok(vision.entries[0].labels.includes('火车'))
+  assert.ok(vision.entries[2].labels.includes('狗'))
   const meters = await ai.status()
   assert.ok(meters.video.calls >= 3 && meters.video.busyMs > 0)
   assert.equal(meters.vision.rss, 0)

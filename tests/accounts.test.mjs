@@ -376,6 +376,23 @@ test('OCR offsets and semantic top 24 are applied after authorization, with no h
   const owner = await setup(issueRecovery(database))
   await json(owner, 'v1/media/query', {})
   const { key } = await reader(owner, [await grant(owner)])
+  const insights = 'v1/media/insights'
+  const info = ({ id, version }) => ({ id, version })
+  assert.equal((await call(null, insights, info(photo))).status, 401)
+  assert.equal((await call(key, insights, info(hidden))).status, 404)
+  assert.equal((await call(key, insights, { ...info(photo), version: '0'.repeat(64) })).status, 404)
+  assert.equal((await call(key, insights, { ...info(photo), frameAfter: -1 })).status, 400)
+  for (const asset of [photo, movie]) {
+    const details = await json(key, insights, info(asset))
+    assert.equal(details.text.state, 'complete')
+    assert.equal(details.text.entries[0].text, 'common')
+    assert.equal(details.vision.state, 'complete')
+    assert.equal(details.vision.entries[0].atMs, 0)
+    assert.ok(!('embedding' in details.vision.entries[0]))
+    assert.ok(!details.related)
+    assert.ok(!JSON.stringify(details).includes(hidden.id))
+    if (asset.video) assert.equal((await call(key, details.text.entries[0].preview)).status, 200)
+  }
   const picture = 'v1/search/vision',
     query = { query: 'common', broad: true }
   const adminHits = await json(owner, picture, query)
@@ -398,4 +415,52 @@ test('OCR offsets and semantic top 24 are applied after authorization, with no h
   for (const prop of ['automatic', 'policy', 'priority', 'counts', 'current', 'sync'])
     assert.ok(!(prop in status))
   assert.deepEqual((await json(key, 'v1/inference')).counts, {})
+})
+
+test('related photos paginate only visible copies and never publish cluster keys or paths', async (t) => {
+  const { directory, database, start, reader, grant, setup, json, call } = await fixture(t)
+  for (let i = 0; i < 8; i++) await writeFile(join(directory, '家人2', 'hidden-' + i + '.jpg'), 'hidden')
+  await writeFile(join(directory, '家人', 'visible-copy.jpg'), 'copy')
+  const lib = await library(directory, database)
+  let items
+  try {
+    items = await lib.scan()
+    assert.ok(lib.duplicates.configure('install'))
+    lib.duplicates.configure('pause')
+    await lib.duplicateBatch({ scope: 'all', action: 'start' })
+  } finally {
+    lib.close()
+  }
+  // Pre-index a single cluster without relying on a particular FFmpeg build.
+  const db = new DatabaseSync(database)
+  try {
+    db.prepare('INSERT INTO fingerprints VALUES(?,?,1,0,0,0,0,?)').run('digest', 'cluster', Buffer.alloc(216))
+    db.exec(
+      "UPDATE duplicate_jobs SET digest='digest';UPDATE tasks SET state='complete' WHERE plugin='onepic.duplicates'",
+    )
+  } finally {
+    db.close()
+  }
+  const photo = items.find((i) => i.relativeName === '家人/holiday.jpg')
+  const body = { id: photo.id, version: photo.version }
+  const route = 'v1/media/insights'
+  await start()
+  const admin = await setup(issueRecovery(database))
+  const page = (await json(admin, route, body)).related
+  assert.equal(page.entries.length, 6)
+  assert.equal(page.next, 6)
+  const end = (await json(admin, route, { ...body, offset: page.next })).related
+  assert.equal(end.entries.length, 4)
+  assert.equal(new Set(page.entries.concat(end.entries).map((e) => e.item.id)).size, 10)
+  const { key } = await reader(admin, [await grant(admin)])
+  const details = await json(key, route, body)
+  assert.equal(details.related.next, null)
+  assert.deepEqual(
+    details.related.entries.map((e) => e.item.title),
+    ['visible-copy.jpg'],
+  )
+  assert.doesNotMatch(JSON.stringify(details), /hidden|cluster|digest|relativeName|家人2/)
+  assert.equal((await call(key, 'v1/duplicates/groups', { kind: 'exact' })).status, 403)
+  await writeFile(join(directory, '家人', 'holiday.jpg'), 'replacement')
+  assert.equal((await call(key, route, body)).status, 404)
 })

@@ -78,6 +78,16 @@ test(
     assert.equal(group('exact').count, 2)
     assert.equal(group('similar').count, 2)
     assert.ok(group('similar').items.some((i) => i.title === 'scaled.jpg'))
+    const origin = group('exact').items.find((i) => i.title === 'original.webp')
+    const details = await lib.insights(origin)
+    assert.deepEqual(
+      details.related.entries.map((e) => [e.item.title, e.exact]),
+      [
+        ['copy.webp', true],
+        ['scaled.jpg', false],
+      ],
+    )
+    assert.equal(details.related.next, null)
     assert.equal(lib.pluginBytes().duplicates, 388 * 2 + 64)
     assert.deepEqual(await readFile(original), await readFile(source))
     assert.equal(

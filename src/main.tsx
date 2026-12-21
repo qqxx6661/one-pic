@@ -277,6 +277,7 @@ function App({ user }: { user?: User }) {
   const [reverse, setReverse] = useState(false)
   const [jumped, setJumped] = useState<{ key: string; month: string }>()
   const [sortOpen, setSortOpen] = useState(false)
+  const [info, setInfo] = useState<boolean>()
   const [focus, setFocus] = useState<{ item: Media; at: number; order: Media[] } | null>(null)
   const [flags, setFlags] = useState<Features>(() => persisted('flags', initialFeatures))
   const [message, setMessage] = useState('')
@@ -324,11 +325,23 @@ function App({ user }: { user?: User }) {
   useEffect(() => {
     if (!showcase) return
     function followLink() {
+      const example = location.hash === '#photo' ? 's0' : location.hash === '#video' ? 's2' : null
+      if (example) {
+        const order = simulation!.items()
+        const item = order.find((m) => m.id === example)
+        if (item) {
+          setInfo(true)
+          setFocus({ item, at: 0, order })
+          setSheet(null)
+          return
+        }
+      }
       setFocus(null)
       const panel = demoPanel()
       go(demoPage())
       selectPanel(panel)
     }
+    if (['#photo', '#video'].includes(location.hash)) followLink()
     window.addEventListener('hashchange', followLink)
     return () => window.removeEventListener('hashchange', followLink)
   }, [])
@@ -442,7 +455,7 @@ function App({ user }: { user?: User }) {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (sheet && !store.saving) setSheet(null)
-        else if (focus) setFocus(null)
+        else if (focus) closeViewer()
         else if (drawer) setDrawer(false)
         else if (sortOpen) setSortOpen(false)
         else if (page === '智能搜索') go('图库')
@@ -625,8 +638,14 @@ function App({ user }: { user?: User }) {
     }
     window.scrollTo(0, 0)
   }
+  function closeViewer() {
+    setFocus(null)
+    if (showcase && ['#photo', '#video'].includes(location.hash))
+      history.replaceState(null, '', location.pathname + location.search + links[page])
+  }
   function open(item: Media, at = 0, order = visible) {
     setMessage('')
+    setInfo(undefined)
     setFocus({ item, at, order })
   }
   function step(dir: number) {
@@ -645,7 +664,7 @@ function App({ user }: { user?: User }) {
       })
       return
     }
-    open(order[(index + dir + order.length) % order.length], 0, order)
+    setFocus({ item: order[(index + dir + order.length) % order.length], at: 0, order })
   }
   async function like(item: Media) {
     if (disk) {
@@ -1371,11 +1390,20 @@ function App({ user }: { user?: User }) {
       </main>
       {focus && (
         <Viewer
-          ocr={disk ? ocr : undefined}
-          key={focus.item.id}
+          info={info ?? focus.item.video}
+          setInfo={setInfo}
+          related={(item) => {
+            // Keep the current browsing context, even when the match is outside this album.
+            const order = focus.order.filter((m) => m.id !== item.id)
+            if (!order.some((m) => m.id === focus.item.id)) order.push(focus.item)
+            order.splice(order.findIndex((m) => m.id === focus.item.id) + 1, 0, item)
+            setFocus({ item, at: 0, order })
+          }}
+          ocr={disk || showcase ? ocr : undefined}
+          key={focus.item.id + focus.item.version}
           item={focus.item}
           at={focus.at}
-          flags={demoFlags(focus.item)}
+          flags={flags}
           saving={shared.saving}
           liked={liked(focus.item)}
           like={() => like(focus.item)}
@@ -1389,7 +1417,7 @@ function App({ user }: { user?: User }) {
           }
           canStep={focus.order.length > 1}
           step={step}
-          close={() => setFocus(null)}
+          close={closeViewer}
           remove={() => setSheet('delete')}
         />
       )}

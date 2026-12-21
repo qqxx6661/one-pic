@@ -1,6 +1,7 @@
 import { accounts } from './accounts.mjs'
 import { builtin } from './utilities.mjs'
 import { maintenance, spaceGuard } from './maintenance.mjs'
+import { createInsights } from './insights.mjs'
 import { createDuplicates } from './duplicates.mjs'
 import { createVision } from './vision.mjs'
 import { createWorkload } from './workload.mjs'
@@ -397,6 +398,7 @@ export async function library(
       "INSERT INTO plugin_usage SELECT 'ocr',coalesce(sum(octet_length(text)+length(preview)),0) FROM ocr_hits",
     )
   const duplicates = createDuplicates(db, openMedia, registry, mounts, workload)
+  const insights = createInsights(db, ocr)
   const usage = db.prepare('SELECT * FROM plugin_usage')
   // Serialize scans and filesystem mutations to prevent stale scan commits.
   let tail = Promise.resolve()
@@ -449,6 +451,17 @@ export async function library(
     ocr,
     vision,
     duplicates,
+    async insights(data, scope) {
+      const { id, version } = data
+      if (scope && !scope.allows(id)) return null
+      const file = await openMedia(id, version).catch(() => null)
+      if (!file) return null
+      await file.handle.close()
+      if (file.paired || get.get(id)?.parent || (scope && !scope.unchanged())) return null
+      const item = this.describe(id, scope)
+      if (!item || item.version !== version) return null
+      return insights(item, data, scope, this.describe)
+    },
     duplicateBatch: (data) => exclusive(() => duplicates.batch(data)),
     duplicateGroups(data) {
       return duplicates.groups(data, this.describe)

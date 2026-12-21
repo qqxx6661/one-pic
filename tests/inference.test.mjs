@@ -448,3 +448,55 @@ test('plugin rank wins across queues even when the lower plugin has a newer boos
   assert.deepEqual(order.slice(0, 2), ['video', 'first'])
   assert.deepEqual(lib.priorities(), [])
 })
+
+test('detail pagination is independent for OCR and video frames, with no new model work', async (t) => {
+  const { directory, database } = await fixture(t)
+  const engine = {
+    id: 'sample',
+    stepMs: 2000,
+    async *run() {
+      yield { durationMs: 45000 }
+      for (let n = 0; n < 23; n++)
+        yield { atMs: n * 2000, text: '片段 ' + n, confidence: 1, preview: '/9j/2Q==' }
+    },
+  }
+  let calls = 0
+  const lib = await library(
+    directory,
+    database,
+    engine,
+    0,
+    { render: async () => ({ jpeg: Buffer.from('tree'), seconds: 45 }) },
+    true,
+    {
+      ...ai,
+      async run(...args) {
+        calls++
+        return ai.run(...args)
+      },
+    },
+  )
+  t.after(() => lib.close())
+  const movie = (await lib.scan()).find((m) => m.video)
+  assert.equal((await lib.insights(movie)).vision, undefined)
+  lib.vision.video.configure('install')
+  assert.equal((await lib.insights(movie)).vision.state, 'pending')
+  const action = { scope: 'all', action: 'start' }
+  await lib.batch({ ...action, kind: 'video' })
+  await lib.visionBatch({ ...action, target: 'video' })
+  await until(() => lib.vision.video.status().counts.complete && lib.ocr.status([]).counts.complete)
+  const before = calls
+  const first = await lib.insights(movie)
+  assert.equal(first.vision.next, 35000)
+  assert.equal(first.text.next, 14000)
+  const second = await lib.insights({ ...movie, frameAfter: first.vision.next })
+  assert.deepEqual(second.text, first.text)
+  assert.equal(second.vision.next, null)
+  assert.equal(second.vision.entries[0].atMs, 40000)
+  const more = await lib.insights({ ...movie, textAfter: first.text.next })
+  assert.equal(more.text.entries[0].text, '片段 8')
+  assert.deepEqual(more.vision, first.vision)
+  assert.equal(calls, before)
+  lib.vision.video.configure('uninstall')
+  assert.equal((await lib.insights(movie)).vision, undefined)
+})

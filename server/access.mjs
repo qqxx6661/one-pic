@@ -80,6 +80,7 @@ export function readerRoute(path, method) {
   if (method === 'POST')
     return [
       '/api/v1/media/query',
+      '/api/v1/media/insights',
       '/api/v1/search/vision',
       '/api/v1/search/ocr',
       '/api/v1/ocr/status',

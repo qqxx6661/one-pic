@@ -1,4 +1,5 @@
 // One short-lived library per public tab. No browser storage, real accounts, files or timers.
+import type { Insights } from './PluginDetails'
 import type { Media } from './library'
 import type { FolderInfo, Choice } from './Folders'
 import type { Rule } from './Ocr'
@@ -75,6 +76,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
       date: '2025-03-10',
     })
   }
+  Object.assign(media.find((m) => m.id === 's0')!, { sampleText: '江之电经过海边' })
   const hidden = new Set<string>()
   const inScope = (m: Media, mount: string, relative: string) =>
     mount === mountOf(m.id) && (!relative || directory(m) === relative)
@@ -157,7 +159,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
   for (const p of policy.order) {
     for (const m of media.filter((m) => eligible(p, m))) queues[p].jobs.set(m.id, { state: 'complete' })
   }
-  for (const id of ['s0', 's4', 's8', 's13', 's14', 's15']) text.jobs.set(id, { state: 'queued' })
+  for (const id of ['s9', 's4', 's8', 's13', 's14', 's15']) text.jobs.set(id, { state: 'queued' })
   text.jobs.set('s3', { state: 'failed', cause: 'timeout' })
   text.jobs.set('s12', { state: 'failed', cause: 'permission' })
   text.jobs.delete('s1-small')
@@ -502,8 +504,69 @@ export function createDemo(samples: Media[], clock = Date.now) {
       },
     }
   }
+  function insights(id: string): Insights {
+    const visible = items()
+    const item = visible.find((m) => m.id === id)
+    if (!item) throw 404
+    const state = (q: Queue) => {
+      const s = q.jobs.get(id)?.state ?? 'pending'
+      return s === 'queued' && q.suspended ? 'paused' : s
+    }
+    const result: Insights = {}
+    if (text.installed) {
+      const lines =
+        item.scenes ?? (item.sampleText ? [{ at: 0, text: item.sampleText, image: item.poster }] : [])
+      result.text = {
+        state: state(text),
+        next: null,
+        entries:
+          state(text) === 'complete'
+            ? lines.map(({ at, text, image }) => ({
+                atMs: at * 1000,
+                lastMs: at * 1000,
+                stepMs: 4000,
+                text,
+                confidence: 1,
+                preview: image,
+              }))
+            : [],
+      }
+    }
+    const index = item.video ? video : queues['onepic.vision']
+    if (index.installed) {
+      const frames = item.scenes ?? [{ tags: item.tags ?? '' }]
+      result.vision = {
+        state: state(index),
+        next: null,
+        entries:
+          state(index) === 'complete'
+            ? frames.map(({ tags }, i) => ({
+                atMs: i * 5000,
+                labels: tags.split(' ').filter(Boolean).slice(0, 3),
+              }))
+            : [],
+      }
+    }
+    const compare = queues['onepic.duplicates']
+    if (!item.video && compare.installed) {
+      const pair = pairs.find((p) => p.ids.includes(id))
+      const others = visible.filter(
+        (m) => m.id !== id && pair?.ids.includes(m.id) && compare.jobs.get(m.id)?.state === 'complete',
+      )
+      result.related = {
+        state: state(compare),
+        next: null,
+        entries:
+          state(compare) === 'complete'
+            ? others.map((item) => ({ item, exact: pair?.kind === 'exact' }))
+            : [],
+      }
+    }
+    return result
+  }
   function run(path: string, d: Command = {}, method = 'GET') {
     tick()
+    if (path === 'media/insights') return insights(String(d.id))
     if (path === 'resources') {
       if (d.mode) {
         mode = d.mode

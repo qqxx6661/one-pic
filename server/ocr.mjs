@@ -184,6 +184,9 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
       enhanced = value
       return true
     },
+    get photos() {
+      return !!engine?.photos
+    },
     get enabled() {
       return installed && ready
     },

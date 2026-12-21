@@ -16,7 +16,8 @@ import {
   ZoomOut,
 } from 'lucide-react'
 import { time, type Features, type Media } from './library'
-import { MediaText, type Ocr } from './Ocr'
+import type { Ocr } from './Ocr'
+import { PluginDetails } from './PluginDetails'
 
 function LiveClip({ clip }: { clip: NonNullable<Media['live']> }) {
   const [compat, setCompat] = useState(false)
@@ -82,6 +83,9 @@ function CameraDetails({ camera: c }: { camera: NonNullable<Media['camera']> }) 
 }
 
 type Props = {
+  info: boolean
+  setInfo: (open: boolean) => void
+  related: (item: Media) => void
   ocr?: Ocr
   item: Media
   at: number
@@ -108,10 +112,12 @@ export function Viewer({
   album,
   remove,
   ocr,
+  info,
+  setInfo,
+  related,
 }: Props) {
   const player = useRef<HTMLVideoElement>(null)
   const [pos, setPos] = useState(at)
-  const [info, setInfo] = useState(item.video)
   const [zoom, setZoom] = useState(false)
   const [failed, setFailed] = useState(false)
   const [size, setSize] = useState('')
@@ -120,7 +126,7 @@ export function Viewer({
   const date = camera?.takenAt
     ? camera.takenAt.replace('T', ' ').slice(0, 19) + (camera.offset ? ' UTC' + camera.offset : '')
     : item.date
-  const scenes = flags.scenes ? item.scenes : undefined
+  const scenes = !ocr && flags.scenes ? item.scenes : undefined
   function jump(n: number) {
     const el = player.current
     if (el) {
@@ -163,7 +169,12 @@ export function Viewer({
           >
             <Download size={20} />
           </a>
-          <button title="详情" onClick={() => setInfo(!info)} className={info ? 'active' : ''}>
+          <button
+            title="详情"
+            aria-expanded={info}
+            onClick={() => setInfo(!info)}
+            className={info ? 'active' : ''}
+          >
             <Info size={20} />
           </button>
         </div>
@@ -270,8 +281,15 @@ export function Viewer({
               {item.origin === 'browser' && ' · 未分析'}
             </p>
           )}
-          {ocr && (item.video || ocr.status?.photos) && (
-            <MediaText item={item} ocr={ocr} jump={jump} pos={pos} enabled={flags.ocr} />
+          {ocr && (
+            <PluginDetails
+              item={item}
+              ocr={ocr}
+              pos={pos}
+              jump={jump}
+              related={related}
+              enabled={flags.ocr}
+            />
           )}
           {flags.summary && scenes && item.summary && (
             <div className="summary">
@@ -305,7 +323,7 @@ export function Viewer({
               ))}
             </>
           )}
-          {item.tags && flags.vision && (
+          {!ocr && item.tags && flags.vision && (
             <>
               <h3>画面标签</h3>
               <div className="tags">

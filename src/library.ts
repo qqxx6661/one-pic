@@ -23,6 +23,7 @@ export type Media = {
   }
   live?: { id: string; title: string; bytes: number; url: string; fallback?: string }
   location?: string
+  sampleText?: string
   tags?: string
   summary?: string
   scenes?: Scene[]
@@ -170,6 +171,7 @@ export function search(items: Media[], query: string, mode: Mode, features: Feat
         if (channel) found.push({ item, scene, channel })
       }
     if (found.length) return found
+    if (ocr && item.sampleText?.includes(q)) return [{ item, channel: '画面文字' }]
     if (name) return [{ item, channel: '文件名' }]
     if (!item.video && visual && item.tags && match(item.tags + ' ' + item.location))
       return [{ item, channel: '画面' }]

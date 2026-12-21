@@ -12,3 +12,4 @@
 !src/colab-example.json
 !server/
 !server/*.mjs
+!server/vision-terms.json

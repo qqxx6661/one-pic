@@ -55,6 +55,26 @@ for (const item of samples) {
     await writeFile(out + '/demo/' + name, bytes)
   }
 }
+// Use a captioned frame from the verified clip for photo OCR. The original
+// thumbnail remains the smaller uncaptioned version in the similarity group.
+execFileSync('ffmpeg', [
+  '-v',
+  'error',
+  '-y',
+  '-ss',
+  '9',
+  '-i',
+  out + '/demo/2.mp4',
+  '-frames:v',
+  '1',
+  '-threads',
+  '1',
+  '-c:v',
+  'libwebp',
+  '-quality',
+  '85',
+  out + '/demo/0.webp',
+])
 await copyFile(new URL('demo-icon.svg', import.meta.url), out + '/icon.svg')
 
 // Fail closed if the frontend accidentally starts shipping private-mode code.

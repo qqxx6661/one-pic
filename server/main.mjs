@@ -348,6 +348,24 @@ export async function createApp({
           throw err
         }
       }
+      if (path === '/api/v1/media/insights') {
+        if (req.method !== 'POST') return send(405)
+        if (req.headers['content-type'] !== 'application/json') return send(415)
+        const { data, error } = await readJson(req, 1024)
+        if (error) return send(error)
+        if (
+          ![data?.id, data?.version].every((s) => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s)) ||
+          ![data.textAfter, data.frameAfter, data.offset].every(
+            (n) => n === undefined || (Number.isSafeInteger(n) && n >= 0),
+          )
+        )
+          return send(400)
+        await catalog.prepare(true)
+        if (!valid()) return send(401)
+        const result = await catalog.insights(data, scope)
+        if (!valid()) return send(401)
+        return result ? json(result) : send(404)
+      }
       if (path === '/api/v1/media/query') {
         if (req.method !== 'POST') return send(405)
         if (req.headers['content-type'] !== 'application/json') return send(415)
