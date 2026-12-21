@@ -60,7 +60,15 @@ GitHub Pages 使用与 NAS 版相同的详情、任务和资源界面。照片�
 
 构建会根据 `scripts/demo.sha256` 校验合成素材，首页使用小尺寸缩略图。更换示例时先核对公开授权和元数据，再更新校验值。不要用私人照片做示例。
 
-使用 GitHub Pages 时，在已配置好 `origin` 的仓库中运行 `npm run publish:demo`（需要 POSIX shell 和 Git）。它会重新构建，仅推送静态文件到独立的 `gh-pages` 分支，保留已配置的 CNAME。首次在仓库 Settings → Pages 中选择 **Deploy from a branch**、`gh-pages`、`/ (root)`，保存。以后只在准备更新公开示例时运行该命令，普通代码推送不会更新站点。
+### 正式发布
+
+本项目每个正式版本都更新公开演示和 Docker 镜像。维护者使用 Python 3.9+、已登录的 GitHub CLI、Git 和上述构建工具，在干净工作区提交新版本后执行 `npm run release`。命令会预先构建示例，推送当前提交到 `feat/gallery-prototype`，等待 GitHub Actions 测试并发布 GHCR 主镜像、同版 AI 镜像和 `latest`。匿名校验镜像版本、提交和标签通过后，用同一份代码更新 `gh-pages` 并核对线上页面。该命令不会连接或升级 NAS。
+
+如果镜像已发布但 Pages 更新中断，可在同一提交重新执行。仅核对当前线上镜像与发布分支、演示站与本地构建是否一致，执行 `npm run release -- --check`。直接推送发布分支只会触发镜像流程。
+
+### 单独更新演示
+
+使用 GitHub Pages 时，在已配置好 `origin` 的仓库中运行 `npm run publish:demo`（需要 POSIX shell 和 Git）。它会重新构建，仅推送静态文件到独立的 `gh-pages` 分支，保留已配置的 CNAME。首次在仓库 Settings → Pages 中选择 **Deploy from a branch**、`gh-pages`、`/ (root)`，保存。仅调整演示内容时可以单独执行此命令。
 
 个人私有仓库需 GitHub Pro 才能使用 Pages，生成的站点可公开访问。也可将 `dist-demo/` 单独部署到其他静态托管服务。私人图库和演示站应使用独立的域名或子域名。
 

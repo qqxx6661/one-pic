@@ -2,6 +2,12 @@
 # Publish only dist-demo, with isolated history.
 set -eu
 npm run build:demo
+if [ -n "${ONEPIC_RELEASE_SHA:-}" ]; then
+  test "$(git rev-parse HEAD)" = "$ONEPIC_RELEASE_SHA"
+  test -z "$(git status --porcelain)"
+  current=$(git ls-remote --exit-code origin refs/heads/feat/gallery-prototype)
+  test "${current%%[[:space:]]*}" = "$ONEPIC_RELEASE_SHA"
+fi
 repo=$(git rev-parse --absolute-git-dir)
 ref=refs/heads/gh-pages
 remote=$(git ls-remote --refs origin "$ref")
