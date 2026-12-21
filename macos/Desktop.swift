@@ -232,7 +232,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                   Set(flags.keys) == Set(["scenes","vision","ocr","summary"]) else { return }
         default: return
         }
-        var saved = UserDefaults.standard.stringDictionary(forKey:appearanceKey) ?? [:]
+        var saved = UserDefaults.standard.dictionary(forKey:appearanceKey) as? [String:String] ?? [:]
         saved[key] = value
         UserDefaults.standard.set(saved,forKey:appearanceKey)
     }
@@ -240,7 +240,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         let settings = WKWebViewConfiguration()
         settings.websiteDataStore = .nonPersistent()
         settings.userContentController.add(self,name:"appearance")
-        if let saved = UserDefaults.standard.stringDictionary(forKey:appearanceKey),
+        if let saved = UserDefaults.standard.dictionary(forKey:appearanceKey) as? [String:String],
            let data = try? JSONEncoder().encode(saved), let json = String(data:data,encoding:.utf8) {
             let script = """
               if (location.origin === 'http://127.0.0.1:\(url.port!)') {
