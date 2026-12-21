@@ -32,11 +32,19 @@ for d in @sctg/sentencepiece-js app-root-path buffer base64-js ieee754 jpeg-js o
   mkdir -p "$mods/$(dirname "$d")"
   cp -R "$deps/$d" "$mods/$d"
 done
-ort=onnxruntime-node
-lib=bin/napi-v6/darwin
-mkdir -p "$mods/$ort/$lib"
-cp -R "$deps/$ort/$lib/$arch" "$mods/$ort/$lib/"
-cp -R "$deps/$ort"/{dist,package.json} "$mods/$ort/"
+if [ "$arch" = x64 ]; then
+  ort=onnxruntime-web
+  mkdir -p "$mods/$ort/dist"
+  cp "$deps/$ort/package.json" "$mods/$ort/"
+  cp "$deps/$ort/dist"/{ort.node.min.mjs,ort-wasm-simd-threaded.mjs,ort-wasm-simd-threaded.wasm} "$mods/$ort/dist/"
+else
+  ort=onnxruntime-node
+  lib=bin/napi-v6/darwin
+  mkdir -p "$mods/$ort/$lib"
+  cp -R "$deps/$ort/$lib/$arch" "$mods/$ort/$lib/"
+  cp -R "$deps/$ort"/{dist,package.json} "$mods/$ort/"
+  for obj in "$mods/$ort/$lib/$arch/"*; do codesign --force --sign - --timestamp=none "$obj"; done
+fi
 for n in 16 32 128 256 512; do
   sips -z "$n" "$n" macos/Icon.png --out "$tmp/OnePic.iconset/icon_${n}x${n}.png" >/dev/null
   sips -z "$((2*n))" "$((2*n))" macos/Icon.png --out "$tmp/OnePic.iconset/icon_${n}x${n}@2x.png" >/dev/null
@@ -44,7 +52,7 @@ done
 iconutil -c icns "$tmp/OnePic.iconset" -o "$res/OnePic.icns"
 xcrun clang -O2 -fobjc-arc -bundle -undefined dynamic_lookup -I"$prefix/include/node" macos/Native.m -framework Foundation -o "$rt/desktop.node"
 xcrun swiftc -swift-version 5 -O macos/Tool.swift -o "$bin/OnePicTool"
-for obj in "$rt/desktop.node" "$mods/$ort/$lib/$arch/"*; do codesign --force --sign - --timestamp=none "$obj"; done
+codesign --force --sign - --timestamp=none "$rt/desktop.node"
 for obj in node ffmpeg OnePicTool; do codesign --force --sign - --timestamp=none --entitlements macos/Child.entitlements "$bin/$obj"; done
 host() {
   xcrun swiftc -swift-version 5 -parse-as-library macos/{Library,Legacy,Desktop}.swift "$@" -o "$bin/OnePic"
