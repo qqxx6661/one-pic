@@ -19,9 +19,12 @@ const state = initial.state
 const database = join(state, 'library.sqlite')
 const directory = []
 const offline = [...initial.offline]
+// Windows can supply a DOS 8.3 path for a selected folder. Normalize via
+// the OS, as fs.promises.realpath does when checking each scanned entry.
+const canonical = win ? realpathSync.native : realpathSync
 function resolve(config) {
-  const path = realpathSync(native.resolve(Buffer.from(config.bookmark, 'base64')))
-  if (path !== realpathSync(config.path)) throw Error('Authorization changed')
+  const path = canonical(native.resolve(Buffer.from(config.bookmark, 'base64')))
+  if (path !== canonical(config.path)) throw Error('Authorization changed')
   return { path, nativeId: config.id, allowWrite: !!config.writable, preferWrite: !!config.preferWrite }
 }
 for (const item of initial.roots) {

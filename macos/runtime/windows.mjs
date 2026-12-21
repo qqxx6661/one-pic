@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { realpathSync, lstatSync, linkSync, mkdirSync, unlinkSync } from 'node:fs'
+import { realpathSync, lstatSync, linkSync, mkdirSync, rmdirSync, unlinkSync } from 'node:fs'
 
 export const usage = () => ({})
 export const finish = () => process.exit(0)
@@ -7,12 +7,12 @@ export const resolve = (bookmark) => bookmark.toString('utf8')
 const stat = (p) => lstatSync(p, { bigint: true })
 const matches = (s, stamp) => s.isFile() && [s.dev, s.ino, s.size, s.mtimeNs].join(':') === stamp
 export function modify(action, parent, name, id, stamp) {
-  const trash = join(parent, '.onepic-trash')
+  const trash = join(parent, '.onepic-trash-' + id)
   if (realpathSync(parent) !== parent) throw Error('Directory changed')
-  if (action === 'trash') mkdirSync(trash, { recursive: true })
+  if (action === 'trash') mkdirSync(trash)
   if (realpathSync(trash) !== trash || !stat(trash).isDirectory()) throw Error('Trash changed')
   const media = join(parent, name),
-    bin = join(trash, id)
+    bin = join(trash, 'original')
   const src = action === 'trash' ? media : bin,
     dest = action === 'trash' ? bin : media
   const s = stat(src)
@@ -23,4 +23,8 @@ export function modify(action, parent, name, id, stamp) {
       throw Error('Source changed')
   }
   unlinkSync(src)
+  if (action !== 'trash')
+    try {
+      rmdirSync(trash)
+    } catch {}
 }

@@ -4,6 +4,10 @@ import { mkdtemp, copyFile, mkdir, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
+import { realpathSync } from 'node:fs'
+import { library } from '../server/library.mjs'
+import * as platform from '../macos/runtime/windows.mjs'
+import { renderFrame } from '../server/preview-worker.mjs'
 const work = await mkdtemp(join(tmpdir(), 'onepic-test-'))
 const bin = resolve('dist-win/app'),
   path = join(work, '旅行'),
@@ -11,6 +15,33 @@ const bin = resolve('dist-win/app'),
 await mkdir(path)
 await mkdir(state)
 for (const name of ['0.webp', '2.mp4']) await copyFile('public/demo/' + name, join(path, name))
+// Trace failures against disposable fixtures before the HTTP boundary.
+const rootPath = realpathSync.native(path)
+console.log('Normalized Windows path', rootPath !== path)
+const lib = await library(
+  [{ path: rootPath, allowWrite: true }],
+  join(work, 'check.db'),
+  undefined,
+  0,
+  undefined,
+  true,
+  undefined,
+  { desktop: platform },
+)
+try {
+  process.env.PATH = bin + ';' + process.env.PATH
+  for (const row of await lib.scan()) {
+    const media = await lib.open(row.id, row.version)
+    try {
+      const frame = await renderFrame(media, new AbortController().signal, 'thumb')
+      assert.ok(frame?.jpeg, row.title)
+    } finally {
+      await media.handle.close()
+    }
+  }
+} finally {
+  lib.close()
+}
 const server = spawn(join(bin, 'node.exe'), ['runtime/desktop.mjs'], {
   cwd: bin,
   env: { ...process.env, ONEPIC_BIN: bin, PATH: bin + ';' + process.env.SystemRoot + '\\System32' },
