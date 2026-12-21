@@ -35,3 +35,29 @@ jobs:
           name: OnePic-iOS-Simulator
           path: ios/OnePic-iOS-Simulator.zip
           retention-days: 7
+      - name: Install and launch on a clean iPhone simulator
+        working-directory: ios
+        timeout-minutes: 7
+        run: |
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
+          device=$(python3 - "$RUNNER_TEMP/devices.json" <<'PY'
+          import json, sys
+          devices=json.load(open(sys.argv[1]))['devices']
+          phones=[(int(osname.split('iOS-')[-1].split('-')[0]), d["udid"]) for osname,group in devices.items()
+                   if 'SimRuntime.iOS-' in osname for d in group if d["name"].startswith("iPhone")]
+          version,udid=max(phones)
+          assert version>=17
+          print(udid)
+          PY
+          )
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" build/Build/Products/Debug-iphonesimulator/OnePic.app
+          xcrun simctl launch "$device" local.onepic.ioslab -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+          sleep 14
+          xcrun simctl io "$device" screenshot OnePic-iPhone.png
+          xcrun simctl terminate "$device" local.onepic.ioslab
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OnePic-iPhone-Startup
+          path: ios/OnePic-iPhone.png
+          retention-days: 7
