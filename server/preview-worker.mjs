@@ -1,6 +1,11 @@
 import { trackWorker } from './resources.mjs'
 import { spawn } from 'node:child_process'
 
+// The bundled FFmpeg is built without external x86 assembler. Its remaining
+// inline SIMD paths produced non-deterministic pixels on Intel. Use the C
+// implementation there for every decode, including scene and duplicate jobs.
+export const codecFlags = process.platform === 'darwin' && process.arch === 'x64' ? ['-cpuflags', '0'] : []
+
 const formats = {
   'image/jpeg': 'jpeg_pipe',
   'image/png': 'png_pipe',
@@ -126,6 +131,7 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
           ]
         : [
             'ffmpeg',
+            ...codecFlags,
             '-nostdin',
             '-hide_banner',
             '-loglevel',

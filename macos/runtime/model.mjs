@@ -1,48 +1,10 @@
 // Same normalized 768-dimensional SigLIP vectors as plugins/inference/model.py.
 import { join } from 'node:path'
 import { readFile } from 'node:fs/promises'
-import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'
+import * as ort from 'onnxruntime-node'
 import jpeg from 'jpeg-js'
 
-// Native Intel inference on the reference Macs returned unusable scores
-// for the quantized model. Keep the same weights and preprocessing, using
-// portable SIMD in a dedicated worker so it never stalls the HTTP server.
-function portableEncoder(root, kind) {
-  const worker = new Worker(new URL(import.meta.url), { workerData: { root, kind } })
-  let pending,
-    stopped = false
-  function stop() {
-    stopped = true
-    pending?.reject(Error('Local encoder stopped'))
-    pending = undefined
-  }
-  worker.on('error', stop)
-  worker.on('exit', stop)
-  worker.on('message', (value) => {
-    if (!pending) return
-    if (value === null) pending.reject(Error('Local inference failed'))
-    else pending.resolve(value)
-    pending = undefined
-  })
-  return {
-    close: () => worker.terminate(),
-    run(data) {
-      if (stopped || pending) return Promise.reject(Error('Local encoder unavailable'))
-      return new Promise((resolve, reject) => {
-        pending = { resolve, reject }
-        worker.postMessage(data)
-      })
-    },
-  }
-}
-
-export async function encoder(root, kind, portable = process.arch === 'x64') {
-  if (portable && isMainThread) return portableEncoder(root, kind)
-  const ort = portable ? await import('onnxruntime-web') : await import('onnxruntime-node')
-  if (portable) {
-    ort.env.wasm.numThreads = 1
-    ort.env.wasm.proxy = false
-  }
+export async function encoder(root, kind) {
   const text = kind === 'text'
   let tokenizer
   if (text) {
@@ -51,7 +13,10 @@ export async function encoder(root, kind, portable = process.arch === 'x64') {
     await tokenizer.loadFromB64StringModel((await readFile(join(root, 'spiece.model'))).toString('base64'))
   }
   const session = await ort.InferenceSession.create(join(root, kind + '_model_quantized.onnx'), {
-    executionProviders: [portable ? 'wasm' : 'cpu'],
+    executionProviders: ['cpu'],
+    // Intel Macs lack VNNI. Avoid saturation of the intermediate U8S8 sums
+    // on AVX2, which otherwise distorts multilingual similarity scores.
+    ...(process.arch === 'x64' && { extra: { session: { x64quantprecision: '1' } } }),
     intraOpNumThreads: 1,
     interOpNumThreads: 1,
     enableMemPattern: false,
@@ -103,15 +68,4 @@ export async function encoder(root, kind, portable = process.arch === 'x64') {
       return Array.from(vec, (v) => v / norm)
     },
   }
-}
-
-if (!isMainThread && parentPort) {
-  const local = await encoder(workerData.root, workerData.kind, true)
-  parentPort.on('message', async (data) => {
-    try {
-      parentPort.postMessage(await local.run(Buffer.from(data)))
-    } catch {
-      parentPort.postMessage(null)
-    }
-  })
 }

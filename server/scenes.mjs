@@ -1,6 +1,7 @@
 // Scene boundaries are a small independent video index. No model, source path,
 // extracted movie or permanent frame cache is needed.
 import { spawn } from 'node:child_process'
+import { codecFlags } from './preview-worker.mjs'
 import { mediaIndex } from './media-index.mjs'
 import { trackWorker } from './resources.mjs'
 
@@ -22,6 +23,7 @@ export async function detectScenes(file, signal, startMs) {
   const from = Math.max(0, startMs - 1000)
   // Non-reference frames can be skipped for this low-rate pass, keeping 4K decoding bounded.
   const args = [
+    ...codecFlags,
     '-nostdin',
     '-hide_banner',
     '-nostats',

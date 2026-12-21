@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { randomUUID, createHash } from 'node:crypto'
 import { mediaIndex } from './media-index.mjs'
-import { renderFrame } from './preview-worker.mjs'
+import { renderFrame, codecFlags } from './preview-worker.mjs'
 import { trackWorker } from './resources.mjs'
 
 const plugin = 'onepic.duplicates'
@@ -78,6 +78,7 @@ async function thumbnail(file, signal) {
   return helper(
     'ffmpeg',
     [
+      ...codecFlags,
       '-nostdin',
       '-v',
       'error',

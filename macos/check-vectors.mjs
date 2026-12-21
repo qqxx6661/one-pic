@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 
 const root = process.argv[2] || 'dist-mac/OnePic-SigLIP'
 const frames = []
-for (const ms of [0, 5000, 10000, 15000]) {
+for (const ms of [0, 5000, 10000, 15000, 10000]) {
   const handle = await open('public/demo/2.mp4')
   try {
     const frame = await renderFrame(
@@ -21,6 +21,7 @@ for (const ms of [0, 5000, 10000, 15000]) {
     await handle.close()
   }
 }
+assert.ok(frames.pop().equals(frames[2]), 'FFmpeg returned different pixels for the same video timestamp')
 console.log(
   'Video sample fingerprints',
   frames.map((f) => createHash('sha256').update(f).digest('hex').slice(0, 10)).join(' '),
