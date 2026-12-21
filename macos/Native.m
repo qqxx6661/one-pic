@@ -106,10 +106,16 @@ static napi_value usage(napi_env env,napi_callback_info info){
     }
     return obj;
 }
+// This private child has closed its catalog and inference sessions. Avoid
+// running ONNX Runtime static C++ destructors against torn-down Node workers.
+static napi_value finish(napi_env env,napi_callback_info info){
+    _exit(0);
+}
 NAPI_MODULE_INIT(){
     napi_property_descriptor fields[]={
         {"resolve",NULL,resolveBookmark,NULL,NULL,NULL,napi_default,NULL},
         {"modify",NULL,modify,NULL,NULL,NULL,napi_default,NULL},
+        {"finish",NULL,finish,NULL,NULL,NULL,napi_default,NULL},
         {"usage",NULL,usage,NULL,NULL,NULL,napi_default,NULL}
     };
     napi_define_properties(env,exports,sizeof(fields)/sizeof(fields[0]),fields);

@@ -1,3 +1,4 @@
+import { importPreviewLists } from './desktop-collections.mjs'
 import { accounts } from './accounts.mjs'
 import { maintenance, spaceGuard } from './maintenance.mjs'
 import { createScenes } from './scenes.mjs'
@@ -293,6 +294,16 @@ export async function library(
     } catch (error) {
       db.exec('ROLLBACK')
       throw error
+    }
+    const desktop = options.desktop
+    if (desktop?.legacy && !desktop.offline?.length && !stats.unavailable) {
+      try {
+        importPreviewLists(db, mounts, collections, desktop.legacy)
+        desktop.legacy = null
+        desktop.imported?.()
+      } catch {
+        /* Leave the 0.1 data intact so a later launch can retry. */
+      }
     }
     // Background scans must not invalidate an in-progress page on a quiet library.
     if (!scheduled || stats.added || stats.updated || stats.removed) {

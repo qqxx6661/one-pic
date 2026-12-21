@@ -13,7 +13,8 @@ const pixels = 9 * 8 * 3
 async function helper(command, args, input, signal, max) {
   signal.throwIfAborted()
   const pipe = Buffer.isBuffer(input)
-  const child = spawn('nice', ['-n', '15', command, ...args], {
+  const mac = process.platform === 'darwin'
+  const child = spawn(mac ? command : 'nice', mac ? args : ['-n', '15', command, ...args], {
     stdio: [pipe ? 'pipe' : input, 'pipe', 'ignore'],
     env: { PATH: process.env.PATH, OMP_NUM_THREADS: '1', MALLOC_ARENA_MAX: '1' },
   })
@@ -73,7 +74,7 @@ async function thumbnail(file, signal) {
   const frame = await renderFrame(file, signal, 'duplicates')
   if (!frame) throw Error('No preview')
   if (frame.pixels) return frame.pixels
-  // HEIC uses the existing libvips primary-item decoder.
+  // HEIC uses ImageIO or libvips for the primary item.
   return helper(
     'ffmpeg',
     [
@@ -87,7 +88,7 @@ async function thumbnail(file, signal) {
       '-protocol_whitelist',
       'pipe',
       '-f',
-      'mjpeg',
+      process.platform === 'darwin' ? 'jpeg_pipe' : 'mjpeg',
       '-i',
       'pipe:0',
       '-frames:v',

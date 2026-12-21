@@ -47,7 +47,7 @@ xcrun swiftc -swift-version 5 -O macos/Tool.swift -o "$bin/OnePicTool"
 for obj in "$rt/desktop.node" "$mods/$ort/$lib/$arch/"*; do codesign --force --sign - --timestamp=none "$obj"; done
 for obj in node ffmpeg OnePicTool; do codesign --force --sign - --timestamp=none --entitlements macos/Child.entitlements "$bin/$obj"; done
 host() {
-  xcrun swiftc -swift-version 5 -parse-as-library macos/{Library,Desktop}.swift "$@" -o "$bin/OnePic"
+  xcrun swiftc -swift-version 5 -parse-as-library macos/{Library,Legacy,Desktop}.swift "$@" -o "$bin/OnePic"
   codesign --force --sign - --timestamp=none --entitlements macos/Desktop.entitlements "$app"
   codesign --verify --strict --verbose=2 "$app"
 }
@@ -64,7 +64,7 @@ if [ "${1:-}" = check ];then
   python3 - "$bin/OnePic" <<'PY'
 import subprocess,sys,time
 for arg in ('seed','restore'):
-    subprocess.run([sys.argv[1],arg],timeout=150,check=True)
+    subprocess.run([sys.argv[1],arg],timeout=210,check=True)
     time.sleep(2)
 PY
 fi

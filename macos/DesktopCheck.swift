@@ -47,7 +47,7 @@ func desktopCheck(_ web: WKWebView) async {
                 await request('v1/ocr/batch',{action:'start',kind:'all',scope:'all'})
                 for (const name of ['scenes','duplicates'])await request('v1/'+name+'/batch',{action:'start',scope:'all'})
                 let stats
-                for(let i=0;i<145;i++){
+                for(let i=0;i<220;i++){
                   const o=await request('v1/ocr/status',{ids:[]})
                   const v=await request('v1/inference')
                   stats=[o.counts,v.counts,v.video.counts,v.scenes.counts,v.duplicates.counts]
@@ -56,7 +56,8 @@ func desktopCheck(_ web: WKWebView) async {
                 }
                 if(stats.map(c=>c.complete).join(',')!=='4,3,1,1,3')return 'queue results '+JSON.stringify(stats)
                 const hits=await request('v1/search/ocr',{query:'Shanghai'})
-                if(!hits.hits.length)return 'OCR output '+ JSON.stringify((await request('v1/search/ocr',{query:'',mediaId:items.find(f=>f.title==='test-label.jpg').id})).hits.map(x=>x.text))
+                const han=await request('v1/search/ocr',{query:'上海'})
+                if(!hits.hits.length || !han.hits.length)return 'OCR output '+ JSON.stringify((await request('v1/search/ocr',{query:'',mediaId:items.find(f=>f.title==='test-label.jpg').id})).hits.map(x=>x.text))
                 const found=await request('v1/search/vision',{query:'旅行',broad:true})
                 if(!Array.isArray(found.media))return 'semantic search unavailable'
               }else{

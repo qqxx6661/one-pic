@@ -87,6 +87,7 @@ export type Report = {
   journalBytes: number | null
   locations: Source[]
   dataPath?: string
+  modelBytes?: number
   history: Sample[]
   previews?: { installed: boolean; bytes: number; paused: boolean; count: number }
   startedAt: number
@@ -127,7 +128,7 @@ const duration = (seconds: number) =>
       : (seconds / 3600).toFixed(1) + ' 小时'
 const ratio = (n: number | null, total?: number) => (n !== null && total && total > 0 ? n / total : null)
 const appBytes = (data: Report) =>
-  data.libraryBytes === null ? null : data.libraryBytes + (data.previews?.bytes ?? 0)
+  data.libraryBytes === null ? null : data.libraryBytes + (data.previews?.bytes ?? 0) + (data.modelBytes ?? 0)
 
 function Gauge({ title, value }: { title: string; value: number | null }) {
   return (
@@ -622,6 +623,12 @@ function Storage({ data, folders }: { data: Report; folders: () => void }) {
             <div className="row">
               数据库日志与共享文件<strong>{bytes(data.journalBytes)}</strong>
             </div>
+            {desktop && (
+              <div className="row">
+                画面检索模型 · 由照片和视频共用
+                <strong>{data.modelBytes ? bytes(data.modelBytes) : '未安装'}</strong>
+              </div>
+            )}
             {data.previews && (
               <div className="row">
                 小图 · previews.sqlite<strong>{bytes(data.previews.bytes)}</strong>
@@ -630,7 +637,9 @@ function Storage({ data, folders }: { data: Report; folders: () => void }) {
           </div>
           <p>
             合计按数据库文件和缓存页大小计算，已包含文字、命中小图和画面索引。
-            {desktop ? '原件、应用和可选的画面检索模型另计。' : '原件、Docker 镜像、容器日志和备份另计。'}
+            {desktop
+              ? '合计也包含已安装的画面检索模型。原件和应用本身另计。'
+              : '原件、Docker 镜像、容器日志和备份另计。'}
           </p>
           {!desktop && data.vision && (
             <p>

@@ -117,7 +117,13 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                 DispatchQueue.main.async { self?.fail("本机图库服务意外退出（\(process.terminationStatus)）。请确认安装包完整并重新打开。") }
             }
             try child.run()
-            send(["state":state.path,"roots":active,"offline":offline])
+            Task {
+                var payload:[String:Any] = ["state":state.path,"roots":active,"offline":offline]
+                if defaults.data(forKey:"onepic.bookmarks") != nil && !defaults.bool(forKey:"onepic.mac.imported") {
+                    payload["legacy"] = await Legacy().read()
+                }
+                send(payload)
+            }
         } catch { fail("无法启动本机图库。请检查应用和数据目录权限。") }
     }
     private func config(_ root:Root, _ url:URL) throws -> [String:Any] {
@@ -138,6 +144,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             partial.removeSubrange(...end)
             guard let obj = try? JSONSerialization.jsonObject(with:data) as? [String:Any],let event = obj["event"] as? String else { continue }
             switch event {
+            case "imported": UserDefaults.standard.set(true,forKey:"onepic.mac.imported")
             case "ready":
                 guard base == nil, let port = obj["port"] as? Int, let secret = obj["secret"] as? String,
                       let url = URL(string:"http://127.0.0.1:\(port)/") else { return }
@@ -199,7 +206,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             guard !Catalog.overlaps(url,state) else { throw LibraryError.invalid }
             let write = !models && FileManager.default.isWritableFile(atPath:url.path)
             let bookmark = try url.bookmarkData(options:write ? [.withSecurityScope] : [.withSecurityScope,.securityScopeAllowOnlyReadAccess],includingResourceValuesForKeys:nil,relativeTo:nil)
-            let root = Root(id:UUID().uuidString,name:url.lastPathComponent,bookmark:bookmark,identity:identity,writeGrant:write)
+            let previous = roots.first { $0.identity == identity }
+            if previous != nil { preferWrite = false }
+            let root = Root(id:previous?.id ?? UUID().uuidString,name:url.lastPathComponent,bookmark:bookmark,identity:identity,writeGrant:write)
             if !models { pending = root }
             var folder = try config(root,url)
             folder["preferWrite"] = preferWrite

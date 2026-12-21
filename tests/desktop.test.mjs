@@ -89,3 +89,59 @@ test('desktop picker is private to an authenticated admin, enforces the grant an
   assert.equal((await bind('rw', { confirmWrite: true })).status, 403)
   assert.equal(await readFile(join(path, 'one.jpg'), 'utf8'), 'example')
 })
+
+test('the 0.1 Mac album import matches bookmark + relative path + inode once and keeps old directories read-only', async (t) => {
+  const { createHash } = await import('node:crypto')
+  const { lstat } = await import('node:fs/promises')
+  const { library } = await import('../server/library.mjs')
+  const base = await mkdtemp(join(tmpdir(), 'onepic-old-'))
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const database = join(base, 'state', 'onepic.sqlite')
+  const path = join(base, 'old')
+  await mkdir(path)
+  const file = join(path, 'one.jpg')
+  await writeFile(file, 'one')
+  const ino = (await lstat(file, { bigint: true })).ino
+  const key = (x) => createHash('sha256').update(x).digest('hex')
+  const old = key('preview/one.jpg/' + ino)
+  const bad = key('wrong/one.jpg/' + ino)
+  const legacy = JSON.stringify({
+    favorites: [old],
+    albums: [
+      { name: '旅行', ids: [old] },
+      { name: '其他', ids: [bad] },
+    ],
+  })
+  const start = () =>
+    library(
+      [{ path, nativeId: 'preview', allowWrite: true, preferWrite: true }],
+      database,
+      undefined,
+      0,
+      undefined,
+      true,
+      undefined,
+      { desktop: { legacy } },
+    )
+  let lib = await start()
+  const [first] = await lib.scan()
+  assert.equal(first.writable, false)
+  assert.equal(first.collections.length, 2)
+  assert.ok(first.collections.includes('favorites'))
+  const { albums } = lib.collections.list()
+  assert.equal(albums.length, 2)
+  assert.ok(first.collections.includes(albums.find((a) => a.name === '旅行').id))
+  lib.collections.update({
+    action: 'set',
+    album: 'favorites',
+    media: first.id,
+    version: first.version,
+    selected: false,
+  })
+  lib.close()
+  lib = await start()
+  t.after(() => lib.close())
+  const [again] = await lib.scan()
+  assert.equal(again.collections.includes('favorites'), false)
+  assert.equal(lib.collections.list().albums.length, 2)
+})

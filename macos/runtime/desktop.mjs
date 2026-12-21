@@ -32,12 +32,15 @@ for (const item of initial.roots) {
 }
 let reply
 const secret = randomBytes(32).toString('hex')
-const { ai, models, hasModels } = localModels(state)
+const { ai, models, hasModels, modelBytes } = localModels(state)
 const desktop = {
   secret,
+  legacy: initial.legacy,
+  imported: () => send({ event: 'imported' }),
   modify: native.modify,
   offline,
   hasModels,
+  modelBytes,
   models,
   remember: (id) => send({ event: 'remember', id }),
   forget: (id) => send({ event: 'forget', id }),
@@ -74,10 +77,19 @@ input.on('line', (line) => {
     callback(data)
   }
 })
+let closing = false
 function close() {
-  app.close(() => process.exit())
+  if (closing) return
+  closing = true
+  app.close(async () => {
+    try {
+      await ai.close()
+    } finally {
+      native.finish()
+    }
+  })
   app.closeAllConnections()
-  setTimeout(() => process.exit(), 2500).unref()
+  setTimeout(() => native.finish(), 3500).unref()
 }
 input.once('close', close)
 process.once('SIGTERM', close)

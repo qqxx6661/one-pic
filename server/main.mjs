@@ -283,7 +283,12 @@ export async function createApp({
           ...(await resources()),
           locations: catalog.locations(),
           history: trends.samples(),
-          dataPath: maintenanceOptions?.containerPaths ? dirname(database) : undefined,
+          dataPath: desktop
+            ? '~/Library/Containers/local.onepic.desktop/Data/Library/Application Support/One Pic'
+            : maintenanceOptions?.containerPaths
+              ? dirname(database)
+              : undefined,
+          modelBytes: desktop?.modelBytes?.(),
           previews: previews?.status(),
           workload: catalog.workload.status(),
           schedule: catalog.schedule.status(),

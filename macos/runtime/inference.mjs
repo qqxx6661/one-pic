@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, constants } from 'node:fs'
+import { existsSync, constants, statSync } from 'node:fs'
 import { mkdir, open, rename, rm, mkdtemp } from 'node:fs/promises'
 import { join } from 'node:path'
 import { trackWorker } from '../server/resources.mjs'
@@ -145,5 +145,7 @@ export function localModels(state) {
       ]),
     )
   }
-  return { models, hasModels, ai: { run, status } }
+  const modelBytes = () =>
+    hasModels() ? Object.keys(files).reduce((total, name) => total + statSync(join(root, name)).size, 0) : 0
+  return { models, hasModels, modelBytes, ai: { run, status, close: () => chain.then(unload) } }
 }
