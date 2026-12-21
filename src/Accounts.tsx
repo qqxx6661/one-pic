@@ -588,7 +588,7 @@ export function Accounts({ store, lock }: { store: Store; lock: () => void }) {
       </div>
       <p className="intro">
         {showcase && '可试用示例账号授权，无需填写密码。'}
-        普通用户只能浏览、搜索和收藏获授权的内容。管理目录、插件及原件的权限由超级管理员保留。
+        普通用户可以浏览、搜索和收藏授权目录的内容。管理员可在「图库文件夹」分配独立的个人图库，允许该用户上传和整理自己的原件。
       </p>
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}

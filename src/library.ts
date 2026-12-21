@@ -34,6 +34,8 @@ export type Media = {
   canFile?: boolean
   previousAlbums?: string[]
   placement?: string
+  filingMount?: string
+  filingOwner?: string
   writable?: boolean
   relativeName?: string
   version?: string

@@ -1,8 +1,8 @@
-# One Pic 0.21.0 · 页面预览
+# One Pic 0.22.0 · 页面预览
 
-[打开在线演示](https://qqxx6661.github.io/one-pic/?v=0.21.0)　·　[收起侧栏](https://qqxx6661.github.io/one-pic/?v=0.21.0&nav=icons)　·　[插件与任务](https://qqxx6661.github.io/one-pic/?v=0.21.0#plugins)　·　[相册](https://qqxx6661.github.io/one-pic/?v=0.21.0#albums)　·　[照片详情](https://qqxx6661.github.io/one-pic/?v=0.21.0#photo)　·　[视频详情](https://qqxx6661.github.io/one-pic/?v=0.21.0#video)
+[整理示例照片](https://qqxx6661.github.io/one-pic/?v=0.22.0#inbox)　·　[打开在线演示](https://qqxx6661.github.io/one-pic/?v=0.22.0)　·　[收起侧栏](https://qqxx6661.github.io/one-pic/?v=0.22.0&nav=icons)　·　[插件与任务](https://qqxx6661.github.io/one-pic/?v=0.22.0#plugins)　·　[相册](https://qqxx6661.github.io/one-pic/?v=0.22.0#albums)　·　[照片详情](https://qqxx6661.github.io/one-pic/?v=0.22.0#photo)　·　[视频详情](https://qqxx6661.github.io/one-pic/?v=0.22.0#video)
 
-[添加示例文件夹](https://qqxx6661.github.io/one-pic/?v=0.21.0#folders)　·　[查看资源曲线](https://qqxx6661.github.io/one-pic/?v=0.21.0#resources)　·　[桌面目录列表](preview/folder-desktop.webp)　·　[手机添加目录](preview/folder-add.webp)　·　[磁盘曲线](preview/resources.webp)
+[添加示例文件夹](https://qqxx6661.github.io/one-pic/?v=0.22.0#folders)　·　[查看资源曲线](https://qqxx6661.github.io/one-pic/?v=0.22.0#resources)　·　[桌面目录列表](preview/folder-desktop.webp)　·　[手机添加目录](preview/folder-add.webp)　·　[磁盘曲线](preview/resources.webp)
 
 点「添加文件夹 → 相机存储卡」，勾选「旅行照片」，点「添加并扫描」。图库从 22 项变为 23 项，刷新后恢复。资源监控可切换 CPU、内存与磁盘，插件列表中没有曲线安装项。
 

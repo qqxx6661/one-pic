@@ -6,7 +6,9 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import time
+import zipfile
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -111,6 +113,89 @@ def check_pages(version):
     raise SystemExit("Pages does not match this demo build. Check the gh-pages deployment.")
 
 
+# Build artifacts are collected only from the same tested commit as the images.
+DESKTOP = {
+    "mac.yml": {"OnePic-Mac-ARM64": "OnePic-Mac-arm64.zip", "OnePic-Mac-X64": "OnePic-Mac-x64.zip"},
+    "windows.yml": {"OnePic-Windows-X64": "OnePic-Windows-x64-Setup.exe"},
+}
+SOURCE = "ffmpeg-7.1.5.tar.xz"
+
+
+def github(path):
+    return json.loads(output("gh", "api", "repos/" + REPO + "/" + path))
+
+
+def desktop_runs(sha):
+    for _ in range(120):
+        runs = github("actions/runs?head_sha=" + sha + "&branch=" + BRANCH + "&event=push")["workflow_runs"]
+        builds = {r["path"].split("/")[-1]: r for r in runs if r["head_sha"] == sha}
+        for job in DESKTOP:
+            if job in builds and builds[job]["status"] == "completed":
+                require(builds[job]["conclusion"] == "success", "Check " + builds[job]["html_url"])
+        if all(builds.get(job, {}).get("conclusion") == "success" for job in DESKTOP):
+            return builds
+        time.sleep(15)
+    raise SystemExit("Desktop builds still pending for " + sha)
+
+
+def release_assets(version, sha, check):
+    tag = "v" + version
+    expected = {name for artifacts in DESKTOP.values() for name in artifacts.values()}
+    expected.update({SOURCE, "SHA256SUMS.txt"})
+    ref = "refs/tags/" + tag
+    head = output("git", "ls-remote", "--refs", "origin", ref)
+    if not head and not check:
+        runs = desktop_runs(sha)
+        with tempfile.TemporaryDirectory(prefix="onepic-release-") as folder:
+            root = Path(folder)
+            for job, artifacts in DESKTOP.items():
+                for label, name in artifacts.items():
+                    subprocess.run(["gh", "run", "download", str(runs[job]["id"]), "-R", REPO,
+                                    "-n", label, "-D", folder], check=True)
+                    path = root / name
+                    require(path.is_file() and path.stat().st_size > 10_000_000, "Missing " + name)
+                    if name.endswith(".zip"):
+                        with zipfile.ZipFile(path) as z:
+                            require(z.testzip() is None and "One Pic.app/Contents/MacOS/OnePic" in z.namelist(),
+                                    "Bad Mac package")
+                    else:
+                        with path.open("rb") as f:
+                            require(f.read(2) == b"MZ", "Bad Windows package")
+            # Offer corresponding unmodified LGPL decoder source alongside binaries.
+            source = get("https://ffmpeg.org/releases/" + SOURCE)
+            require(hashlib.sha256(source).hexdigest() ==
+                    "de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f", "Wrong FFmpeg source")
+            (root / SOURCE).write_bytes(source)
+            sums = {name: hashlib.sha256((root / name).read_bytes()).hexdigest()
+                    for name in sorted(expected - {"SHA256SUMS.txt"})}
+            (root / "SHA256SUMS.txt").write_text("".join(h + "  " + n + "\n" for n, h in sums.items()))
+            notes = root / "notes.md"
+            notes.write_text(f"""[在线演示]({SITE}?v={version}#inbox) · [升级与权限](https://github.com/{REPO}/blob/{tag}/docs/nas.md) · [整理指南](https://github.com/{REPO}/blob/{tag}/docs/filing.md)
+
+- NAS 和 Linux x86-64 使用 `ghcr.io/{REPO}:{version}`。已启用本地推理时同步更新 `ghcr.io/{REPO}:ai-{version}`。保留原配置、媒体挂载和数据目录。
+- macOS 14 起，Apple 芯片选 arm64，Intel 选 x64。Windows 10 2004 起选 x64 安装包，需 WebView2。
+- 桌面构建尚未公证或使用商业证书签名，系统可能拦截。建议先用测试目录验收，并核对 SHA256SUMS.txt。
+- 更换相册会移动原件，来源和目标都需要读写权限。已有相册在升级时不会触发移动。
+- 硬件加速需按设备验证。FFmpeg 源码包供复现构建，无需单独安装。
+""")
+            clean(sha)
+            require(remote_head() == sha, "Release branch changed")
+            subprocess.run(["gh", "release", "create", tag, "-R", REPO, "--target", sha,
+                            "--title", "One Pic " + version, "--notes-file", str(notes),
+                            *[str(root / name) for name in sorted(expected)]], check=True)
+            for asset in github("releases/tags/" + tag)["assets"]:
+                name = asset["name"]
+                if name in expected and asset.get("digest"):
+                    digest = hashlib.sha256((root / name).read_bytes()).hexdigest()
+                    require(asset["digest"] == "sha256:" + digest, "Upload mismatch " + name)
+    require(output("git", "ls-remote", "--refs", "origin", ref).split()[:1] == [sha], "Wrong release tag")
+    release = github("releases/tags/" + tag)
+    require(not release["draft"] and not release["prerelease"] and
+            {a["name"] for a in release["assets"] if a["state"] == "uploaded"} >= expected,
+            "Incomplete release " + tag)
+    print("Verified release", release["html_url"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Verify an existing release without pushing")
@@ -138,6 +223,7 @@ def main():
                             "GIT_AUTHOR_EMAIL": "qqxx6661@users.noreply.github.com",
                             "GIT_COMMITTER_EMAIL": "qqxx6661@users.noreply.github.com"})
     check_pages(version)
+    release_assets(version,sha,check)
 
 
 if __name__ == "__main__":

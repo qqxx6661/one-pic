@@ -116,7 +116,41 @@ export function collectionStore(db) {
         check(typeof id === 'string' && mediaId.test(id))
         const media = original.get(id)
         if (!media) skipped++
-        else added += select(album, item.get(media.id), true)
+        else {
+          const row = item.get(media.id)
+          if (album === 'favorites') {
+            added += select(album, row, true)
+            continue
+          }
+          const current = membership
+            .all(row.mount, row.id, row.motion)
+            .filter((a) => a.album !== 'favorites' && !a.album.startsWith('user:'))
+          if (current.some((a) => a.album === album)) continue
+          const bound = db.prepare('SELECT 1 FROM locations WHERE id=?')
+          if (bound.get(album) || current.some((a) => bound.get(a.album))) {
+            skipped++
+            continue
+          }
+          if (
+            current.length ||
+            db.prepare('SELECT 1 FROM previous_albums WHERE media=? AND root=?').get(row.id, row.mount)
+          ) {
+            for (const link of [...current, { album }]) {
+              db.prepare('INSERT OR IGNORE INTO previous_albums VALUES(?,?,?,?)').run(
+                row.id,
+                row.mount,
+                link.album,
+                byId.get(link.album).name,
+              )
+              exclude.run(link.album, row.mount, row.id, row.motion)
+            }
+            db.prepare('INSERT OR IGNORE INTO inbox SELECT ?,?,coalesce(max(ordinal),0)+1 FROM inbox').run(
+              row.id,
+              row.mount,
+            )
+            skipped++
+          } else added += select(album, row, true)
+        }
       }
     }
     group('favorites', data.favorites)

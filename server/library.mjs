@@ -97,7 +97,7 @@ export async function library(
     (id,path,name,type,bytes,modified,date,mount,version,sortTime,details,cid)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
   const keep = db.prepare('INSERT INTO seen VALUES(?)')
-  const previous = db.prepare('SELECT rowid AS rid,version,mount,sortTime FROM media WHERE id=?')
+  const previous = db.prepare('SELECT rowid AS rid,version,mount,path,sortTime FROM media WHERE id=?')
   const get = db.prepare('SELECT * FROM media WHERE id=?')
   const collections = collectionStore(db)
   const pages = mediaPages(db, present)
@@ -109,7 +109,7 @@ export async function library(
   let ready = false
   let revision = 0
   let backgroundRevision = 0
-  const filing = filingStore(db, mounts, collections, () => {
+  const filing = filingStore(db, mounts, () => {
     backgroundRevision = ++revision
   })
   const incoming = uploads(db, filing, types, space)
@@ -196,6 +196,7 @@ export async function library(
         if (
           prev &&
           prev.mount === root.id &&
+          prev.path === path &&
           prev.sortTime !== null &&
           info.isFile() &&
           (alias.physical === version(info) ? alias.logical : version(info)) === prev.version
@@ -301,6 +302,8 @@ export async function library(
       scenes.onScan(automatic)
       db.exec('DELETE FROM staging; COMMIT')
       lastScan = stats
+      uploaded.clear()
+      clearTimeout(uploadTimer)
     } catch (error) {
       db.exec('ROLLBACK')
       throw error
@@ -449,6 +452,18 @@ export async function library(
   const usage = db.prepare('SELECT * FROM plugin_usage')
   // Serialize scans and filesystem mutations to prevent stale scan commits.
   let tail = Promise.resolve()
+  let uploadTimer
+  const uploaded = new Set()
+  function afterUpload(actor) {
+    // A client normally requests one scan at batch completion. Also flush
+    // completed items if the phone disconnects before sending that request.
+    uploaded.add(actor)
+    clearTimeout(uploadTimer)
+    uploadTimer = setTimeout(() => {
+      if (!closed && uploaded.size && !space.diskLow()) void prepare(false).catch(() => {})
+    }, 30000)
+    uploadTimer.unref()
+  }
   let closed = false
   function exclusive(fn) {
     const result = tail.then(() => {
@@ -567,10 +582,14 @@ export async function library(
     async upload(data, scope, actor, valid = () => true) {
       if (data.action === 'sync') {
         check(valid(), 401)
-        await prepare(false)
+        if (uploaded.has(actor)) await prepare(false)
         return { ok: true }
       }
-      return exclusive(() => incoming.apply(data, scope, actor, valid))
+      return exclusive(async () => {
+        const result = await incoming.apply(data, scope, actor, valid)
+        if (result.saved) afterUpload(actor)
+        return result
+      })
     },
     async organize(data, scope, actor, valid = () => true) {
       await prepare(true)
@@ -688,6 +707,7 @@ export async function library(
       }),
     close() {
       closed = true
+      clearTimeout(uploadTimer)
       schedule.close()
       previews?.close()
       ocr.close()

@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { library } from '../server/library.mjs'
-import { readerScope } from '../server/access.mjs'
 
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'onepic-organize-'))
@@ -142,5 +141,37 @@ test('chunk uploads are scoped, resumable, deduplicated and only completed files
   await send('another.png', chunk)
   await upload({ action: 'sync' })
   assert.equal((await x.op('state')).count, 0)
+  assert.equal(x.lib.page({ collection: album }).total, 2)
+})
+
+test('an interrupted move before the index commit rolls both paths back on restart', async (t) => {
+  const x = await fixture(t)
+  const { id: album } = await x.op('album', { base: x.base, name: 'archive' })
+  const { undo } = await x.op('move', move(x.photo, album))
+  const db = new DatabaseSync(x.db)
+  db.prepare('UPDATE moves SET done=0 WHERE token=?').run(undo)
+  db.prepare('DELETE FROM collection_items WHERE album=?').run(album)
+  db.close()
+  const [photo] = await x.restart()
+  assert.equal(photo.id, x.photo.id)
+  assert.equal(photo.version, x.photo.version)
+  assert.equal(photo.relativeName, 'one.jpg')
+  assert.deepEqual(await readdir(join(x.root, 'archive')), [])
+})
+test('binding a read-only folder indexes direct files and blocks a write until explicitly enabled', async (t) => {
+  const x = await fixture(t)
+  await mkdir(join(x.root, 'old', 'child'), { recursive: true })
+  await writeFile(join(x.root, 'old', 'old.jpg'), 'disk')
+  await writeFile(join(x.root, 'old', 'child', 'nested.jpg'), 'nested')
+  await x.lib.scan()
+  const {
+    entries: [folder],
+  } = await x.lib.browse(x.lib.folders().folders[0].id, {})
+  const { id: album } = await x.op('bind', { name: 'old', base: x.base, token: folder.token })
+  assert.equal(x.lib.page({ collection: album }).total, 1)
+  await assert.rejects(x.op('move', move(x.photo, album)), { status: 403 })
+  await x.op('mode', { id: album, previous: 'ro', mode: 'rw', confirmWrite: true })
+  await x.op('move', move(x.photo, album))
+  await x.restart()
   assert.equal(x.lib.page({ collection: album }).total, 2)
 })

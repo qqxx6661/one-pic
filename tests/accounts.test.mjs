@@ -464,3 +464,60 @@ test('related photos paginate only visible copies and never publish cluster keys
   await writeFile(join(directory, '家人', 'holiday.jpg'), 'replacement')
   assert.equal((await call(key, route, body)).status, 404)
 })
+
+test('a private managed space stays private under a broader parent grant, including pending and moves', async (t) => {
+  const { start, setup, directory, reader, json, call } = await fixture(t)
+  await start({ directory: [{ path: directory, legacy: true, allowWrite: true }] })
+  const admin = await setup()
+  const root = (await json(admin, 'v1/folders')).folders[0]
+  assert.equal(
+    (await call(admin, 'v1/folders/' + root.id, { mode: 'rw', previous: 'ro', confirmWrite: true })).status,
+    204,
+  )
+  const parent = { mount: root.id, ...root.selection[0] }
+  const owner = await reader(admin, [], 'owner2'),
+    neighbor = await reader(admin, [parent], 'neighbor')
+  const api = 'v1/filing'
+  const {
+    folders: [{ id: base }],
+  } = await json(admin, api, { action: 'state' })
+  const { id: space } = await json(admin, api, {
+    action: 'space',
+    owner: owner.user.id,
+    base,
+    name: 'private',
+  })
+  await writeFile(join(directory, 'private', 'test.png'), 'a')
+  await call(admin, '/api/media', undefined, {}, 'HEAD')
+  const query = 'v1/media/query'
+  const page = await json(owner.key, query, {})
+  assert.equal(page.total, 1)
+  const item = page.items[0]
+  assert.equal(item.title, 'test.png')
+  assert.equal(item.canFile, true)
+  assert.equal((await json(neighbor.key, query, {})).total, 3)
+  assert.equal((await json(admin, query, {})).total, 4)
+  assert.equal((await call(neighbor.key, item.url)).status, 404)
+  assert.equal((await call(neighbor.key, api, { action: 'album', name: 'no', base: space })).status, 403)
+  const { id: album } = await json(owner.key, api, { action: 'album', base: space, name: '家庭' })
+  assert.equal((await json(owner.key, api, { action: 'queue', base: space })).added, 1)
+  assert.equal((await json(owner.key, api, { action: 'pending' })).items.length, 1)
+  assert.equal((await json(neighbor.key, api, { action: 'state' })).count, 0)
+  const cmd = { action: 'move', media: item.id, location: item.placement, album }
+  assert.equal((await call(neighbor.key, api, cmd)).status, 404)
+  await json(owner.key, api, cmd)
+  assert.equal((await json(owner.key, query, { collection: album })).total, 1)
+  assert.equal((await json(neighbor.key, 'v1/collections')).albums.length, 0)
+  assert.equal(
+    (
+      await call(neighbor.key, 'v1/upload', {
+        action: 'start',
+        name: 'hello.png',
+        space,
+        bytes: 12,
+        client: 'test',
+      })
+    ).status,
+    403,
+  )
+})

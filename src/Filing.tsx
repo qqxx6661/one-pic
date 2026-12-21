@@ -78,6 +78,9 @@ async function post(data: object, path = 'filing', part?: Blob) {
 function error(e: unknown) {
   return e instanceof Error ? e.message : '操作未完成，请重试'
 }
+function compatible(item: Media, p: Place) {
+  return !item.filingMount || (item.filingMount === p.mount && (item.filingOwner || '') === (p.owner || ''))
+}
 export function useFiling(active: boolean, inbox: boolean, refresh: () => void, toast: (s: string) => void) {
   const [state, set] = useState<State>(showcase ? example : empty)
   const [items, show] = useState<Media[]>([])
@@ -191,6 +194,7 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
   const move = (item: Media, album: string) =>
     run({ action: 'move', media: item.id, location: item.placement, album })
   const allowed = (item: Media, a: Place) =>
+    compatible(item, a) &&
     item.canFile !== false &&
     (!showcase || item.writable) &&
     a.writable &&
@@ -357,7 +361,7 @@ export function FilingLocations({ s }: { s: Store }) {
 export function AlbumPanel({ s, item, done }: { s: Store; item?: Media; done: () => void }) {
   const [name, edit] = useState(''),
     [target, set] = useState('')
-  const options = [...s.spaces, ...s.folders].filter((p) => p.writable)
+  const options = [...s.spaces, ...s.folders].filter((p) => p.writable && (!item || compatible(item, p)))
   const base = options.find((p) => p.id === target) ?? options[0]
   async function move(id: string) {
     if (item && !(await s.move(item, id))) return
@@ -369,7 +373,11 @@ export function AlbumPanel({ s, item, done }: { s: Store; item?: Media; done: ()
     <div className="filing">
       {item && (
         <>
-          <p>{ro ? '来源只读，无法移动或删除原件。' : '更换相册会移动磁盘原件，保留收藏。'}</p>
+          <p>
+            {ro
+              ? '来源只读，无法移动或删除原件。'
+              : '更换相册会移动磁盘原件，保留收藏。仅可移到同一挂载和账号的读写相册。'}
+          </p>
           {s.albums.map((a) => (
             <button
               className="lineRow full"
@@ -438,6 +446,15 @@ export function AlbumMode({ s, id }: { s: Store; id: string }) {
   const p = s.albums.find((a) => a.id === id)
   return p ? <Mode s={s} p={p} /> : null
 }
+// Include samples to avoid resuming an unrelated same-size file with an
+// identical name and date. Works on HTTP LAN deployments without SubtleCrypto.
+async function transferKey(f: File) {
+  const starts = [0, Math.max(0, Math.floor(f.size / 2) - 12), Math.max(0, f.size - 24)]
+  const bytes = await Promise.all(
+    starts.map(async (i) => new Uint8Array(await f.slice(i, i + 24).arrayBuffer())),
+  )
+  return String(f.lastModified) + '-' + btoa(bytes.map((b) => String.fromCharCode(...b)).join(''))
+}
 function Intake({ s }: { s: Store }) {
   const [target, choose] = useState(''),
     [dest, select] = useState(''),
@@ -472,7 +489,7 @@ function Intake({ s }: { s: Store }) {
               album,
               name: file.name,
               bytes: file.size,
-              client: String(file.lastModified),
+              client: await transferKey(file),
             },
             'upload',
           )

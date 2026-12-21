@@ -233,3 +233,35 @@ test('invalid, oversized or fragmented metadata cannot cause unbounded reads', a
   assert.deepEqual(result, {})
   assert.ok(calls <= 256 && bytes <= 1048576)
 })
+
+test(
+  'a directory album moves and undoes both original Live Photo files as a unit',
+  { skip: process.platform !== 'linux' },
+  async (t) => {
+    const { dir, start } = await fixture(t)
+    await writeFile(join(dir, 'A.HEIC'), heic)
+    await writeFile(join(dir, 'B.MOV'), movie())
+    const lib = await start({ roots: [{ path: dir, allowWrite: true }] })
+    const [p] = await lib.mount(lib.folders().folders[0].id, {
+      previous: null,
+      mode: 'rw',
+      confirmWrite: true,
+    })
+    const op = (action, data = {}) => lib.organize({ action, ...data }, undefined, 'owner')
+    const {
+      folders: [{ id: base }],
+    } = await op('state')
+    const { id: album } = await op('album', { name: '家庭', base })
+    const { undo } = await op('move', { album, media: p.id, location: p.placement })
+    const [inAlbum] = await lib.scan()
+    assert.deepEqual(inAlbum.collections, [album])
+    assert.equal(inAlbum.live.id, p.live.id)
+    assert.deepEqual(await readFile(join(dir, '家庭', 'B.MOV')), movie())
+    assert.deepEqual(await readFile(join(dir, '家庭', 'A.HEIC')), heic)
+    await assert.rejects(readFile(join(dir, 'A.HEIC')), { code: 'ENOENT' })
+    await op('undo', { token: undo })
+    assert.equal((await lib.scan())[0].live.id, p.live.id)
+    assert.deepEqual(await readFile(join(dir, 'A.HEIC')), heic)
+    assert.deepEqual(await readFile(join(dir, 'B.MOV')), movie())
+  },
+)

@@ -75,11 +75,8 @@ function writable(folder) {
     return false
   }
 }
-export function filingStore(db, mounts, collections, changed) {
+export function filingStore(db, mounts, changed) {
   db.exec(`
- CREATE TABLE IF NOT EXISTS locations(
- id TEXT PRIMARY KEY,mount TEXT NOT NULL,relative TEXT NOT NULL,token TEXT NOT NULL,
- base TEXT,name TEXT NOT NULL,owner TEXT NOT NULL,mode TEXT NOT NULL, UNIQUE(mount,relative));
  CREATE TABLE IF NOT EXISTS inbox(media TEXT PRIMARY KEY,root TEXT NOT NULL,ordinal INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS inbox_order ON inbox(ordinal,media);
  CREATE TABLE IF NOT EXISTS previous_albums(media TEXT NOT NULL,root TEXT NOT NULL,album TEXT NOT NULL,label TEXT NOT NULL,PRIMARY KEY(media,root,album));
@@ -99,7 +96,7 @@ export function filingStore(db, mounts, collections, changed) {
   const drop = db.prepare('DELETE FROM inbox WHERE media=?')
   const bump = () => db.exec('UPDATE collection_state SET revision=revision+1 WHERE id=1')
   const previous = db.prepare(
-    'SELECT c.album,k.name FROM collection_items c JOIN collections k ON k.id=c.album WHERE c.media=? AND c.root=? AND k.name IS NOT NULL',
+    'SELECT c.album,coalesce(l.name,k.name) AS name FROM collection_items c JOIN collections k ON k.id=c.album LEFT JOIN locations l ON l.id=k.id WHERE c.media=? AND c.root=? AND k.name IS NOT NULL',
   )
   const clear = db.prepare(
     'DELETE FROM collection_items WHERE media=? AND root=? AND album IN (SELECT id FROM collections WHERE name IS NOT NULL)',
@@ -198,6 +195,15 @@ export function filingStore(db, mounts, collections, changed) {
     check(writable(dirname(row.path)), 403, '来源没有写入权限')
     return l
   }
+  function ownInbox(scope) {
+    // A shared read grant never exposes the owner's personal work queue.
+    return ` AND m.id IN (${scope.ids}) AND EXISTS(SELECT 1 FROM json_each(?) j WHERE m.mount=json_extract(j.value,'$.mount') AND instr(m.path,json_extract(j.value,'$.path'))=1)`
+  }
+  function inboxArgs(scope) {
+    if (!scope) return []
+    const owned = mounts.personal().filter((p) => p.active && p.owner === scope.user)
+    return [scope.json, JSON.stringify(owned)]
+  }
   function list(scope) {
     const folders = [],
       spaces = [],
@@ -242,13 +248,13 @@ export function filingStore(db, mounts, collections, changed) {
         else spaces.push(info)
       } catch {}
     }
-    const allowed = scope ? ' AND m.id IN (' + scope.ids + ')' : ''
+    const allowed = scope ? ownInbox(scope) : ''
     const summary = db
       .prepare(
         'SELECT count(*) n FROM inbox i JOIN media m ON m.id=i.media AND i.root=m.mount WHERE m.parent IS NULL' +
           allowed,
       )
-      .get(...(scope ? [scope.json] : []))
+      .get(...inboxArgs(scope))
     return { folders, spaces, albums, count: summary.n }
   }
   function base(id, scope, write) {
@@ -351,7 +357,9 @@ export function filingStore(db, mounts, collections, changed) {
   function indexAlbum(l, path) {
     // Files directly inside an associated folder. Nested albums never inherit parent membership.
     const rows = db.prepare(
-      'SELECT id,mount FROM media WHERE mount=? AND path>=? AND path<? AND instr(substr(path,length(?)+1),?)=0 AND parent IS NULL',
+      `SELECT m.id,m.mount FROM media m WHERE mount=? AND path>=? AND path<?
+         AND instr(substr(path,length(?)+1),?)=0 AND parent IS NULL
+         AND NOT EXISTS (SELECT 1 FROM collection_items c WHERE c.album=? AND c.media=m.id AND c.root=m.mount)`,
     )
     const prefix = path + sep
     for (const row of rows.iterate(
@@ -360,14 +368,20 @@ export function filingStore(db, mounts, collections, changed) {
       path + String.fromCharCode(sep.charCodeAt(0) + 1),
       prefix,
       sep,
+      l.id,
     )) {
-      if (!previous.all(row.id, row.mount).some((c) => c.album === l.id)) {
-        clear.run(row.id, row.mount)
-        add.run(l.id, row.id, row.mount)
-      }
+      clear.run(row.id, row.mount)
+      add.run(l.id, row.id, row.mount)
+      drop.run(row.id)
     }
   }
   function reconcile() {
+    // Coalesce an old standalone motion clip before checking conflicts.
+    db.exec(`INSERT OR IGNORE INTO collection_items
+      SELECT c.album,m.parent,c.root FROM collection_items c JOIN media m ON m.id=c.media AND m.mount=c.root
+      JOIN collections k ON k.id=c.album WHERE m.parent IS NOT NULL AND k.name IS NOT NULL;
+      DELETE FROM collection_items WHERE album IN (SELECT id FROM collections WHERE name IS NOT NULL)
+      AND (media,root) IN (SELECT id,mount FROM media WHERE parent IS NOT NULL);`)
     let n = start.get().n
     for (const row of db
       .prepare(
@@ -391,7 +405,16 @@ export function filingStore(db, mounts, collections, changed) {
   function queue(data, scope) {
     let n = start.get().n,
       added = 0
-    if (data.base) {
+    if (data.album) {
+      check(!scope && !loc.get(data.album), 403)
+      added = db
+        .prepare(
+          `INSERT OR IGNORE INTO inbox SELECT m.id,m.mount,?+row_number() OVER (ORDER BY m.sortTime DESC,m.id)
+        FROM collection_items c JOIN media m ON c.media=m.id AND c.root=m.mount
+        JOIN collections k ON k.id=c.album WHERE k.id=? AND k.name IS NOT NULL AND m.parent IS NULL`,
+        )
+        .run(n, data.album).changes
+    } else if (data.base) {
       const { root, path } = base(data.base, scope, false)
       const prefix = path + sep
       added = db
@@ -418,6 +441,14 @@ export function filingStore(db, mounts, collections, changed) {
     const prev = scope ? [] : names.all(row.id, row.mount).map((a) => a.label)
     return {
       placement: location,
+      ...(!scope && {
+        filingMount: row.mount,
+        filingOwner:
+          source(
+            mounts.roots.find((r) => r.id === row.mount),
+            row.path,
+          )?.owner || '',
+      }),
       ...(prev.length ? { previousAlbums: prev } : {}),
       ...(!row.parent && { canFile: canChange(row, scope) }),
     }
@@ -427,9 +458,9 @@ export function filingStore(db, mounts, collections, changed) {
     return db
       .prepare(
         `SELECT m.* FROM inbox i JOIN media m ON m.id=i.media AND i.root=m.mount
-  WHERE m.parent IS NULL ${scope ? 'AND m.id IN (' + scope.ids + ')' : ''} ORDER BY i.ordinal,i.media LIMIT ?`,
+  WHERE m.parent IS NULL ${scope ? ownInbox(scope) : ''} ORDER BY i.ordinal,i.media LIMIT ?`,
       )
-      .all(...(scope ? [scope.json] : []), limit)
+      .all(...inboxArgs(scope), limit)
   }
   function skip(id, scope) {
     check(!scope || scope.allows(id), 404)

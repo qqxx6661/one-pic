@@ -856,6 +856,22 @@ function App({
   }
   async function remove() {
     if (focus?.item.writable) {
+      if (disk) {
+        const m = focus.item
+        const ok = await filing.run({
+          action: 'trash',
+          media: m.id,
+          version: m.version,
+          confirm: 'trash',
+          location: m.placement,
+        })
+        if (ok) {
+          setSheet(null)
+          setFocus(null)
+          await changed('已移入回收站')
+        }
+        return
+      }
       if (await store.remove(focus.item)) {
         setSheet(null)
         setFocus(null)
@@ -1137,7 +1153,7 @@ function App({
               <h1 className={album ? 'albumTitle' : undefined}>{current?.name || page}</h1>
               {current && managed && <AlbumMode s={filing} id={current.id ?? current.name} />}
               {disk && !reader && current && !filing.albums.some((a) => a.id === current.id) && (
-                <button className="icon" title="管理相册" onClick={() => setSheet('manage')}>
+                <button className="icon" title="管理旧相册" onClick={() => setSheet('manage')}>
                   <Ellipsis size={20} />
                 </button>
               )}
@@ -1229,6 +1245,17 @@ function App({
             )}
             {managed && filtered && (
               <ActiveFilters value={selection} folders={store.folders} reset={() => setSelection({})} />
+            )}
+            {disk && !reader && current?.id && !filing.albums.some((a) => a.id === current.id) && (
+              <div className="fileRow">
+                <span>旧版相册保留原有记录。加入待整理后可逐项移入目录相册。</span>
+                <button
+                  className="soft"
+                  onClick={() => void filing.run({ action: 'queue', album: current.id })}
+                >
+                  加入待整理
+                </button>
+              </div>
             )}
             {managed && filtered && !visible.length && !reading && !catalog.error && (
               <div className="empty">
