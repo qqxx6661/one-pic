@@ -7,11 +7,14 @@ struct OnePicApp:App {
 }
 
 struct Home:View {
-    @AppStorage("origin") var address=""
+    @State var address = UserDefaults.standard.string(forKey:"origin") ?? ""
+    func connect(_ url:URL) {
+        UserDefaults.standard.set(url.absoluteString, forKey:"origin")
+        server=url
+    }
     @State var server: URL?
     @State var warning=false
     @State var message=""
-    @State var show=false
     @State var web:WKWebView?
     @State var connection:Connection?
     var body:some View {
@@ -29,16 +32,16 @@ struct Home:View {
                                 Task { @MainActor in
                                     guard let web else {return}
                                     let cookies=await web.configuration.websiteDataStore.httpCookieStore.allCookies()
+                                    guard self.web === web, self.server == server else {return}
                                     guard let token=cookies.first(where:{$0.name=="onepic" && $0.domain==server.host}) else {
                                         message="请先在图库里登录，再选择相册。";return
                                     }
                                     connection=Connection(server,token.value)
-                                    show=true
                                 }
                             }
                         }
-                    }.sheet(isPresented:$show,onDismiss:{connection=nil;web?.reload()}) {
-                        if let connection { ImportSheet(api:connection) }
+                    }.sheet(item:$connection,onDismiss:{web?.reload()}) { api in
+                        ImportSheet(api:api)
                     }
             }else{
                 ScrollView {
@@ -51,7 +54,7 @@ struct Home:View {
                             .autocorrectionDisabled().textFieldStyle(.roundedBorder)
                         Button("连接图库"){
                             guard let url=localServer(address) else {message="请填写私网 IPv4 或 .local 主机地址和端口，不要附加路径。";return}
-                            if url.scheme=="http"{warning=true}else{server=url}
+                            if url.scheme=="http"{warning=true}else{connect(url)}
                         }.buttonStyle(.borderedProminent).controlSize(.large)
                         Label("只有你主动选择并确认上传，才会把手机原件发送到所选图库。",systemImage:"hand.raised").font(.footnote).foregroundStyle(.secondary)
                     }.padding(28).padding(.top,52)
@@ -61,7 +64,7 @@ struct Home:View {
         .tint(Color(red:0.73,green:0.30,blue:0.17))
         .alert("连接未加密",isPresented:$warning){
             Button("取消",role:.cancel){}
-            Button("我信任此局域网"){server=localServer(address)}
+            Button("我信任此局域网"){if let url=localServer(address){connect(url)}}
         }message:{Text("HTTP 无法保护登录信息和媒体。优先使用 HTTPS，请只在可信家庭网络中继续。")}
         .alert("One Pic",isPresented:Binding(get:{!message.isEmpty},set:{if !$0{message=""}})){
             Button("知道了"){message=""}

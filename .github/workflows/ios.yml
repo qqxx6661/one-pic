@@ -8,18 +8,24 @@ permissions:
   contents: read
 jobs:
   simulator:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Build for an Apple Silicon simulator
+      - name: Check LAN addresses and destination data
+        working-directory: ios
+        run: |
+          xcrun swiftc OnePic/Server.swift Tests/main.swift -o "$RUNNER_TEMP/test-connection"
+          "$RUNNER_TEMP/test-connection"
+      - name: Build for Apple Silicon and Intel simulators
         working-directory: ios
         run: |
           command -v xcodegen || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           xcodegen generate
-          xcodebuild -quiet -scheme OnePic -project OnePic.xcodeproj -derivedDataPath build -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -quiet -scheme OnePic -project OnePic.xcodeproj -derivedDataPath build -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=NO 'ARCHS=arm64 x86_64' build
+          lipo -verify_arch arm64 x86_64 build/Build/Products/Debug-iphonesimulator/OnePic.app/OnePic
           ditto -c -k --keepParent build/Build/Products/Debug-iphonesimulator/OnePic.app OnePic-iOS-Simulator.zip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

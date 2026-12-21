@@ -10,7 +10,7 @@ enum ClientError: LocalizedError {
 // Only a user-provided LAN origin. Never accept an embedded login or server redirects.
 func localServer(_ value: String) -> URL? {
     let raw = value.trimmingCharacters(in:.whitespacesAndNewlines)
-    guard let c = URLComponents(string:raw.contains("://") ? raw : "http://"+raw),
+    guard var c = URLComponents(string:raw.contains("://") ? raw : "http://"+raw),
           ["http","https"].contains(c.scheme?.lowercased() ?? ""),
           c.user == nil, c.password == nil, c.query == nil, c.fragment == nil,
           c.path == "/" || c.path.isEmpty, let host = c.host?.lowercased(),
@@ -21,10 +21,13 @@ func localServer(_ value: String) -> URL? {
         guard ip.count == 4, ip.map({String($0)}).joined(separator:".") == host,
               ip[0]==10 || (ip[0]==192 && ip[1]==168) || (ip[0]==172 && (16...31).contains(ip[1])) else {return nil}
     } else if parts.contains(where:{$0.isEmpty}) {return nil}
+    c.scheme=c.scheme?.lowercased()
+    c.host=host
+    if c.port == (c.scheme == "https" ? 443 : 80) {c.port=nil}
     return c.url
 }
 
-final class Connection: NSObject, URLSessionTaskDelegate {
+final class Connection: NSObject, URLSessionTaskDelegate, Identifiable {
     let base: URL
     private let cookie: String
     private let session: URLSession
