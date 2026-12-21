@@ -1,8 +1,8 @@
 name: One Pic for Mac
 on:
   push:
-    branches: [feat/mac-local, feat/onepic-022, feat/gallery-prototype]
-    paths-ignore: ['windows/**', '.github/workflows/windows.yml', '.github/workflows/test.yml']
+    branches: [ci/mac-arm64]
+    paths: ['.github/workflows/mac.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,13 +11,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-15-intel]
+        runner: [macos-26]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          ref: cafe7d0836445753e2d3736198ebdcae25a68d38
+      - name: Confirm the exact version and host for the secondary runner
+        run: |
+          test "$(git rev-parse HEAD)" = "cafe7d0836445753e2d3736198ebdcae25a68d38"
+          test "$(uname -m)" = arm64
+          git log -1 --format=%H
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         id: media
         with:
