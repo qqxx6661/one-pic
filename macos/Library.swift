@@ -99,14 +99,13 @@ enum Catalog {
         let keys: Set<URLResourceKey> = [.isRegularFileKey,.isDirectoryKey,.isSymbolicLinkKey,
                                          .isAliasFileKey,.isPackageKey]
         var failed = false
-        guard let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys),
+        guard let walk = FileManager.default.enumerator(at: folder.resolvingSymlinksInPath(), includingPropertiesForKeys: Array(keys),
              options: [.skipsHiddenFiles, .skipsPackageDescendants], errorHandler: { _,_ in failed = true; return false })
         else { throw LibraryError.missing }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
         var items: [Asset] = []
-        let prefix = folder.pathComponents.count
         for case let file as URL in walk {
             try autoreleasepool {
                 let name = file.lastPathComponent
@@ -122,7 +121,7 @@ enum Catalog {
                 var st = stat()
                 guard file.withUnsafeFileSystemRepresentation({ lstat($0!, &st) }) == 0,
                       st.st_mode & S_IFMT == S_IFREG else { throw LibraryError.incomplete }
-                let relative = file.pathComponents.dropFirst(prefix).joined(separator: "/")
+                let relative = file.pathComponents.suffix(walk.level).joined(separator: "/")
                 let key = rootID + "/" + relative + "/" + String(st.st_ino)
                 let id = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
                 let date = formatter.string(from: Date(timeIntervalSince1970: Double(st.st_mtimespec.tv_sec)))

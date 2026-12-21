@@ -75,9 +75,10 @@ final class ImageHandler: NSObject, WKURLSchemeHandler {
             let data = autoreleasepool { try? Images.jpeg(asset, pixels: kind == "photo" ? 3072 : 480) }
             DispatchQueue.main.async {
                 guard let self, let op = self.pending[id], op.0 === work else { return }
+                let task = op.1
                 self.pending.removeValue(forKey: id)
                 guard let data else { task.didFailWithError(URLError(.cannotDecodeContentData)); return }
-                self.cache.setObject(data as NSData, forKey: key, cost: data.count)
+                self.cache.setObject(data as NSData, forKey: url.absoluteString as NSString, cost: data.count)
                 self.deliver(task, url: url, data: data)
             }
         }

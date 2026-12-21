@@ -57,6 +57,7 @@ declare global {
     onePicSamples?: Record<string, string>
   }
 }
+export const mac = import.meta.env?.MODE === 'mac'
 export const showcase = import.meta.env?.MODE === 'showcase'
 const asset = (name: string) =>
   showcase ? './demo/' + name : (globalThis.window?.onePicSamples?.[name] ?? '/demo/' + name)

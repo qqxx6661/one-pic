@@ -46,6 +46,7 @@ import {
   formats,
   initialFeatures,
   localItem,
+  mac,
   modeList,
   parts,
   read,
@@ -63,6 +64,7 @@ import {
 import { useCollections, LegacyCollections, AlbumSettings } from './Collections'
 import { ActiveFilters, GalleryFilters, type Selection } from './GalleryFilters'
 import { LocalFolders, useLocalFolders } from './LocalFolders'
+import { MacFolders, useMacFolders } from './MacFolders'
 import { FolderPicker } from './FolderPicker'
 import { simulation } from './operations'
 import { Trash, useFolders } from './Folders'
@@ -99,9 +101,9 @@ const nav = [
 ] as const
 type Page = (typeof nav)[number][0]
 type Sheet = 'settings' | 'import' | 'album' | 'delete' | 'manage' | 'filter' | null
-const disk = !showcase && !!document.querySelector('meta[name="disk"]')
+const disk = !mac && !showcase && !!document.querySelector('meta[name="disk"]')
 const managed = disk || showcase
-const scope = disk ? 'disk-' : 'demo-'
+const scope = mac ? 'mac-' : disk ? 'disk-' : 'demo-'
 const defaultFav = ['s4', 's6', 's11', 's16']
 const demoAlbums = [
   { name: '镰仓的夏天', ids: samples.slice(0, 9).map((i) => i.id) },
@@ -265,13 +267,34 @@ function demoPage(): Page {
   if (demoPanel() || location.hash === '#tasks' || location.hash === '#colab') return '插件中心'
   return nav.find(([name]) => links[name] === location.hash)?.[0] ?? '图库'
 }
+function MacApp() {
+  const device = useMacFolders()
+  if (!device.ready)
+    return (
+      <div className="login">
+        <Brand />
+        <p role="status">正在读取图库文件夹…</p>
+      </div>
+    )
+  return <App device={device} />
+}
 function BrowserApp() {
   const local = useLocalFolders()
   return <App local={local} />
 }
-function App({ user, local }: { user?: User; local?: ReturnType<typeof useLocalFolders> }) {
+function App({
+  user,
+  local,
+  device,
+}: {
+  user?: User
+  local?: ReturnType<typeof useLocalFolders>
+  device?: ReturnType<typeof useMacFolders>
+}) {
   const reader = user?.role === 'reader'
-  const [page, setPage] = useState<Page>(demoPage)
+  const [page, setPage] = useState<Page>(() =>
+    device && !device.sources.some((s) => s.items.length) ? '图库文件夹' : demoPage(),
+  )
   const [pluginTab, setPluginTab] = useState<PluginTab>('已安装')
   const [collapsed, setCollapsed] = useState(() =>
     showcase ? new URLSearchParams(location.search).get('nav') === 'icons' : persisted('collapsed', false),
@@ -295,7 +318,7 @@ function App({ user, local }: { user?: User; local?: ReturnType<typeof useLocalF
     return () => desktop.removeEventListener('change', dismiss)
   }, [drawer])
   const [sheet, setSheet] = useState<Sheet>(null)
-  const [showDemo, setShowDemo] = useState(!disk && persisted('showDemo', true))
+  const [showDemo, setShowDemo] = useState(!mac && !disk && persisted('showDemo', true))
   const [personal, setPersonal] = useState<Media[]>([])
   const [generation, setGeneration] = useState(0)
   const [mediaCount, setMediaCount] = useState(0)
@@ -303,7 +326,9 @@ function App({ user, local }: { user?: User; local?: ReturnType<typeof useLocalF
   const [compareTarget, setCompareTarget] = useState<{ item: Media; exact: boolean }>()
   const [taskPanel, setTaskPanel] = useState<TaskPanel | undefined>(demoPanel)
   const [taskFilter, setTaskFilter] = useState<TaskFilter>('全部')
-  const [favs, setFavs] = useState<string[]>(() => (disk ? [] : persisted('likes', defaultFav)))
+  const [favs, setFavs] = useState<string[]>(() =>
+    disk ? [] : persisted<string[]>('likes', mac ? [] : defaultFav),
+  )
   const [localAlbums, setAlbums] = useState<Album[]>(() => (disk ? [] : persisted('albums', [])))
   const [selection, setSelection] = useState<Selection>({})
   const filtered = Object.keys(selection).length > 0
@@ -496,7 +521,7 @@ function App({ user, local }: { user?: User; local?: ReturnType<typeof useLocalF
     }
   }
   useEffect(() => {
-    if (showcase) return
+    if (showcase || mac) return
     if (disk) void scan()
     else
       files()
@@ -595,9 +620,11 @@ function App({ user, local }: { user?: User; local?: ReturnType<typeof useLocalF
   }, [focus?.item.id, tasks])
   const all = disk
     ? catalog.items
-    : [...personal, ...(local?.sources.flatMap((s) => s.items ?? []) ?? []), ...demoItems].sort(
-        (a, b) => a.date.localeCompare(b.date) * (reverse ? 1 : -1),
-      )
+    : [
+        ...personal,
+        ...((local?.sources ?? device?.sources)?.flatMap((s) => s.items ?? []) ?? []),
+        ...demoItems,
+      ].sort((a, b) => a.date.localeCompare(b.date) * (reverse ? 1 : -1))
   const taskItems = tasks
     ? all.filter((m) => {
         if (showcase)
@@ -905,10 +932,10 @@ function App({ user, local }: { user?: User; local?: ReturnType<typeof useLocalF
           <Sparkles className="searchMark" size={17} aria-hidden="true" />
           <input
             ref={input}
-            aria-label="智能搜索"
+            aria-label={mac ? '搜索文件名' : '智能搜索'}
             value={q}
             maxLength={disk ? 256 : undefined}
-            placeholder={'智能搜索 · ' + searchHint}
+            placeholder={mac ? '搜索文件名' : '智能搜索 · ' + searchHint}
             onChange={(e) => {
               setQ(e.target.value)
               if (page !== '智能搜索') go('智能搜索')
@@ -955,6 +982,13 @@ function App({ user, local }: { user?: User; local?: ReturnType<typeof useLocalF
               videos={videos}
               scan={() => void scan(true)}
             />
+          ) : mac ? (
+            page !== '图库文件夹' && (
+              <button className="primary import" onClick={() => go('图库文件夹')} title="管理文件夹">
+                <Folder size={18} />
+                <span>文件夹</span>
+              </button>
+            )
           ) : (
             <button className="primary import" onClick={() => setSheet('import')} title="导入">
               <Upload size={18} />
@@ -967,7 +1001,7 @@ function App({ user, local }: { user?: User; local?: ReturnType<typeof useLocalF
               <UserRound size={18} />
             </button>
           )}
-          {!managed && (
+          {!managed && !mac && (
             <button className="avatar" title="图库设置" onClick={() => setSheet('settings')}>
               <img src={samples.find((m) => m.id === 's12')!.poster} alt="图库设置" />
             </button>
@@ -987,19 +1021,19 @@ function App({ user, local }: { user?: User; local?: ReturnType<typeof useLocalF
             .filter(([name]) =>
               reader
                 ? ['图库', '视频', '收藏', '相册', '智能搜索'].includes(name)
-                : managed || !['资源监控', '账号管理'].includes(name),
+                : managed || ((!mac || name !== '插件中心') && !['资源监控', '账号管理'].includes(name)),
             )
             .map(([name, Icon]) => (
               <div key={name}>
                 {name === '图库文件夹' && <div className="navLabel">管理</div>}
                 <button
-                  aria-label={name}
+                  aria-label={mac && name === '智能搜索' ? '搜索' : name}
                   aria-current={name === page ? 'page' : undefined}
                   className={name === page ? 'selected' : ''}
                   onClick={() => go(name)}
                 >
                   <Icon size={20} strokeWidth={name === page ? 2.15 : 1.8} />
-                  <span>{name}</span>
+                  <span>{mac && name === '智能搜索' ? '搜索' : name}</span>
                 </button>
               </div>
             ))}
@@ -1018,12 +1052,20 @@ function App({ user, local }: { user?: User; local?: ReturnType<typeof useLocalF
             <div>
               <strong>{disk ? user?.username : showDemo ? '示例图库' : '本机图库'}</strong>
               <small>
-                {disk ? (reader ? '普通用户' : '超级管理员') : showcase ? '刷新后重置' : '本地模式'}
+                {disk
+                  ? reader
+                    ? '普通用户'
+                    : '超级管理员'
+                  : showcase
+                    ? '刷新后重置'
+                    : mac
+                      ? '只读 · 本机'
+                      : '本地模式'}
               </small>
             </div>
             <Settings2 size={17} />
           </button>
-          <small className="appVersion">One Pic · v{appVersion}</small>
+          <small className="appVersion">{mac ? 'Mac 预览版' : 'One Pic · v' + appVersion}</small>
         </div>
       </aside>
       <div className="pocketNav" role="navigation" aria-label="浏览">
@@ -1178,7 +1220,9 @@ function App({ user, local }: { user?: User; local?: ReturnType<typeof useLocalF
                           : hasFolders
                             ? '检查已选文件夹，或点击顶部的已同步。'
                             : '先选择一个目录，并设置原件的访问权限。'
-                        : '在图库文件夹中连接本机目录，或导入本地媒体。'}
+                        : mac
+                          ? '请在图库文件夹里添加目录或检查磁盘连接。'
+                          : '在图库文件夹中连接本机目录，或导入本地媒体。'}
                 </p>
                 {(!reader || page !== '图库') && (
                   <button className="soft" onClick={() => (page !== '图库' ? go('图库') : go('图库文件夹'))}>
@@ -1295,25 +1339,27 @@ function App({ user, local }: { user?: User; local?: ReturnType<typeof useLocalF
         {page === '智能搜索' && (
           <section className="tool">
             <div className="heading">
-              <h1>智能搜索</h1>
+              <h1>{mac ? '搜索' : '智能搜索'}</h1>
               {q && !reading && <span className="subtle">{totalHits} 个结果</span>}
             </div>
-            <div className="filters">
-              {modeList
-                .filter((m) => !managed || m !== '画面' || hasVision)
-                .map((m) => (
-                  <button
-                    key={m}
-                    className={mode === m ? 'active' : ''}
-                    onClick={() => {
-                      setMode(m)
-                      input.current?.focus()
-                    }}
-                  >
-                    {m}
-                  </button>
-                ))}
-            </div>
+            {!mac && (
+              <div className="filters">
+                {modeList
+                  .filter((m) => !managed || m !== '画面' || hasVision)
+                  .map((m) => (
+                    <button
+                      key={m}
+                      className={mode === m ? 'active' : ''}
+                      onClick={() => {
+                        setMode(m)
+                        input.current?.focus()
+                      }}
+                    >
+                      {m}
+                    </button>
+                  ))}
+              </div>
+            )}
             <p className="intro">
               {reader
                 ? '只搜索你有权查看的内容。'
@@ -1339,7 +1385,9 @@ function App({ user, local }: { user?: User; local?: ReturnType<typeof useLocalF
                         ? hasVision
                           ? '切换到「画面」可以用中英文描述搜索画面。'
                           : '当前仅支持文件名搜索。请在插件中心查看文字识别设置。'
-                        : '导入的文件可按文件名搜索。'}
+                        : mac
+                          ? '按文件名搜索本机图库中的照片和视频。'
+                          : '导入的文件可按文件名搜索。'}
               {personal.length > 0 && showDemo ? ' 个人文件仅支持文件名。' : ''}
             </p>
             {visual && !ai.status?.online && (
@@ -1417,7 +1465,9 @@ function App({ user, local }: { user?: User; local?: ReturnType<typeof useLocalF
                   <p>
                     {visual && !broad
                       ? '可以放宽匹配范围，或尝试其他描述。'
-                      : '试试更短的关键词，或切换搜索范围。'}
+                      : mac
+                        ? '试试文件名中更短的关键词。'
+                        : '试试更短的关键词，或切换搜索范围。'}
                   </p>
                 </div>
               )}
@@ -1455,6 +1505,7 @@ function App({ user, local }: { user?: User; local?: ReturnType<typeof useLocalF
           </section>
         )}
         {managed && !reader && page === '账号管理' && <Accounts store={store} lock={lock} />}
+        {mac && page === '图库文件夹' && device && <MacFolders store={device} gallery={() => go('图库')} />}
         {!showcase && page === '图库文件夹' && local && (
           <LocalFolders local={local} gallery={() => go('图库')} importFiles={() => setSheet('import')} />
         )}
@@ -1664,7 +1715,21 @@ function App({ user, local }: { user?: User; local?: ReturnType<typeof useLocalF
               </button>
             </div>
           )}
-          {sheet === 'settings' && !showcase && !disk && (
+          {mac && sheet === 'settings' && (
+            <>
+              <div className="lineRow">
+                <ShieldCheck size={20} />
+                <div>
+                  <h3>本机只读图库</h3>
+                  <p>启动时自动读取已授权的文件夹。媒体按文件修改日期排列，收藏与相册仅保存在此 Mac 上。</p>
+                </div>
+              </div>
+              <button className="soft" onClick={() => go('图库文件夹')}>
+                管理文件夹
+              </button>
+            </>
+          )}
+          {sheet === 'settings' && !showcase && !disk && !mac && (
             <>
               <div className="lineRow">
                 <div>
@@ -1682,7 +1747,7 @@ function App({ user, local }: { user?: User; local?: ReturnType<typeof useLocalF
               </div>
             </>
           )}
-          {!showcase && sheet === 'import' && (
+          {!mac && !showcase && sheet === 'import' && (
             <>
               <StorageNote />
               {local?.supported && (
@@ -1792,7 +1857,9 @@ function App({ user, local }: { user?: User; local?: ReturnType<typeof useLocalF
 }
 createRoot(document.getElementById('root')!).render(
   <ThemeProvider>
-    {!showcase && disk ? (
+    {mac ? (
+      <MacApp />
+    ) : !showcase && disk ? (
       <AccountGate brand={<Brand />}>{(user) => <App key={user.id} user={user} />}</AccountGate>
     ) : showcase ? (
       <App />

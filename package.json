@@ -8,6 +8,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
     "design": "npm run build:demo && node design/build.mjs",
+    "build:mac": "tsc --noEmit && node scripts/mac.mjs",
     "build:demo": "tsc --noEmit && node scripts/demo.mjs",
     "release": "python3 scripts/release.py",
     "publish:demo": "sh scripts/publish-demo.sh",

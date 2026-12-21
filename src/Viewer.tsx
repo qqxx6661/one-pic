@@ -18,7 +18,8 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { time, type Features, type Media } from './library'
+import { MacMovie } from './MacFolders'
+import { mac, time, type Features, type Media } from './library'
 import type { Ocr } from './Ocr'
 import { PluginDetails } from './PluginDetails'
 import { ThemeMenu } from './Theme'
@@ -190,7 +191,7 @@ export function Viewer({
     next.current = advance
   })
   useEffect(() => {
-    if (!slideshow || (item.video && !failed)) return
+    if (!slideshow || (item.video && !failed && !mac)) return
     const timer = window.setTimeout(() => next.current(), 4500)
     return () => clearTimeout(timer)
   }, [slideshow, item.video, failed])
@@ -255,13 +256,15 @@ export function Viewer({
               {zoom ? <ZoomOut size={21} /> : <ZoomIn size={21} />}
             </button>
           )}
-          <a
-            title="下载"
-            download={item.title + (item.origin === 'sample' ? (item.video ? '.mp4' : '.webp') : '')}
-            href={item.url}
-          >
-            <Download size={20} />
-          </a>
+          {!mac && (
+            <a
+              title="下载"
+              download={item.title + (item.origin === 'sample' ? (item.video ? '.mp4' : '.webp') : '')}
+              href={item.url}
+            >
+              <Download size={20} />
+            </a>
+          )}
           <button
             title="详情"
             aria-expanded={info}
@@ -290,7 +293,11 @@ export function Viewer({
         {playing && item.live ? (
           <LiveClip clip={item.live} />
         ) : failed ? (
-          <p>此浏览器无法预览这个文件。可以下载原件查看。</p>
+          <p>
+            {mac ? '无法预览，请检查文件格式或重新扫描。' : '此浏览器无法预览这个文件。可以下载原件查看。'}
+          </p>
+        ) : mac && item.video ? (
+          <MacMovie item={item} pause={pause} />
         ) : item.video ? (
           <video
             controls
