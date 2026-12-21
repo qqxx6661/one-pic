@@ -1,0 +1,51 @@
+// Compiled only for the separate CI fixture app. It has its own sandbox.
+import AppKit
+import AVKit
+import WebKit
+
+@MainActor
+func exerciseWindow(_ web: WKWebView, player: AVPlayerView) async {
+    func waitFor(_ expression: String) async throws {
+        for _ in 0..<70 {
+            if (try? await web.evaluateJavaScript(expression)) as? Bool == true { return }
+            try await Task.sleep(nanoseconds: 180_000_000)
+        }
+        print("Timed out:", expression)
+        let body = try? await web.evaluateJavaScript("document.body.innerText.slice(0,500)")
+        print("Page:", body ?? "Unavailable")
+        throw LibraryError.invalid
+    }
+    func run(_ expression: String) async throws {
+        _ = try await web.evaluateJavaScript(expression)
+    }
+    do {
+        try await waitFor("!!document.querySelector('.macFolders')")
+        try await run("document.querySelector('.macFolders .primary').click()")
+        try await waitFor("document.querySelectorAll('.openTile img').length === 2 && [...document.querySelectorAll('.openTile img')].every(i => i.naturalWidth > 0)")
+        try await run("document.querySelector('.openTile[aria-label=\"pic.webp\"]').click()")
+        try await waitFor("document.querySelector('.stage img')?.naturalWidth > 0")
+        try await run("document.querySelector('.viewActions button[title=收藏]').click()")
+        try await run("document.querySelector('.viewer button[aria-label=返回]').click()")
+        try await run("document.querySelector('.openTile[aria-label=\"clip.mp4\"]').click()")
+        try await waitFor("!!document.querySelector('.macPlay')")
+        try await run("document.querySelector('.macPlay').click()")
+        for _ in 0..<50 {
+            if player.player?.currentItem?.status == .readyToPlay { break }
+            try await Task.sleep(nanoseconds: 150_000_000)
+        }
+        guard player.player?.currentItem?.status == .readyToPlay else { throw LibraryError.missing }
+        player.window?.close()
+        web.reload()
+        try await waitFor("document.querySelectorAll('.openTile').length === 2 && !!document.querySelector('.like.liked')")
+        try await run("document.querySelector('nav button[aria-label=图库文件夹]').click()")
+        try await waitFor("!!document.querySelector('.macFolders .folderSource')")
+        try await run("document.querySelector('.folderSource button:last-child').click()")
+        try await run("document.querySelector('.folderSource .danger').click()")
+        try await waitFor("!!document.querySelector('.macStart')")
+        print("PASS sandboxed WebKit, folder bridge, photo and movie previews, native playback, favorites and removal")
+        exit(0)
+    } catch {
+        print("Mac smoke test failed:", error)
+        exit(1)
+    }
+}

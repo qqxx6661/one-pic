@@ -63,6 +63,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         webView.loadFileURL(source, allowingReadAccessTo: source)
+        #if MAC_SMOKE
+        Task { await exerciseWindow(webView, player: player) }
+        #endif
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -83,6 +86,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
     }
 
     private func choose(_ window: NSWindow) async -> URL? {
+        #if MAC_SMOKE
+        return Bundle.main.resourceURL!.appendingPathComponent("Fixture", isDirectory: true)
+        #else
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -93,6 +99,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
         panel.message = "只读浏览这个文件夹和子文件夹。不会上传、复制或修改原件。"
         let outcome = await panel.beginSheetModal(for: window)
         return outcome == .OK ? panel.url : nil
+        #endif
     }
 
     private func play(_ id: String) throws {
