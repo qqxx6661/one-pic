@@ -7,6 +7,7 @@ import {
   HardDrive,
   ScanText,
   Film,
+  Clapperboard,
   Copy,
   type LucideIcon,
   Images,
@@ -97,9 +98,17 @@ export type Report = {
   }
   videoVision?: Report['vision']
   duplicates?: Report['vision']
+  scenes?: Report['vision']
   splitVideo?: boolean
-  pluginBytes: { ocr: number; vision: number; video?: number; duplicates?: number }
-  workers: { previews: Worker; ocr: Worker; vision?: Worker; video?: Worker; duplicates?: Worker }
+  pluginBytes: { ocr: number; vision: number; video?: number; duplicates?: number; scenes?: number }
+  workers: {
+    previews: Worker
+    ocr: Worker
+    vision?: Worker
+    video?: Worker
+    duplicates?: Worker
+    scenes?: Worker
+  }
 }
 function bytes(n: number | null) {
   if (n === null) return '不可用'
@@ -497,6 +506,7 @@ export function Resources({ ocr, folders, plugins }: { ocr: Ocr; folders: () => 
           [
             ['照片画面检索', Images, data.vision, workers.vision, data.pluginBytes.vision],
             ['视频画面检索', Film, data.videoVision, workers.video, data.pluginBytes.video],
+            ['视频智能分段', Clapperboard, data.scenes, workers.scenes, data.pluginBytes.scenes],
             ['重复与相似照片', Copy, data.duplicates, workers.duplicates, data.pluginBytes.duplicates],
           ] as const
         ).map(
@@ -510,11 +520,13 @@ export function Resources({ ocr, folders, plugins }: { ocr: Ocr; folders: () => 
                 installed={index.installed}
                 paused={index.suspended}
                 source={
-                  name === '重复与相似照片'
-                    ? '主容器 · 文件指纹和画面特征'
-                    : name === '视频画面检索'
-                      ? '主容器抽帧 · 推理容器编码视频帧'
-                      : '主容器读取照片 · 推理容器编码照片和查询文字'
+                  name === '视频智能分段'
+                    ? '主容器 · 镜头检测与预览，索引只统计时间点'
+                    : name === '重复与相似照片'
+                      ? '主容器 · 文件指纹和画面特征'
+                      : name === '视频画面检索'
+                        ? '主容器抽帧 · 推理容器编码视频帧'
+                        : '主容器读取照片 · 推理容器编码照片和查询文字'
                 }
                 meter={meter ?? emptyWorker}
                 storage={storage ?? 0}

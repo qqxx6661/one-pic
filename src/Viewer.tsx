@@ -178,6 +178,7 @@ export function Viewer({
   compare,
 }: Props) {
   const player = useRef<HTMLVideoElement>(null)
+  const [duration, setDuration] = useState(item.seconds ?? 0)
   const [pos, setPos] = useState(at)
   const [zoom, setZoom] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -304,6 +305,7 @@ export function Viewer({
             poster={item.poster}
             onLoadedMetadata={(e) => {
               const v = e.currentTarget
+              if (Number.isFinite(v.duration)) setDuration(v.duration)
               if (at) v.currentTime = at
               setSize(v.videoWidth + ' × ' + v.videoHeight + ' · ' + time(v.duration))
             }}
@@ -387,6 +389,7 @@ export function Viewer({
             <PluginDetails
               item={item}
               ocr={ocr}
+              duration={duration}
               pos={pos}
               jump={jump}
               related={related}

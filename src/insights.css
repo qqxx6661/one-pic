@@ -162,3 +162,162 @@
 .targetPhoto button {
   color: var(--accent);
 }
+.movieTimeline {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.movieHead,
+.movieLanes,
+.pointLabel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.movieHead {
+  justify-content: space-between;
+  font-size: 14px;
+}
+.movieHead span,
+.pointLabel {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.movieHead time {
+  color: var(--accent);
+}
+.movieTrack {
+  position: relative;
+  height: 29px;
+  display: flex;
+  align-items: center;
+}
+.movieTrack > div {
+  width: calc(100% - 12px);
+  margin: 0 6px;
+  position: relative;
+  height: 2px;
+  background: var(--line);
+}
+.movieTrack span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.movieTrack i {
+  position: absolute;
+  top: 50%;
+  height: 6px;
+  width: 1px;
+  background: var(--muted);
+  transform: translateY(-50%);
+}
+.movieTrack .cut {
+  background: var(--accent);
+  height: 12px;
+  width: 2px;
+}
+.movieTrack input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  appearance: none;
+  background: transparent;
+  accent-color: var(--accent);
+}
+.movieTrack input::-webkit-slider-thumb {
+  appearance: none;
+  border-radius: 50%;
+  height: 12px;
+  width: 12px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.movieTrack input::-moz-range-thumb {
+  background: var(--accent);
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  height: 12px;
+  width: 12px;
+}
+.movieLanes {
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 8px;
+}
+.movieLanes button {
+  flex: 1;
+  color: var(--muted);
+  padding: 6px 0 8px;
+  font-size: 13px;
+  border-bottom: 2px solid transparent;
+}
+.movieLanes button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.moviePoints {
+  position: relative;
+  padding-left: 17px;
+}
+.moviePoints:before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+  background: var(--line);
+}
+.moviePoints .resultTime {
+  position: relative;
+  min-height: 48px;
+  padding: 8px;
+  box-shadow: none;
+}
+.moviePoints .resultTime:before {
+  content: '';
+  position: absolute;
+  left: -16px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+  box-shadow: 0 0 0 3px var(--paper);
+}
+.moviePoints .resultTime[aria-current='true']:before {
+  background: var(--accent);
+  box-shadow: 0 0 0 4px var(--pale);
+}
+.moviePoints .resultTime img {
+  width: 30%;
+  height: auto;
+  aspect-ratio: 16/10;
+}
+.moviePoints .pointText {
+  display: block;
+  white-space: pre-line;
+  margin: 3px 0;
+  overflow: auto;
+  max-height: 8em;
+}
+.moviePoints .resultTags {
+  margin-top: 4px;
+}
+.moviePoints .resultTags span {
+  padding: 1px 6px;
+  font-size: 11px;
+}
+.pluginResults > .resultActions > summary {
+  cursor: pointer;
+  display: flex;
+  gap: 6px;
+  padding: 7px 0;
+}

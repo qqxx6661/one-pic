@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ScanText, Images, Film, Copy, ChevronDown, ChevronRight, type LucideIcon } from 'lucide-react'
+import { ScanText, Images, Copy, ChevronDown, ChevronRight, type LucideIcon } from 'lucide-react'
 import { operation } from './operations'
-import { time, type Media } from './library'
+import type { Media } from './library'
 import { OcrActions, type Ocr } from './Ocr'
 import { Poster } from './Previews'
 import './insights.css'
@@ -25,6 +25,11 @@ export type Insights = {
     confidence: number
     preview?: string
   }>
+  scenes?: Results<{ atMs: number; endMs: number | null; preview?: string }> & {
+    durationMs?: number | null
+    coveredMs?: number
+  }
+  timeline?: { previous: number | null; next: number | null }
   vision?: Results<{ atMs: number; labels: string[] }>
   related?: Results<{ item: Media; exact: boolean }>
 }
@@ -56,6 +61,7 @@ function Block({
 type Props = {
   item: Media
   ocr: Ocr
+  duration: number
   pos: number
   jump: (at: number) => void
   related: (m: Media) => void
@@ -63,7 +69,9 @@ type Props = {
   enabled: boolean
 }
 type Cursor = 'textAfter' | 'frameAfter' | 'offset'
-export function PluginDetails({ item, ocr, pos, jump, related, compare, enabled }: Props) {
+export function PluginDetails({ item, ocr, pos, duration, jump, related, compare, enabled }: Props) {
+  const [lane, setLane] = useState<Lane>('all')
+  const [cursor, setCursor] = useState(() => Math.floor(pos * 1000))
   const [pages, setPages] = useState<Record<Cursor, number[]>>({ textAfter: [], frameAfter: [], offset: [] })
   const [data, setData] = useState<Insights>()
   const [error, setError] = useState('')
@@ -73,6 +81,7 @@ export function PluginDetails({ item, ocr, pos, jump, related, compare, enabled 
   const request = JSON.stringify({
     id: item.id,
     version: item.version,
+    ...(item.video && { timelineAt: Math.min(86400000, cursor), lane, hideText: !enabled }),
     textAfter: pages.textAfter.at(-1),
     frameAfter: pages.frameAfter.at(-1),
     offset: pages.offset.at(-1),
@@ -95,7 +104,11 @@ export function PluginDetails({ item, ocr, pos, jump, related, compare, enabled 
         if (signal.aborted) return
         setData(result)
         setError('')
-        if (Object.values(result).some((r) => r.state === 'running' || r.state === 'queued'))
+        if (
+          [result.text, result.related, result.vision, result.scenes].some(
+            (r) => r?.state === 'running' || r?.state === 'queued',
+          )
+        )
           timer = window.setTimeout(load, 5000)
       } catch (e) {
         if (signal.aborted) return
@@ -145,54 +158,53 @@ export function PluginDetails({ item, ocr, pos, jump, related, compare, enabled 
       </div>
     )
   }
-  const now = pos * 1000
+  const actions = text && enabled && (
+    <>
+      {ocr.problem && <p>{ocr.problem}</p>}
+      {status?.engine && !status.reader && (
+        <details className="resultActions">
+          <summary>识别操作</summary>
+          <OcrActions ocr={ocr} item={item} job={job} enabled={enabled} />
+        </details>
+      )}
+    </>
+  )
+  if (item.video)
+    return (
+      <div className="pluginResults">
+        <VideoTimeline
+          data={data}
+          pos={pos}
+          duration={duration}
+          jump={jump}
+          lane={lane}
+          filter={(next) => {
+            setLane(next)
+            setCursor(0)
+          }}
+          page={setCursor}
+        />
+        {actions}
+      </div>
+    )
   return (
     <div className="pluginResults">
       {text && enabled && (
         <Block icon={ScanText} title="画面文字" state={text.state}>
           {text.state === 'complete' && !text.entries.length && <p>未识别到文字</p>}
-          {text.entries.map((hit) =>
-            item.video ? (
-              <button
-                key={hit.atMs}
-                className="resultTime"
-                aria-current={now >= hit.atMs && now < hit.lastMs + hit.stepMs}
-                onClick={() => jump(hit.atMs / 1000)}
-              >
-                {hit.preview && <img loading="lazy" src={hit.preview} alt="" />}
-                <span>
-                  {hit.text}
-                  <small>
-                    {time(hit.atMs / 1000)}
-                    {hit.lastMs > hit.atMs && ' – ' + time(hit.lastMs / 1000)}
-                    {hit.confidence < 0.85 && ' · 建议核对原画面'}
-                  </small>
-                </span>
-              </button>
-            ) : (
-              <div key={hit.atMs} className="readText">
-                {hit.text}
-                {hit.confidence < 0.85 && <small>置信度较低，建议核对原图</small>}
-              </div>
-            ),
-          )}
+          {text.entries.map((hit) => (
+            <div key={hit.atMs} className="readText">
+              {hit.text}
+              {hit.confidence < 0.85 && <small>置信度较低，建议核对原图</small>}
+            </div>
+          ))}
           {pager('textAfter', text.next)}
-          {ocr.problem && <p>{ocr.problem}</p>}
-          {status?.engine && !status.reader && (
-            <details className="resultActions">
-              <summary>识别操作</summary>
-              <OcrActions ocr={ocr} item={item} job={job} enabled={enabled} />
-            </details>
-          )}
+          {actions}
         </Block>
       )}
       {vision && (
-        <Block
-          icon={item.video ? Film : Images}
-          title={item.video ? '视频画面检索' : '照片画面检索'}
-          state={vision.state}
-        >
-          {!!vision.entries.length && <p>候选标签{item.video ? ' · 点击跳转到对应画面' : ''}</p>}
+        <Block icon={Images} title="照片画面检索" state={vision.state}>
+          {!!vision.entries.length && <p>候选标签</p>}
           {vision.entries.map((frame) => {
             const tags = frame.labels.length ? (
               <span className="resultTags">
@@ -203,19 +215,7 @@ export function PluginDetails({ item, ocr, pos, jump, related, compare, enabled 
             ) : (
               <span className="noLabel">暂无可靠匹配</span>
             )
-            return item.video ? (
-              <button
-                key={frame.atMs}
-                className="resultTime"
-                aria-current={now >= frame.atMs && now < frame.atMs + 5000}
-                onClick={() => jump(frame.atMs / 1000)}
-              >
-                <time>{time(frame.atMs / 1000)}</time>
-                {tags}
-              </button>
-            ) : (
-              <div key={frame.atMs}>{tags}</div>
-            )
+            return <div key={frame.atMs}>{tags}</div>
           })}
           {pager('frameAfter', vision.next)}
         </Block>
@@ -249,5 +249,181 @@ export function PluginDetails({ item, ocr, pos, jump, related, compare, enabled 
         </Block>
       )}
     </div>
+  )
+}
+
+const lanes = { all: '全部', scenes: '镜头', text: '文字', vision: '画面' }
+type Lane = keyof typeof lanes
+type Moment = {
+  atMs: number
+  cut?: NonNullable<Insights['scenes']>['entries'][number]
+  hit?: NonNullable<Insights['text']>['entries'][number]
+  labels?: string[]
+}
+function stamp(ms: number, precise = false) {
+  const seconds = Math.floor(ms / 1000)
+  const parts = [Math.floor(seconds / 60) % 60, seconds % 60]
+  if (seconds >= 3600) parts.unshift(Math.floor(seconds / 3600))
+  return (
+    parts.map((n) => String(n).padStart(2, '0')).join(':') +
+    (precise && ms % 1000
+      ? '.' +
+        String(ms % 1000)
+          .padStart(3, '0')
+          .replace(/0+$/, '')
+      : '')
+  )
+}
+
+function VideoTimeline({
+  data,
+  pos,
+  duration,
+  jump,
+  lane,
+  filter,
+  page,
+}: {
+  data: Insights
+  pos: number
+  duration: number
+  jump: (at: number) => void
+  lane: Lane
+  filter: (next: Lane) => void
+  page: (at: number) => void
+}) {
+  const { text, vision, scenes, timeline } = data
+  const sources = (['scenes', 'text', 'vision'] as const).filter((key) => data[key])
+  if (!sources.length) return <p>启用视频分段、画面文字或视频画面检索后，可在这里查看时间轴。</p>
+  const points = new Map<number, Moment>()
+  function point(atMs: number) {
+    if (!points.has(atMs)) points.set(atMs, { atMs })
+    return points.get(atMs)!
+  }
+  for (const row of scenes?.entries ?? []) point(row.atMs).cut = row
+  for (const row of text?.entries ?? []) point(row.atMs).hit = row
+  for (const row of vision?.entries ?? []) point(row.atMs).labels = row.labels
+  const rows = [...points.values()].sort((a, b) => a.atMs - b.atMs)
+  const now = Math.floor(pos * 1000)
+  const length = Math.round(duration * 1000) || scenes?.durationMs || 0
+  const { previous = null, next = null } = timeline ?? {}
+  const paged = previous !== null || next !== null
+  const notes = sources.flatMap((key) => {
+    const part = data[key]!
+    if ((lane !== 'all' && lane !== key) || part.state === 'complete') return []
+    const progress = key === 'scenes' && scenes?.coveredMs ? ' ' + stamp(scenes.coveredMs) : ''
+    return [lanes[key] + ' · ' + states[part.state] + progress]
+  })
+  return (
+    <section className="movieTimeline" aria-label="视频时间轴">
+      <div className="movieHead">
+        <strong>视频时间轴</strong>
+        <span>
+          <time>{stamp(now)}</time>
+          {length > 0 && ' / ' + stamp(length)}
+        </span>
+      </div>
+      {length > 0 && (
+        <div className="movieTrack">
+          <div>
+            <span style={{ width: Math.min(100, (100 * now) / length) + '%' }} />
+            {rows.map(({ atMs, cut }) => (
+              <i
+                key={atMs}
+                className={cut ? 'cut' : ''}
+                style={{ left: Math.min(100, (100 * atMs) / length) + '%' }}
+              />
+            ))}
+          </div>
+          <input
+            type="range"
+            aria-label="跳转视频时间"
+            aria-valuetext={stamp(now)}
+            min={0}
+            max={length}
+            step={100}
+            value={Math.min(now, length)}
+            onChange={(e) => {
+              const at = Number(e.currentTarget.value)
+              jump(at / 1000)
+              if (paged && (at < (rows[0]?.atMs ?? 0) || at >= (next ?? Infinity))) page(at)
+            }}
+          />
+        </div>
+      )}
+      {sources.length > 1 && (
+        <div className="movieLanes" role="group" aria-label="筛选时间轴">
+          {(['all', ...sources] as const).map((key) => (
+            <button key={key} aria-pressed={key === lane} onClick={() => filter(key)}>
+              {lanes[key]}
+            </button>
+          ))}
+        </div>
+      )}
+      {notes.length > 0 && <p role="status">{notes.join('　')}</p>}
+      {paged && (
+        <div className="resultPager">
+          <button disabled={previous === null} onClick={() => previous !== null && page(previous)}>
+            上一页
+          </button>
+          <button onClick={() => page(now)}>定位当前</button>
+          <button disabled={next === null} onClick={() => next !== null && page(next)}>
+            下一页
+          </button>
+        </div>
+      )}
+      {!rows.length && !notes.length && <p>{lane === 'text' ? '未识别到文字' : '暂无时间点'}</p>}
+      <div className="moviePoints">
+        {rows.map(({ atMs, cut, hit, labels }, i) => {
+          const preview = hit?.preview ?? cut?.preview
+          return (
+            <button
+              className="resultTime"
+              key={atMs}
+              aria-current={now >= atMs && now < (rows[i + 1]?.atMs ?? next ?? Infinity)}
+              onClick={() => jump(atMs / 1000)}
+            >
+              {preview && (
+                <img
+                  key={preview}
+                  src={preview}
+                  alt=""
+                  loading="lazy"
+                  onError={(e) => {
+                    e.currentTarget.hidden = true
+                  }}
+                />
+              )}
+              <span>
+                <span className="pointLabel">
+                  <time>
+                    {stamp(atMs, true)}
+                    {cut?.endMs != null && ' – ' + stamp(cut.endMs, true)}
+                  </time>
+                  {cut ? '镜头' : hit ? '文字' : '画面'}
+                </span>
+                {hit && (
+                  <span className="pointText">
+                    {hit.text}
+                    {hit.lastMs > atMs && <small>文字持续至 {stamp(hit.lastMs, true)}</small>}
+                    {hit.confidence < 0.85 && <small>建议核对原画面</small>}
+                  </span>
+                )}
+                {labels &&
+                  (labels.length ? (
+                    <span className="resultTags" aria-label="候选标签">
+                      {labels.map((tag) => (
+                        <span key={tag}>{tag}</span>
+                      ))}
+                    </span>
+                  ) : (
+                    <small>暂无可靠匹配</small>
+                  ))}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+    </section>
   )
 }

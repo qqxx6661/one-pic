@@ -289,6 +289,31 @@ def check(root):
         hits = json.loads(request(search, cookie=session, data={"query": "海边"})[1])["hits"]
         assert {(photo["id"], 0), (clip["id"], 8000)} <= {(h["mediaId"], h["atMs"]) for h in hits}, hits
         request(hits[0]["preview"], cookie=session)
+        # Exercise actual scene detection in both resource profiles, without the AI service.
+        inference = "/api/v1/inference"
+        details = "/api/v1/media/insights"
+        scene_batch = "/api/v1/scenes/batch"
+        selected_clip = {"id": clip["id"], "version": clip["version"], "timelineAt": 0}
+        request(scene_batch, 401, data={"action": "start", "scope": "all"})
+        request(details, 400, cookie=cookie, data=dict(selected_clip, timelineAt=-1))
+        request(inference, cookie=cookie, data={"target": "scenes", "action": "install"})
+        started = time.monotonic()
+        admitted = json.loads(request(scene_batch, cookie=cookie, data={"action": "start", "scope": "all"})[1])
+        assert admitted["added"] == 2, admitted
+        while True:
+            timeline = json.loads(request(details, cookie=cookie, data=selected_clip)[1])
+            index = timeline["scenes"]
+            if index["state"] == "complete":
+                break
+            assert index["state"] != "failed" and time.monotonic() - started < 120, index
+            time.sleep(.5)
+        assert [row["atMs"] for row in index["entries"]] == [0, 4000, 8000, 12000]
+        assert index["entries"][-1]["endMs"] == 16000
+        shot = index["entries"][2]["preview"]
+        request(shot, 401)
+        request(shot.replace("/8000.jpg", "/8010.jpg"), 404, cookie=cookie)
+        assert request(shot, cookie=cookie)[1].startswith(bytes.fromhex("ffd8"))
+        assert any(hit["atMs"] == 8000 for hit in timeline["text"]["entries"])
         peak = memory()
         memory_limit = inside("cat", "/sys/fs/cgroup/memory.max")
         cpu = inside("cat", "/sys/fs/cgroup/cpu.max")
@@ -326,6 +351,9 @@ def check(root):
         _, _, _, stats = catalog(True)
         assert stats["reused"] == COUNT + 2 and stats["live"] == 1
         assert len(json.loads(request(ocr, cookie=cookie)[1])["jobs"]) == 2
+        assert json.loads(request(details, cookie=cookie, data=selected_clip)[1])["scenes"] == index
+        request(inference, cookie=cookie, data={"target": "scenes", "action": "uninstall"})
+        request(shot, 404, cookie=cookie)
         assert not configure("uninstall")["engine"]
         request(hits[0]["preview"], 404, cookie=cookie)
         request(search, 404, cookie=cookie, data={"query": "海边"})

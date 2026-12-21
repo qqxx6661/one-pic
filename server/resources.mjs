@@ -245,7 +245,9 @@ export function resourceReport(database, sample = loadSampler(), ai) {
       busyMs: local.busyMs + (meter.busyMs ?? 0),
       cpuMs: local.cpuMs === null && !meter.startedAt ? null : (local.cpuMs ?? 0) + (meter.cpuMs ?? 0),
       tempBytes:
-        ai && !remote && kind !== 'previews' && kind !== 'duplicates' ? null : (meter.tempBytes ?? 0),
+        ai && !remote && kind !== 'previews' && kind !== 'duplicates' && kind !== 'scenes'
+          ? null
+          : (meter.tempBytes ?? 0),
       tempFiles: meter.tempFiles ?? 0,
       localRss: local.rss,
       modelCalls: meter.calls,
@@ -267,6 +269,7 @@ export function resourceReport(database, sample = loadSampler(), ai) {
         workers.vision = combine('vision', remote?.vision)
         workers.video = combine('video', remote?.video)
       }
+      if (workersStarted('scenes')) workers.scenes = combine('scenes')
       if (workersStarted('duplicates')) workers.duplicates = combine('duplicates')
       const databaseBytes = persistent ? size(database) : null
       const journalBytes = persistent

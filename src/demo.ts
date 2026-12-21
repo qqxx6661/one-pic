@@ -12,6 +12,9 @@ type State = 'complete' | 'queued' | 'paused' | 'failed'
 type Job = { state: State; cause?: string; priority?: number; enhanced?: boolean }
 type Queue = { installed: boolean; suspended: boolean; jobs: Map<string, Job> }
 type Command = {
+  timelineAt?: number
+  lane?: 'all' | 'text' | 'vision' | 'scenes'
+  hideText?: boolean
   kind?: Rule['kind'] | 'exact' | 'similar'
   scope?: Rule['scope']
   id?: string | number
@@ -36,6 +39,7 @@ type Account = {
   disabled: boolean
   grants: { mount: string; relative: string; token: string }[]
 }
+const sceneImage = (id: string, sec: number) => './thumbs/' + id + '-' + sec + '.webp'
 const MiB = 1024 ** 2
 const choice = (mount: string, relative = '') => ({ relative, token: mount + '-' + relative })
 const mountOf = (id: string) => (id.includes('-') ? '2' : Number(id.slice(1)) < 9 ? '0' : '1')
@@ -156,7 +160,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
 
   const policy: QueuePolicy = {
     automatic: true,
-    order: ['onepic.ocr', 'onepic.vision', 'onepic.video', 'onepic.duplicates'],
+    order: ['onepic.ocr', 'onepic.vision', 'onepic.video', 'onepic.duplicates', 'onepic.scenes'],
   }
   const queue = (): Queue => ({ installed: true, suspended: false, jobs: new Map() })
   const queues: Record<Plugin, Queue> = {
@@ -164,11 +168,12 @@ export function createDemo(samples: Media[], clock = Date.now) {
     'onepic.vision': queue(),
     'onepic.video': queue(),
     'onepic.duplicates': queue(),
+    'onepic.scenes': queue(),
   }
   const text = queues['onepic.ocr']
   const video = queues['onepic.video']
   const eligible = (plugin: Plugin, m: Media) =>
-    plugin === 'onepic.ocr' || m.video === (plugin === 'onepic.video')
+    plugin === 'onepic.ocr' || m.video === (plugin === 'onepic.video' || plugin === 'onepic.scenes')
   const utilities = { trends: true, thumbnails: true }
   let mode: Report['workload']['mode'] = 'auto',
     enhanced = false,
@@ -332,6 +337,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
       enhanced,
       video: status('onepic.video'),
       duplicates: status('onepic.duplicates'),
+      scenes: status('onepic.scenes'),
     }
   }
   function batch(p: Plugin, d: Command) {
@@ -342,7 +348,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
           ? d.kind === 'photo' || d.kind === 'video'
             ? d.kind
             : 'all'
-          : p === 'onepic.video'
+          : p === 'onepic.video' || p === 'onepic.scenes'
             ? 'video'
             : 'photo'
     const selected = items().filter(
@@ -365,7 +371,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
         videos: missing.filter((m) => m.video).length,
         estimateBytes:
           missing.filter((m) => !m.video).length *
-          (p === 'onepic.duplicates' ? 388 : p === 'onepic.ocr' ? 24576 : 3072),
+          (p === 'onepic.scenes' ? 32 : p === 'onepic.duplicates' ? 388 : p === 'onepic.ocr' ? 24576 : 3072),
       }
     if (d.action === 'clear' || d.action === 'rebuild') for (const m of selected) q.jobs.delete(m.id)
     const adding = d.action === 'clear' ? [] : d.action === 'rebuild' ? selected : missing
@@ -465,7 +471,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
         modelFailures: 0,
       }
     }
-    const { video: videoVision, duplicates, ...vision } = inference(),
+    const { video: videoVision, duplicates, scenes, ...vision } = inference(),
       recognized = status('onepic.ocr').counts.complete
     return {
       startedAt,
@@ -511,22 +517,25 @@ export function createDemo(samples: Media[], clock = Date.now) {
       vision,
       videoVision,
       duplicates,
+      scenes,
       pluginBytes: {
         ocr: recognized * 19400,
         vision: vision.counts.complete * 3072,
         video: videoVision.counts.complete * 12288,
         duplicates: duplicates.counts.complete * 388,
+        scenes: scenes.counts.complete * 32,
       },
       workers: {
         ocr: worker('onepic.ocr', recognized, 83),
         vision: worker('onepic.vision', vision.counts.complete, 322),
         video: worker('onepic.video', videoVision.counts.complete, 351),
         duplicates: worker('onepic.duplicates', duplicates.counts.complete, 28),
+        scenes: worker('onepic.scenes', scenes.counts.complete, 48),
         previews: worker('previews', cached, 50),
       },
     }
   }
-  function insights(id: string): Insights {
+  function insights(id: string, d: Command): Insights {
     const visible = items()
     const item = visible.find((m) => m.id === id)
     if (!item) throw 404
@@ -536,7 +545,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
     }
     const result: Insights = {}
     const capture = measured[id]
-    if (text.installed) {
+    if (text.installed && !d.hideText) {
       result.text = {
         state: state(text),
         next: null,
@@ -548,7 +557,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
                 stepMs: 2000,
                 text,
                 confidence,
-                preview: item.scenes?.find((s) => s.at === at)?.image,
+                preview: item.video && item.scenes?.some((s) => s.at === at) ? sceneImage(id, at) : undefined,
               }))
             : [],
       }
@@ -565,6 +574,30 @@ export function createDemo(samples: Media[], clock = Date.now) {
                 labels,
               }))
             : [],
+      }
+    }
+    const scenes = queues['onepic.scenes']
+    if (item.video && scenes.installed) {
+      const complete = state(scenes) === 'complete'
+      result.scenes = {
+        state: state(scenes),
+        next: null,
+        durationMs: 16000,
+        coveredMs: complete ? 16000 : 0,
+        entries: complete
+          ? (item.scenes ?? []).map((s, i) => ({
+              atMs: s.at * 1000,
+              endMs: (item.scenes?.[i + 1]?.at ?? 16) * 1000,
+              preview: utilities.thumbnails && !paused ? sceneImage(id, s.at) : undefined,
+            }))
+          : [],
+      }
+    }
+    if (item.video && d.timelineAt !== undefined) {
+      result.timeline = { previous: null, next: null }
+      for (const key of ['text', 'scenes', 'vision'] as const) {
+        const part = result[key]
+        if (part && d.lane && d.lane !== 'all' && d.lane !== key) part.entries = []
       }
     }
     const compare = queues['onepic.duplicates']
@@ -586,7 +619,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
   }
   function run(path: string, d: Command = {}, method = 'GET') {
     tick()
-    if (path === 'media/insights') return insights(String(d.id))
+    if (path === 'media/insights') return insights(String(d.id), d)
     if (path === 'resources') {
       if (d.mode) {
         mode = d.mode
@@ -629,12 +662,15 @@ export function createDemo(samples: Media[], clock = Date.now) {
     if (path === 'tasks/failures') return failures(d)
     if (path === 'duplicates/groups') return groups(String(d.kind), d.page, d.anchor)
     const p =
-      d.target === 'duplicates'
-        ? 'onepic.duplicates'
-        : d.target === 'video'
-          ? 'onepic.video'
-          : 'onepic.vision'
+      d.target === 'scenes'
+        ? 'onepic.scenes'
+        : d.target === 'duplicates'
+          ? 'onepic.duplicates'
+          : d.target === 'video'
+            ? 'onepic.video'
+            : 'onepic.vision'
     if (path === 'ocr/batch') return batch('onepic.ocr', d)
+    if (path === 'scenes/batch') return batch('onepic.scenes', d)
     if (path === 'duplicates/batch') return batch('onepic.duplicates', d)
     if (path === 'vision/batch') return batch(p, d)
     if (path === 'ocr/status') return ocr()

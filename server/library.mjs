@@ -1,6 +1,7 @@
 import { accounts } from './accounts.mjs'
 import { builtin } from './utilities.mjs'
 import { maintenance, spaceGuard } from './maintenance.mjs'
+import { createScenes } from './scenes.mjs'
 import { createInsights } from './insights.mjs'
 import { createDuplicates } from './duplicates.mjs'
 import { createVision } from './vision.mjs'
@@ -276,6 +277,7 @@ export async function library(
       if (automatic) ocr.onScan()
       vision.onScan(automatic)
       duplicates.onScan(automatic)
+      scenes.onScan(automatic)
       db.exec('DELETE FROM staging; COMMIT')
       lastScan = stats
     } catch (error) {
@@ -292,6 +294,7 @@ export async function library(
     ocr.reconcile()
     vision.reconcile(true)
     duplicates.reconcile(true)
+    scenes.reconcile(true)
     ready = true
   }
 
@@ -398,6 +401,7 @@ export async function library(
       "INSERT INTO plugin_usage SELECT 'ocr',coalesce(sum(octet_length(text)+length(preview)),0) FROM ocr_hits",
     )
   const duplicates = createDuplicates(db, openMedia, registry, mounts, workload)
+  const scenes = createScenes(db, openMedia, registry, mounts, workload)
   const insights = createInsights(db, ocr)
   const usage = db.prepare('SELECT * FROM plugin_usage')
   // Serialize scans and filesystem mutations to prevent stale scan commits.
@@ -451,6 +455,8 @@ export async function library(
     ocr,
     vision,
     duplicates,
+    scenes,
+    sceneBatch: (data) => exclusive(() => scenes.batch(data)),
     async insights(data, scope) {
       const { id, version } = data
       if (scope && !scope.allows(id)) return null
@@ -460,7 +466,7 @@ export async function library(
       if (file.paired || get.get(id)?.parent || (scope && !scope.unchanged())) return null
       const item = this.describe(id, scope)
       if (!item || item.version !== version) return null
-      return insights(item, data, scope, this.describe)
+      return insights(item, data, scope, this.describe, previews?.installed && previews.mode !== 'paused')
     },
     duplicateBatch: (data) => exclusive(() => duplicates.batch(data)),
     duplicateGroups(data) {
@@ -565,6 +571,7 @@ export async function library(
           ocr.reconcile()
           vision.reconcile()
           duplicates.reconcile()
+          scenes.reconcile()
         }
       }),
     close() {
@@ -574,6 +581,7 @@ export async function library(
       ocr.close()
       vision.close()
       duplicates.close()
+      scenes.close()
       registry.close()
       workload.close()
       if (scanning) void tail.then(() => db.close())

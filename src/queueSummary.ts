@@ -4,7 +4,7 @@ import type { Inference, VisionControl } from './Inference'
 type TextStatus = NonNullable<Ocr['status']>
 type IndexStatus = NonNullable<VisionControl['status']>
 type Tone = 'warn' | 'busy' | 'good' | 'quiet'
-const plugins = ['onepic.ocr', 'onepic.vision', 'onepic.video', 'onepic.duplicates'] as const
+const plugins = ['onepic.ocr', 'onepic.vision', 'onepic.video', 'onepic.duplicates', 'onepic.scenes'] as const
 export type Plugin = (typeof plugins)[number]
 export type Pace = { hourly: number; seconds: number; samples: number }
 export function remaining(seconds: number) {
@@ -48,17 +48,27 @@ export function queueRows(ocr: Ocr, ai: Inference, photos: number, videos: numbe
   const policy = ocr.status?.policy
   return (policy?.order ?? plugins).flatMap((plugin) => {
     const index =
-      plugin === 'onepic.duplicates'
-        ? ai.duplicates
-        : plugin === 'onepic.video'
-          ? ai.clips
-          : plugin === 'onepic.vision'
-            ? ai
-            : undefined
+      plugin === 'onepic.scenes'
+        ? ai.scenes
+        : plugin === 'onepic.duplicates'
+          ? ai.duplicates
+          : plugin === 'onepic.video'
+            ? ai.clips
+            : plugin === 'onepic.vision'
+              ? ai
+              : undefined
     if (plugin !== 'onepic.ocr' && !index) return []
     const info = index ? index.status : ocr.status
     if (!info || !(index ? index.status?.installed : ocr.status?.engine)) return []
-    const key = index?.duplicate ? 'duplicates' : index ? (index.video ? 'video' : 'photo') : 'text'
+    const key = index?.scene
+      ? 'scenes'
+      : index?.duplicate
+        ? 'duplicates'
+        : index
+          ? index.video
+            ? 'video'
+            : 'photo'
+          : 'text'
     const eligible = index ? (index.video ? videos : photos) : videos + (ocr.status?.photos ? photos : 0)
     return [
       {

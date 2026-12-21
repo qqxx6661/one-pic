@@ -247,12 +247,14 @@ export async function createApp({
           pluginBytes: catalog.pluginBytes(),
           vision: ai ? catalog.vision.status() : undefined,
           duplicates: catalog.duplicates.status(),
+          scenes: catalog.scenes.status(),
           videoVision: ai ? catalog.vision.video.status() : undefined,
         })
       }
       if (
         path === '/api/v1/duplicates/groups' ||
         path === '/api/v1/duplicates/batch' ||
+        path === '/api/v1/scenes/batch' ||
         path === '/api/v1/inference' ||
         path === '/api/v1/search/vision' ||
         path === '/api/v1/vision/batch'
@@ -265,6 +267,7 @@ export async function createApp({
           ...vision.status(),
           video: vision.video.status(),
           duplicates: catalog.duplicates.status(),
+          scenes: catalog.scenes.status(),
         })
         if (read && path === '/api/v1/inference') {
           const info = await state()
@@ -282,21 +285,28 @@ export async function createApp({
         if (req.headers['content-type'] !== 'application/json') return send(415)
         const { data, error } = await readJson(req, 32 * 1024)
         if (error || !data || typeof data !== 'object') return send(error || 400)
-        if (data.target !== undefined && !['photo', 'video', 'duplicates'].includes(data.target))
+        if (data.target !== undefined && !['photo', 'video', 'duplicates', 'scenes'].includes(data.target))
           return send(400)
         await catalog.prepare(true)
         if (!valid()) return send(401)
         try {
           if (path === '/api/v1/duplicates/groups') return json(catalog.duplicateGroups(data))
           if (path === '/api/v1/duplicates/batch') return json(await catalog.duplicateBatch(data))
-          if (path === '/api/v1/inference' && data.target === 'duplicates') {
+          if (path === '/api/v1/scenes/batch') return json(await catalog.sceneBatch(data))
+          const local =
+            data.target === 'scenes'
+              ? catalog.scenes
+              : data.target === 'duplicates'
+                ? catalog.duplicates
+                : null
+          if (path === '/api/v1/inference' && local) {
             if (data.discard !== undefined && typeof data.discard !== 'boolean') return send(400)
             if (data.discard && (data.action !== 'uninstall' || data.confirm !== 'discard')) return send(400)
-            if (!catalog.duplicates.configure(data.action, data.discard)) return send(400)
+            if (!local.configure(data.action, data.discard)) return send(400)
             return json(await state())
           }
           if (!ai) return send(409)
-          if (data.target === 'duplicates') return send(400)
+          if (local) return send(400)
           if (path === '/api/v1/search/vision') {
             const stop = new AbortController()
             res.once('close', () => stop.abort())
@@ -355,7 +365,11 @@ export async function createApp({
         if (error) return send(error)
         if (
           ![data?.id, data?.version].every((s) => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s)) ||
-          ![data.textAfter, data.frameAfter, data.offset].every(
+          (data.timelineAt !== undefined &&
+            (!Number.isSafeInteger(data.timelineAt) || data.timelineAt < 0 || data.timelineAt > 86400000)) ||
+          (data.lane !== undefined && !['all', 'scenes', 'text', 'vision'].includes(data.lane)) ||
+          (data.hideText !== undefined && typeof data.hideText !== 'boolean') ||
+          ![data.textAfter, data.frameAfter, data.sceneAfter, data.offset].every(
             (n) => n === undefined || (Number.isSafeInteger(n) && n >= 0),
           )
         )
@@ -398,11 +412,20 @@ export async function createApp({
       if (previews && matchFrame) {
         if (req.method !== 'GET') return send(405)
         const [, id, version, ms] = matchFrame
-        const active = () => permitted(id) && catalog.vision.hasFrame(id, version, Number(ms))
+        const scene = () =>
+          previews.installed && previews.mode !== 'paused' && catalog.scenes.hasFrame(id, version, Number(ms))
+        const active = () => permitted(id) && (catalog.vision.hasFrame(id, version, Number(ms)) || scene())
         if (!active()) return send(404)
         const controller = new AbortController()
         res.once('close', () => controller.abort())
-        const frame = await previews.read(id, version, controller.signal, 'videoVision', false, Number(ms))
+        const frame = await previews.read(
+          id,
+          version,
+          controller.signal,
+          scene() ? 'scene' : 'videoVision',
+          false,
+          Number(ms),
+        )
         if (res.destroyed) return
         if (!valid()) return send(401)
         if (!active()) return send(404)

@@ -113,13 +113,18 @@ test('showcase search preserves missing labels, OCR timing and independent frame
 
 test('plugin queues and resource reports agree after uninstalling and restoring a paused video plugin', () => {
   const { run } = createDemo(samples, () => 60000)
-  const order = ['onepic.video', 'onepic.ocr', 'onepic.vision', 'onepic.duplicates']
+  const order = ['onepic.video', 'onepic.ocr', 'onepic.vision', 'onepic.duplicates', 'onepic.scenes']
   run('priority', { action: 'order', order })
   const rows = () => {
-    const { video, duplicates, ...status } = run('inference')
+    const { video, duplicates, scenes, ...status } = run('inference')
     return queueRows(
       { status: run('ocr/status') },
-      { status, clips: { status: video, video: true }, duplicates: { status: duplicates, duplicate: true } },
+      {
+        status,
+        clips: { status: video, video: true },
+        duplicates: { status: duplicates, duplicate: true },
+        scenes: { status: scenes, video: true, scene: true },
+      },
       18,
       4,
     )
@@ -147,4 +152,18 @@ test('plugin queues and resource reports agree after uninstalling and restoring 
   run('inference', { target: 'video', action: 'resume' })
   assert.equal(run('resources').videoVision.suspended, false)
   assert.notEqual(rows()[0].status, '手动暂停')
+})
+
+test('public video timeline filters measured results and still works without the scene plugin', () => {
+  const { run } = createDemo(samples)
+  const timeline = (lane = 'all') => run('media/insights', { id: 's2', lane, timelineAt: 0 })
+  assert.equal(timeline().scenes.entries.length, 4)
+  assert.equal(timeline().scenes.entries[2].preview, './thumbs/s2-8.webp')
+  assert.equal(timeline('vision').scenes.entries.length, 0)
+  assert.equal(timeline('scenes').text.entries.length, 0)
+  assert.equal(run('scenes/batch', { action: 'plan' }).total, 4)
+  run('inference', { target: 'scenes', action: 'uninstall' })
+  assert.equal(timeline().scenes, undefined)
+  assert.match(timeline().text.entries.find((e) => e.atMs === 8000).text, /江之电/)
+  assert.equal(timeline().vision.entries.length, 4)
 })

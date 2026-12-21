@@ -252,6 +252,7 @@ const panelLinks: Record<TaskPanel, string> = {
   photo: '#photo-index',
   video: '#video-index',
   duplicates: '#duplicates',
+  scenes: '#scenes',
 }
 function demoPanel(): TaskPanel | undefined {
   if (!showcase) return

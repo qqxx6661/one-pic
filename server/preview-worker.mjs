@@ -16,11 +16,11 @@ const formats = {
 export async function renderFrame({ handle, size, type, paired }, signal, kind, atMs = 0) {
   const enhanced = kind === 'enhanced'
   const text = kind === 'text' || enhanced
-  const edge = enhanced ? 2240 : text ? 1120 : 480
+  const edge = enhanced ? 2240 : text ? 1120 : kind === 'scene' ? 192 : 480
   const heif = type === 'image/heic' || type === 'image/heif'
   const motion = kind === 'motion'
   const video = type.startsWith('video/')
-  const semantic = kind === 'vision' || kind === 'videoVision'
+  const semantic = kind === 'vision' || kind === 'videoVision' || kind === 'scene'
   if (signal.aborted || !size || (!heif && !formats[type]) || (motion && !(paired && video))) return null
   if (heif) {
     // libvips auto-detects loaders. Refuse disguised files before invoking it.
@@ -145,6 +145,7 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
         '-f',
         formats[type],
         ...(video && !motion && !text && !semantic && kind !== 'sample' ? ['-skip_frame', 'nokey'] : []),
+        ...(kind === 'scene' ? ['-skip_frame', 'noref'] : []),
         ...(atMs ? ['-ss', String(atMs / 1000)] : []),
         // Slow read-ahead for long clips while the decoder produces its first frame.
         ...(video && !motion && !text && !semantic && size > 8 * 1024 * 1024
@@ -165,7 +166,7 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
       '-c',
       'ulimit -s 1024 && ulimit -d "$1" && shift && exec nice -n 15 "$@"',
       'onepic-preview',
-      enhanced ? '147456' : '98304',
+      enhanced ? '147456' : kind === 'scene' ? '131072' : '98304',
       ...command,
     ],
     {
@@ -177,13 +178,15 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
     child,
     fingerprint
       ? 'duplicates'
-      : kind === 'videoVision'
-        ? 'video'
-        : semantic
-          ? 'vision'
-          : text || kind === 'sample'
-            ? 'ocr'
-            : 'previews',
+      : kind === 'scene'
+        ? 'scenes'
+        : kind === 'videoVision'
+          ? 'video'
+          : semantic
+            ? 'vision'
+            : text || kind === 'sample'
+              ? 'ocr'
+              : 'previews',
   )
   const stop = () => child.kill('SIGKILL')
   signal.addEventListener('abort', stop, { once: true })

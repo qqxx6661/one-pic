@@ -14,7 +14,7 @@ const capabilities = [
     key: 'scenes',
     title: '视频分段',
     icon: Film,
-    description: '计划用 CPU 检测镜头变化，按场景提取代表画面，支持按时间跳转。',
+    description: '按镜头变化提取代表画面，支持按时间跳转。',
     color: 'violet',
   },
   {
@@ -233,8 +233,9 @@ function OfflinePlugins({ ai, queues, monitor, tab, choose, show, toggle, childr
   const ocrOn = !!ocr.status?.engine
   const visionOn = ai.status?.installed
   const videoOn = ai.clips.status?.installed
+  const sceneOn = ai.scenes.status?.installed
   const duplicateOn = ai.duplicates.status?.installed
-  const total = [state?.thumbnails, state?.trends, ocrOn, visionOn, videoOn, duplicateOn].filter(
+  const total = [state?.thumbnails, state?.trends, ocrOn, visionOn, videoOn, sceneOn, duplicateOn].filter(
     (v) => v !== undefined,
   )
   const count = total.filter(Boolean).length
@@ -297,7 +298,7 @@ function OfflinePlugins({ ai, queues, monitor, tab, choose, show, toggle, childr
       </Disclosure>
     )
   }
-  const planned = capabilities.filter((c) => !['ocr', 'vision'].includes(c.key))
+  const planned = capabilities.filter((c) => c.key === 'summary')
   return (
     <section className="tool pluginPage">
       <div className="heading">
@@ -347,6 +348,12 @@ function OfflinePlugins({ ai, queues, monitor, tab, choose, show, toggle, childr
               {!ocrOn && textPlugin()}
               {visionOn === false && <VisionPlugin ai={ai} changed={changed('photo')} />}
               {videoOn === false && <VisionPlugin ai={ai.clips} changed={changed('video')} />}
+              {sceneOn === false && (
+                <>
+                  <h2>视频</h2>
+                  <VisionPlugin ai={ai.scenes} changed={changed('scenes')} />
+                </>
+              )}
               {duplicateOn === false && (
                 <>
                   <h2>照片整理</h2>

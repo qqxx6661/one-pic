@@ -109,7 +109,7 @@ export function createWorkload(
   // One CPU model fits in the companion. Keep it resident for a small batch,
   // but yield to lookups immediately and to the other queue after a bounded turn.
   const grouped = (kind) => kind === 'enhanced' || kind === 'vision'
-  const localTask = (kind) => kind === 'ocr' || kind === 'duplicates'
+  const localTask = (kind) => kind === 'ocr' || kind === 'duplicates' || kind === 'scenes'
   const usesModel = (kind) => grouped(kind) || kind === 'query'
   let preferredRun = 0
   let modelBusy = false,

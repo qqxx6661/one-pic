@@ -2,7 +2,17 @@ import { operation } from './operations'
 import { useState, type ReactNode } from 'react'
 import { Comparisons, FailureList } from './QueueDetails'
 import { type Media } from './library'
-import { Copy, ArrowUp, ArrowDown, ArrowUpDown, Film, Images, Play, ScanText } from 'lucide-react'
+import {
+  Copy,
+  ArrowUp,
+  ArrowDown,
+  ArrowUpDown,
+  Film,
+  Images,
+  Play,
+  ScanText,
+  Clapperboard,
+} from 'lucide-react'
 import { Batch } from './Batch'
 import { Disclosure } from './Disclosure'
 import type { useFolders } from './Folders'
@@ -11,7 +21,7 @@ import type { Ocr } from './Ocr'
 import { Priorities } from './Queue'
 import { remaining, queueRows, type QueueRow, type Plugin } from './queueSummary'
 
-export type TaskPanel = 'text' | 'photo' | 'video' | 'duplicates'
+export type TaskPanel = 'text' | 'photo' | 'video' | 'duplicates' | 'scenes'
 export type QueueOptions = {
   open: (item: Media, items: Media[]) => void
   photos: number
@@ -47,7 +57,7 @@ export function TaskCenter({
 }: Props) {
   const [resuming, busy] = useState(false)
   const [resumeError, report] = useState('')
-  const indexes = [ai, ai.clips, ai.duplicates].filter((control) => control.status?.installed)
+  const indexes = [ai, ai.clips, ai.duplicates, ai.scenes].filter((control) => control.status?.installed)
   const text = !!ocr.status?.engine
   const paused = indexes.filter((control) => control.status?.configured && control.status.suspended)
   const resumeText = text && ocr.status?.suspended
@@ -154,7 +164,17 @@ export function TaskCenter({
       <Disclosure
         key={key}
         title={title}
-        icon={index?.duplicate ? Copy : index ? (index.video ? Film : Images) : ScanText}
+        icon={
+          index?.scene
+            ? Clapperboard
+            : index?.duplicate
+              ? Copy
+              : index
+                ? index.video
+                  ? Film
+                  : Images
+                : ScanText
+        }
         color={index ? 'blue' : 'green'}
         status={status}
         tone={tone}
@@ -209,6 +229,20 @@ export function TaskCenter({
         )}
         {index && !index.status?.configured ? (
           <p>请在部署时启用本地推理容器，原有索引和队列已保留。</p>
+        ) : index?.scene ? (
+          <div className="indexTasks">
+            <p>
+              每 8 秒保存一次分段进度。处理后，在视频详情的「时间轴」查看各镜头。
+              {current?.durationMs
+                ? ' 当前视频已检测 ' +
+                  Math.round((current.coveredMs ?? 0) / 1000) +
+                  ' / ' +
+                  Math.ceil(current.durationMs / 1000) +
+                  ' 秒'
+                : ''}
+            </p>
+            <Batch ocr={ocr} store={store} vision={index} />
+          </div>
         ) : index?.duplicate ? (
           <div className="indexTasks">
             <Comparisons

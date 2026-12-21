@@ -110,7 +110,13 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
   }
   async function manage(action: Manage['action']) {
     if (!plan || pending || upgrade) return
-    const label = vision?.duplicate ? '照片指纹' : vision ? '画面索引' : '文字索引及命中小图'
+    const label = vision?.scene
+      ? '视频分段时间点'
+      : vision?.duplicate
+        ? '照片指纹'
+        : vision
+          ? '画面索引'
+          : '文字索引及命中小图'
     const range = name(scope) + ' · ' + (vision ? kinds[mediaKind] : kinds[kind])
     const rebuild = action === 'rebuild'
     if (
@@ -154,13 +160,15 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
     <div className="batch">
       <div className="batchFields">
         <label>
-          {vision?.duplicate
-            ? '查重范围'
-            : vision
-              ? vision.video
-                ? '视频索引范围'
-                : '照片索引范围'
-              : '识别范围'}
+          {vision?.scene
+            ? '视频分段范围'
+            : vision?.duplicate
+              ? '查重范围'
+              : vision
+                ? vision.video
+                  ? '视频索引范围'
+                  : '照片索引范围'
+                : '识别范围'}
           <select
             disabled={pending}
             value={folder?.token ?? ''}
@@ -253,7 +261,9 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
       {plan && plan.count > 0 && (
         <small className="estimate">
           {vision ? (
-            vision.video ? (
+            vision.scene ? (
+              '本机 CPU 分段，只保存时间点，不生成视频副本。'
+            ) : vision.video ? (
               '每 5 秒采样一次，每分钟视频约增加 36 KiB 索引。'
             ) : (
               (vision.duplicate ? '照片指纹预计最多增加 ' : '画面索引预计增加 ') +

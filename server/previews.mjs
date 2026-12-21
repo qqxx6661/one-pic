@@ -82,7 +82,7 @@ export function createPreviews(
   // A cache hit still needs the current mount, path, inode and version.
   const source = (id, version) => open(id, version).catch(() => null)
   function accepts(file, kind) {
-    if (kind === 'videoVision') return !file.paired && file.type.startsWith('video/')
+    if (kind === 'videoVision' || kind === 'scene') return !file.paired && file.type.startsWith('video/')
     if (kind === 'motion') return file.paired && file.type.startsWith('video/')
     if (kind === 'display') return file.type === 'image/heic' || file.type === 'image/heif'
     return kind === 'thumb'

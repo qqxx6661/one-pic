@@ -4,12 +4,12 @@ import { useEffect, useState } from 'react'
 import { showcase, type Media } from './library'
 import type { Ocr, Scope, Manage } from './Ocr'
 import type { Pace } from './queueSummary'
-import { Images, Film, Copy } from 'lucide-react'
+import { Images, Film, Copy, Clapperboard } from 'lucide-react'
 
 type IndexStatus = {
   stepMs?: number
   pace?: Pace
-  current?: { done: number; durationMs?: number }
+  current?: { done?: number; durationMs?: number; coveredMs?: number }
   installed: boolean
   suspended: boolean
   waiting?: boolean
@@ -21,6 +21,7 @@ type State = IndexStatus & {
   enhanced: boolean
   video: IndexStatus
   duplicates?: IndexStatus
+  scenes?: IndexStatus
 }
 type Action = 'install' | 'uninstall' | 'pause' | 'resume' | 'retry' | 'enhanced'
 
@@ -54,6 +55,8 @@ export function useInference(enabled: boolean, ocr: Ocr) {
               data.counts.queued ||
               data.video?.counts.running ||
               data.video?.counts.queued ||
+              data.scenes?.counts.queued ||
+              data.scenes?.counts.running ||
               data.duplicates?.counts.queued ||
               data.duplicates?.counts.running
               ? 2500
@@ -80,9 +83,17 @@ export function useInference(enabled: boolean, ocr: Ocr) {
     if (!r.ok) throw Error()
     return r.json()
   }
-  function controls(video: boolean, duplicate = false) {
-    const target = duplicate ? 'duplicates' : video ? 'video' : 'photo'
-    const title = duplicate ? '重复与相似照片' : video ? '视频画面检索' : '照片画面检索'
+  function controls(target: 'scenes' | 'duplicates' | 'video' | 'photo') {
+    const scene = target === 'scenes'
+    const duplicate = target === 'duplicates'
+    const video = scene || target === 'video'
+    const title = scene
+      ? '视频智能分段'
+      : duplicate
+        ? '重复与相似照片'
+        : video
+          ? '视频画面检索'
+          : '照片画面检索'
     async function change(action: Action, value?: boolean, discard = false) {
       if (pending || !enabled) return
       if (
@@ -109,7 +120,13 @@ export function useInference(enabled: boolean, ocr: Ocr) {
         ocr.refresh()
         return true
       } catch {
-        fail(duplicate ? '未能更新查重插件，请稍后重试。' : '未能更新插件，请检查本地推理服务。')
+        fail(
+          scene
+            ? '未能更新视频分段插件，请稍后重试。'
+            : duplicate
+              ? '未能更新查重插件，请稍后重试。'
+              : '未能更新插件，请检查本地推理服务。',
+        )
         return false
       } finally {
         busy(false)
@@ -119,7 +136,11 @@ export function useInference(enabled: boolean, ocr: Ocr) {
       data: { action: 'plan' | 'start'; scope: Scope; priority?: boolean } | (Manage & { scope: Scope }),
       signal?: AbortSignal,
     ) {
-      const result = await post(duplicate ? 'duplicates/batch' : 'vision/batch', { ...data, target }, signal)
+      const result = await post(
+        scene ? 'scenes/batch' : duplicate ? 'duplicates/batch' : 'vision/batch',
+        { ...data, target },
+        signal,
+      )
       if (data.action !== 'plan') {
         refresh((n) => n + 1)
         ocr.refresh()
@@ -127,16 +148,18 @@ export function useInference(enabled: boolean, ocr: Ocr) {
       return result
     }
     return {
-      status: duplicate
-        ? status?.duplicates && { ...status.duplicates, configured: true, online: true, enhanced: false }
-        : video
-          ? status?.video && {
-              ...status.video,
-              configured: status.configured,
-              online: status.online,
-              enhanced: status.enhanced,
-            }
-          : status,
+      status:
+        target === 'scenes' || target === 'duplicates'
+          ? status?.[target] && { ...status[target], configured: true, online: true, enhanced: false }
+          : video
+            ? status?.video && {
+                ...status.video,
+                configured: status.configured,
+                online: status.online,
+                enhanced: status.enhanced,
+              }
+            : status,
+      scene,
       duplicate,
       video,
       title,
@@ -147,9 +170,10 @@ export function useInference(enabled: boolean, ocr: Ocr) {
     }
   }
   return {
-    ...controls(false),
-    clips: controls(true),
-    duplicates: controls(false, true),
+    ...controls('photo'),
+    clips: controls('video'),
+    duplicates: controls('duplicates'),
+    scenes: controls('scenes'),
     refresh: () => refresh((n) => n + 1),
   }
 }
@@ -159,17 +183,24 @@ export type VisionControl = Inference['clips']
 export function VisionPlugin({ ai, changed }: { ai: VisionControl; changed: (installed: boolean) => void }) {
   const s = ai.status
   const [discard, setDiscard] = useState(false)
-  const state = ai.duplicate ? '可安装' : !s?.configured ? '需配置' : !s.online ? '服务离线' : '可安装'
+  const state =
+    ai.duplicate || ai.scene ? '可安装' : !s?.configured ? '需配置' : !s.online ? '服务离线' : '可安装'
   const body = (
     <div className="offlinePlugin">
       <p>
-        {ai.duplicate
-          ? '在本机读取照片，计算文件指纹和画面特征。展开插件即可加入已有照片、查看分组和比较原片。不会自动删除或修改文件。'
-          : ai.video
-            ? '每 5 秒抽取一帧，可从搜索结果跳到最匹配的片段。可能漏掉短暂画面。与照片检索共用本地模型，单独排队，可断点续跑。'
-            : '为照片建立索引，然后到「智能搜索 → 画面」输入“海边的火车”或 “a dog”。'}
+        {ai.scene
+          ? '用本机 CPU 检测镜头变化，在视频详情中按时间浏览和跳转。原视频保持不变。'
+          : ai.duplicate
+            ? '在本机读取照片，计算文件指纹和画面特征。展开插件即可加入已有照片、查看分组和比较原片。不会自动删除或修改文件。'
+            : ai.video
+              ? '每 5 秒抽取一帧，可从搜索结果跳到最匹配的片段。可能漏掉短暂画面。与照片检索共用本地模型，单独排队，可断点续跑。'
+              : '为照片建立索引，然后到「智能搜索 → 画面」输入“海边的火车”或 “a dog”。'}
       </p>
-      {ai.duplicate ? (
+      {ai.scene ? (
+        <p>
+          每秒检查两帧，优先识别明显切换，可能漏掉渐变和短镜头。只保存时间点，预览图按需读取。无需推理容器。
+        </p>
+      ) : ai.duplicate ? (
         <p>无需推理容器。首次比对需要顺序读取原片，可按文件夹分批加入。</p>
       ) : !s ? (
         <p>正在检查本地推理服务…</p>
@@ -216,21 +247,23 @@ export function VisionPlugin({ ai, changed }: { ai: VisionControl; changed: (ins
     return (
       <details className="pluginSettings">
         <summary>
-          插件设置<span>{ai.duplicate ? '本机 CPU' : '本地推理 · CPU'}</span>
+          插件设置<span>{ai.duplicate || ai.scene ? '本机 CPU' : '本地推理 · CPU'}</span>
         </summary>
         {body}
       </details>
     )
   return (
     <Disclosure
-      icon={ai.duplicate ? Copy : ai.video ? Film : Images}
+      icon={ai.scene ? Clapperboard : ai.duplicate ? Copy : ai.video ? Film : Images}
       title={ai.title}
       summary={
-        ai.duplicate
-          ? '按文件内容和画面比对 · 仅在本机处理'
-          : ai.video
-            ? '按描述查找视频片段 · 每 5 秒采样'
-            : '用中英文描述搜索照片'
+        ai.scene
+          ? '按镜头变化定位视频片段 · 本机 CPU'
+          : ai.duplicate
+            ? '按文件内容和画面比对 · 仅在本机处理'
+            : ai.video
+              ? '按描述查找视频片段 · 每 5 秒采样'
+              : '用中英文描述搜索照片'
       }
       status={state}
       tone="quiet"

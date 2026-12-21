@@ -60,6 +60,30 @@ for (const item of samples) {
       if (item.video) continue
     }
     await writeFile(out + '/demo/' + name, bytes)
+    // Extract the actual first frame of each measured shot from the approved clip.
+    if (item.video)
+      for (const { at } of item.scenes) {
+        execFileSync('ffmpeg', [
+          '-v',
+          'error',
+          '-y',
+          '-ss',
+          String(at),
+          '-i',
+          out + '/demo/' + name,
+          '-frames:v',
+          '1',
+          '-threads',
+          '1',
+          '-vf',
+          'scale=192:-2',
+          '-c:v',
+          'libwebp',
+          '-quality',
+          '78',
+          out + '/thumbs/' + item.id + '-' + at + '.webp',
+        ])
+      }
   }
 }
 // Use a captioned frame from the verified clip for photo OCR. The original

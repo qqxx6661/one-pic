@@ -210,13 +210,15 @@ export function Priorities({
                 .filter(Boolean)
                 .join(' / ')
         const control =
-          plugin === 'onepic.duplicates'
-            ? ai.duplicates
-            : plugin === 'onepic.video'
-              ? ai.clips
-              : plugin === 'onepic.vision'
-                ? ai
-                : null
+          plugin === 'onepic.scenes'
+            ? ai.scenes
+            : plugin === 'onepic.duplicates'
+              ? ai.duplicates
+              : plugin === 'onepic.video'
+                ? ai.clips
+                : plugin === 'onepic.vision'
+                  ? ai
+                  : null
         const status = control ? control.status : ocr.status
         const state = status?.suspended
           ? '已暂停'

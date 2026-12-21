@@ -1,3 +1,4 @@
+import { sceneModel } from './scenes.mjs'
 import terms from './vision-terms.json' with { type: 'json' }
 
 // Same text encoder and generic baseline as vision search. Never run inference
@@ -39,6 +40,22 @@ export function createInsights(db, ocr) {
   const photo = db.prepare('SELECT embedding FROM vision_jobs WHERE id=? AND version=? AND model=?')
   const frames = db.prepare(`SELECT atMs,embedding FROM video_vectors JOIN video_jobs USING(id)
   WHERE id=? AND version=? AND model=? AND atMs>? ORDER BY atMs LIMIT 9`)
+  const job = db.prepare('SELECT durationMs,coveredMs FROM scene_jobs WHERE id=? AND version=? AND model=?')
+  const cuts =
+    db.prepare(`SELECT atMs,(SELECT min(atMs) FROM scene_cuts n WHERE n.id=c.id AND n.atMs>c.atMs) AS endMs
+      FROM scene_cuts c WHERE id=? AND atMs>? ORDER BY atMs LIMIT 9`)
+  // Use bounded index seeks on each enabled stream. Merging by timestamp before
+  // pagination avoids dropping simultaneous OCR, cut and frame events.
+  const prior = Object.fromEntries(
+    [
+      ['scenes', 'scene_cuts', 'id'],
+      ['text', 'ocr_hits', 'mediaId'],
+      ['vision', 'video_vectors', 'id'],
+    ].map(([key, table, column]) => [
+      key,
+      db.prepare(`SELECT atMs FROM ${table} WHERE ${column}=? AND atMs<=? ORDER BY atMs DESC LIMIT 9`),
+    ]),
+  )
   const group = db.prepare(
     'SELECT digest,cluster FROM duplicate_jobs JOIN fingerprints USING(digest) WHERE id=? AND version=? AND model=?',
   )
@@ -64,27 +81,79 @@ export function createInsights(db, ocr) {
   function page(rows, map) {
     return { entries: rows.slice(0, 8).map(map), next: rows.length > 8 ? rows[7].atMs : null }
   }
-  return function insights(item, { textAfter = -1, frameAfter = -1, offset = 0 }, scope, describe) {
+  return function insights(item, data, scope, describe, thumbnails) {
     const { id, video, version } = item
+    const {
+      textAfter = -1,
+      frameAfter = -1,
+      sceneAfter = -1,
+      offset = 0,
+      timelineAt,
+      lane = 'all',
+      hideText = false,
+    } = data
     const result = {}
-    if (ocr.enabled && (video || ocr.photos)) {
-      result.text = {
-        state: state('onepic.ocr', id),
-        ...page(hits.all(id, textAfter), (row) => ({
+    const plugin = video ? 'onepic.video' : 'onepic.vision'
+    const streams = {}
+    if (ocr.enabled && (video || ocr.photos) && !hideText) streams.text = 'onepic.ocr'
+    if (installed.get(plugin)?.engine === terms.model) streams.vision = plugin
+    if (video && installed.get('onepic.scenes')?.engine === sceneModel) streams.scenes = 'onepic.scenes'
+    const timeline = video && timelineAt !== undefined
+    const active = (key) => !timeline || lane === 'all' || key === lane
+    const before = timeline
+      ? [
+          ...new Set(
+            Object.keys(streams)
+              .filter(active)
+              .flatMap((key) => prior[key].all(id, timelineAt).map((r) => r.atMs)),
+          ),
+        ].sort((a, b) => b - a)
+      : []
+    const after = timeline ? (before[0] ?? 0) - 1 : null
+    const times = new Set()
+    function stream(key, read, map) {
+      const rows = active(key) ? read() : []
+      if (timeline) for (const row of rows) times.add(row.atMs)
+      result[key] = { state: state(streams[key], id), ...page(rows, map) }
+    }
+    if (streams.text)
+      stream(
+        'text',
+        () => hits.all(id, after ?? textAfter),
+        (row) => ({
           ...row,
           ...(video && { preview: '/api/v1/ocr/' + id + '/' + row.atMs + '.jpg' }),
-        })),
-      }
+        }),
+      )
+    if (streams.vision)
+      stream(
+        'vision',
+        () =>
+          video
+            ? frames.all(id, version, terms.model, after ?? frameAfter)
+            : photo.all(id, version, terms.model).filter((row) => row.embedding),
+        ({ atMs, embedding }) => ({ atMs: atMs ?? 0, labels: labels(embedding) }),
+      )
+    if (streams.scenes) {
+      const progress = job.get(id, version, sceneModel)
+      stream(
+        'scenes',
+        () => (progress ? cuts.all(id, after ?? sceneAfter) : []),
+        ({ atMs, endMs }) => ({
+          atMs,
+          endMs: endMs ?? (progress.coveredMs === progress.durationMs ? progress.durationMs : null),
+          ...(thumbnails && { preview: '/api/v1/video-frame/' + id + '/' + version + '/' + atMs + '.jpg' }),
+        }),
+      )
+      Object.assign(result.scenes, progress)
     }
-    const plugin = video ? 'onepic.video' : 'onepic.vision'
-    if (installed.get(plugin)?.engine === terms.model) {
-      const rows = video
-        ? frames.all(id, version, terms.model, frameAfter)
-        : photo.all(id, version, terms.model).filter((row) => row.embedding)
-      result.vision = {
-        state: state(plugin, id),
-        ...page(rows, ({ atMs, embedding }) => ({ atMs: atMs ?? 0, labels: labels(embedding) })),
+    if (timeline) {
+      const next = [...times].sort((a, b) => a - b)[8] ?? null
+      for (const part of Object.values(result)) {
+        if (next !== null) part.entries = part.entries.filter((row) => row.atMs < next)
+        part.next = null
       }
+      result.timeline = { previous: before.length > 1 ? (before[8] ?? before.at(-1)) : null, next }
     }
     const model = !video && installed.get('onepic.duplicates')?.engine
     if (model) {
