@@ -466,7 +466,20 @@ test('detail pagination is independent for OCR and video frames, with no new mod
     database,
     engine,
     0,
-    { render: async () => ({ jpeg: Buffer.from('tree'), seconds: 45 }) },
+    {
+      // Pin available capacity so a busy CI host cannot throttle nine mock frames
+      // past the worker deadline. Adaptive throttling has its own workload tests.
+      sample: () => ({
+        host: { cores: 4, cpu: 0.1, memory: { total: 8 * 1024 ** 3, used: 4 * 1024 ** 3 } },
+        container: {
+          isolated: true,
+          cores: 2,
+          cpu: 0.1,
+          memory: { total: 768 * 1024 ** 2, used: 80 * 1024 ** 2 },
+        },
+      }),
+      render: async () => ({ jpeg: Buffer.from('tree'), seconds: 45 }),
+    },
     true,
     {
       ...ai,
