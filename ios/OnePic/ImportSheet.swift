@@ -51,9 +51,12 @@ struct ImportSheet:View {
     @Environment(\.dismiss) var dismiss
     @State var library:Library?
     @State var sources:[Source]=[]
-    @State var selected="",space="",album=""
+    @State var selected=""
+    @State var space=""
+    @State var album=""
     @State var assets:PHFetchResult<PHAsset>?
-    @State var note="",progress=""
+    @State var note=""
+    @State var progress=""
     @State var ask=false
     @State var job:Task<Void,Never>?
     @State var stop=false
