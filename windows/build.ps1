@@ -24,5 +24,6 @@ foreach($file in 'LICENSE','ThirdPartyNotices.txt'){
 $nodeVersion=node -v
 curl.exe -fsSL --retry 3 "https://raw.githubusercontent.com/nodejs/node/$nodeVersion/LICENSE" -o "$app/node-LICENSE.txt"
 if($LASTEXITCODE){throw 'Missing Node license'}
+if(!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")){ choco install innosetup --yes --no-progress }
 & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$version" windows/installer.iss
 if($LASTEXITCODE){throw 'Installer failed'}

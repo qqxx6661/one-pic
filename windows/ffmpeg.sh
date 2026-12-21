@@ -9,8 +9,8 @@ cd "$tmp"
 curl -fLsS --retry 3 "https://ffmpeg.org/releases/ffmpeg-$version.tar.xz" -o source.tar.xz
 echo "de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f  source.tar.xz" | shasum -a 256 -c -
 tar xf source.tar.xz
-curl -fsSL --retry 3 https://zlib.net/fossils/zlib-1.3.1.tar.gz -o zlib.tar.gz
-echo "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23  zlib.tar.gz" | sha256sum -c -
+curl -fsSL --retry 3 https://codeload.github.com/madler/zlib/tar.gz/refs/tags/v1.3.1 -o zlib.tar.gz
+echo "17e88863f3600672ab49182f217281b6fc4d3c762bde361935e436a95214d05c  zlib.tar.gz" | sha256sum -c -
 tar xf zlib.tar.gz
 prefix=x86_64-w64-mingw32-
 (cd zlib-1.3.1 && make -s -j4 -f win32/Makefile.gcc PREFIX=$prefix libz.a)
