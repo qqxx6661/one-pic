@@ -1,0 +1,64 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { samples } from '../src/library.ts'
+import { createDemo } from '../src/demo.ts'
+
+test('the public queue retries only failures, respects pause and reverts on reload', () => {
+  let now = 60000
+  const { run } = createDemo(samples, () => now)
+  const status = () => run('ocr/status')
+  const failed = (action = 'list', id) => run('tasks/failures', { plugin: 'onepic.ocr', action, id })
+  const first = failed().items[0]
+  assert.equal(status().counts.failed, 2)
+  assert.equal(failed('retry', first.id).added, 1)
+  assert.equal(failed('retry', first.id).added, 0)
+  assert.equal(failed('retryAll').added, 1)
+  run('plugins/ocr', { suspended: true })
+  const counts = status().counts
+  now += 30000
+  assert.deepEqual(status().counts, counts)
+  const scope = { mount: '1', token: '1-', relative: '' }
+  const priority = run('ocr/batch', { scope, kind: 'all', action: 'start', priority: true })
+  assert.ok(priority.prioritized > 0)
+  assert.equal(status().priority[0].scope.mount, '1')
+  run('plugins/ocr', { suspended: false })
+  now += 10000
+  assert.equal(status().counts.complete, counts.complete + 1)
+  assert.equal(status().priority[0].remaining, priority.prioritized - 1)
+  assert.equal(createDemo(samples).run('ocr/status').counts.failed, 2)
+})
+
+test('public comparison pairs use only bundled images and respect visible folders and plugin state', () => {
+  // Node uses the source image as its poster. Pages creates a dedicated small WebP for each.
+  const assets = samples.map((m) => ({ ...m, poster: './thumbs/' + m.id.slice(1) + '.webp' }))
+  const demo = createDemo(assets)
+  const groups = (kind) => demo.run('duplicates/groups', { kind })
+  const allowed = new Set(assets.flatMap((s) => [s.url, s.poster]))
+  assert.ok(demo.items().every((m) => allowed.has(m.url)))
+  assert.equal(groups('exact').total, 2)
+  assert.equal(groups('similar').total, 2)
+  assert.equal(new Set(groups('exact').items.map((m) => m.url)).size, 1)
+  assert.equal(new Set(groups('similar').items.map((m) => m.url)).size, 2)
+  const { entries, current } = demo.browse('2', '')
+  demo.bind('2', [entries.find((e) => e.relative === '小图')], 'ro')
+  assert.equal(groups('exact').total, 0)
+  demo.bind('2', [current], 'ro')
+  const { queued, running } = demo.run('inference').duplicates.counts
+  assert.equal(queued + running, 2)
+  demo.run('inference', { action: 'uninstall', target: 'duplicates', discard: true })
+  assert.equal(groups('similar').total, 0)
+  assert.equal(createDemo(samples).items().length, 22)
+})
+
+test('public usage report, accounts and plugin settings are isolated per page', () => {
+  const a = createDemo(samples),
+    b = createDemo(samples)
+  a.users({ action: 'create', username: '小林', grants: [] })
+  assert.equal(a.users().length, 3)
+  assert.equal(b.users().length, 2)
+  assert.equal(a.run('resources', { mode: 'eco' }).workload.slots, 1)
+  a.run('utilities', { action: 'uninstall', plugin: 'trends' })
+  assert.equal(a.run('resources').history, undefined)
+  assert.equal(b.run('resources').history.length, 120)
+  assert.throws(() => a.run('unhandled'))
+})

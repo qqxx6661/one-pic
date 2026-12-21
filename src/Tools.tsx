@@ -1,3 +1,4 @@
+import { operation } from './operations'
 import { Disclosure } from './Disclosure'
 import { PreviewSettings } from './Previews'
 import type { TaskPanel } from './TaskCenter'
@@ -164,9 +165,8 @@ function OfflinePlugins(props: OfflineProps) {
   const [problem, fail] = useState('')
   const [clear, setClear] = useState(false)
   useEffect(() => {
-    if (showcase) return
     const ctl = new AbortController()
-    fetch('/api/v1/utilities', { signal: ctl.signal })
+    operation('utilities', { signal: ctl.signal })
       .then(async (r) => {
         if (r.status === 401) return ocr.lock()
         if (!r.ok) throw Error()
@@ -179,7 +179,7 @@ function OfflinePlugins(props: OfflineProps) {
     return () => ctl.abort()
   }, [ocr.lock])
   async function togglePlugin(plugin: keyof Utilities) {
-    if (showcase || busy || !state) return
+    if (busy || !state) return
     const removing = state[plugin]
     const discard = plugin === 'thumbnails' && removing && clear
     if (
@@ -196,7 +196,7 @@ function OfflinePlugins(props: OfflineProps) {
     fail('')
     const action = removing ? 'uninstall' : 'install'
     try {
-      const r = await fetch('/api/v1/utilities', {
+      const r = await operation('utilities', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, plugin, confirm: action, discard, confirmDiscard: discard }),
@@ -307,7 +307,9 @@ function OfflinePlugins(props: OfflineProps) {
       <p className="intro">
         {tab === '规划中'
           ? '以下能力还在规划，暂时无法安装。'
-          : '插件由本地服务提供，安装状态对整座图库生效。'}
+          : showcase
+            ? '可在示例图库里试用插件，刷新后恢复初始状态。'
+            : '插件由本地服务提供，安装状态对整座图库生效。'}
       </p>
       {problem && <p role="alert">{problem}</p>}
       {ai.error && <p role="alert">{ai.error}</p>}
@@ -384,14 +386,14 @@ export function Plugins({
   toggle: (key: Feature) => void
   ocr?: Ocr
 }) {
-  if (!showcase && ocr && !ocr.status)
+  if (ocr && !ocr.status)
     return (
       <section className="tool">
         <h1>插件中心</h1>
         <p>{ocr.problem || '正在读取插件…'}</p>
       </section>
     )
-  if (!showcase && ocr)
+  if (ocr)
     return (
       <OfflinePlugins
         findPlugin={findPlugin}

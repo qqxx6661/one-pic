@@ -1,7 +1,7 @@
+import { operation } from './operations'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUpToLine, ChevronDown, CircleAlert, CircleCheck, ListOrdered, RefreshCw } from 'lucide-react'
 import { queueRows, type Plugin } from './queueSummary'
-import { showcase } from './library'
 import type { Ocr, Rule } from './Ocr'
 import type { Inference } from './Inference'
 import type { useFolders } from './Folders'
@@ -176,11 +176,11 @@ export function Priorities({
   const [pending, busy] = useState(false)
   const [notice, report] = useState('')
   async function change(id: number, action: 'top' | 'normal') {
-    if (showcase || pending) return
+    if (pending) return
     busy(true)
     report('')
     try {
-      const response = await fetch('/api/v1/priority', {
+      const response = await operation('priority', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, action }),

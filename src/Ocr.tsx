@@ -1,3 +1,4 @@
+import { operation } from './operations'
 import type { QueuePolicy, Pace } from './queueSummary'
 import type { PriorityBatch, SyncInfo } from './Queue'
 import { useEffect, useState } from 'react'
@@ -61,7 +62,7 @@ export function useOcr(enabled: boolean, lock: () => void) {
   const request = JSON.stringify({ ids })
   const [revision, refresh] = useState(0)
   useEffect(() => {
-    if (showcase || !enabled) {
+    if (!enabled) {
       setStatus(undefined)
       return
     }
@@ -69,7 +70,7 @@ export function useOcr(enabled: boolean, lock: () => void) {
     let timer: number
     async function update() {
       try {
-        const res = await fetch(base + 'ocr/status', {
+        const res = await operation('ocr/status', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: request,
@@ -104,7 +105,7 @@ export function useOcr(enabled: boolean, lock: () => void) {
   }, [enabled, revision, lock, request])
 
   async function change(id: string, action: 'start' | 'pause' | 'delete') {
-    if (showcase || !enabled || !status?.engine) return
+    if (!enabled || !status?.engine) return
     if (action === 'delete' && !window.confirm('清除此项的识别文字、识别缩略图和任务进度？原件将保留。'))
       return
     return updateTask(
@@ -113,9 +114,9 @@ export function useOcr(enabled: boolean, lock: () => void) {
     )
   }
   async function updateTask(path: string, method: string, body?: object) {
-    if (showcase || !enabled || !status?.engine) return
+    if (!enabled || !status?.engine) return
     try {
-      const res = await fetch(base + path, {
+      const res = await operation(path, {
         method,
         body: body ? JSON.stringify(body) : undefined,
         headers: { 'Content-Type': 'application/json', 'X-OnePic-Compact': '1' },
@@ -135,7 +136,7 @@ export function useOcr(enabled: boolean, lock: () => void) {
     return updateTask('plugins/ocr', 'POST', { suspended })
   }
   async function configure(action: 'install' | 'uninstall', discard = false) {
-    if (showcase || !enabled || !status?.bundled || configuring) return
+    if (!enabled || !status?.bundled || configuring) return
     if (
       action === 'uninstall' &&
       !window.confirm(
@@ -147,7 +148,7 @@ export function useOcr(enabled: boolean, lock: () => void) {
       return
     busy(true)
     try {
-      const res = await fetch(base + 'plugins/ocr/install', {
+      const res = await operation('plugins/ocr/install', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-OnePic-Compact': '1' },
         body: JSON.stringify({ action, confirm: action, discard, confirmDiscard: discard }),
@@ -168,8 +169,8 @@ export function useOcr(enabled: boolean, lock: () => void) {
     data: ({ action: 'plan' | 'start'; upgrade?: boolean; priority?: boolean } & Rule) | (Manage & Rule),
     signal?: AbortSignal,
   ) {
-    if (showcase || !enabled || !status?.engine) throw Error()
-    const res = await fetch(base + 'ocr/batch', {
+    if (!enabled || !status?.engine) throw Error()
+    const res = await operation('ocr/batch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),

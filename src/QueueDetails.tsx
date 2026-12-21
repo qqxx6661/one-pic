@@ -1,14 +1,14 @@
+import { operation } from './operations'
 import { useState, useEffect } from 'react'
 import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
 import type { Inference } from './Inference'
 import type { Ocr } from './Ocr'
 import type { Plugin } from './queueSummary'
-import { showcase, type Media } from './library'
+import { type Media } from './library'
 import { Poster } from './Previews'
 
 async function request<T>(path: string, data: object, lock: () => void, signal?: AbortSignal): Promise<T> {
-  if (showcase) throw Error()
-  const res = await fetch('/api/v1/' + path, {
+  const res = await operation(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),

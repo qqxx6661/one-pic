@@ -62,7 +62,8 @@ import {
 import { useCollections, LegacyCollections, AlbumSettings } from './Collections'
 import { ActiveFilters, GalleryFilters, type Selection } from './GalleryFilters'
 import { FolderPicker } from './FolderPicker'
-import { DemoFolders, Trash, useFolders } from './Folders'
+import { simulation } from './operations'
+import { Trash, useFolders } from './Folders'
 import { Tasks, type TaskFilter } from './Tasks'
 import { useCatalog, DiskAlbum } from './Catalog'
 import { Plugins, StorageNote, Switch } from './Tools'
@@ -91,6 +92,7 @@ const nav = [
 type Page = (typeof nav)[number][0]
 type Sheet = 'settings' | 'import' | 'album' | 'delete' | 'manage' | 'filter' | null
 const disk = !showcase && !!document.querySelector('meta[name="disk"]')
+const managed = disk || showcase
 const scope = disk ? 'disk-' : 'demo-'
 const defaultFav = ['s4', 's6', 's11', 's16']
 const demoAlbums = [
@@ -228,23 +230,40 @@ function Modal({ title, close, children }: { title: string; close: () => void; c
     </div>
   )
 }
+const links: Record<Page, string> = {
+  图库: '',
+  视频: '#videos',
+  收藏: '#favorites',
+  相册: '#albums',
+  图库文件夹: '#folders',
+  智能搜索: '#search',
+  任务中心: '#tasks',
+  资源监控: '#resources',
+  插件中心: '#plugins',
+  账号管理: '#accounts',
+}
 function demoPage(): Page {
-  if (showcase && location.hash === '#tasks') return '任务中心'
-  if (showcase && ['#plugins', '#colab'].includes(location.hash)) return '插件中心'
-  return '图库'
+  if (!showcase) return '图库'
+  if (location.hash === '#duplicates' || location.hash === '#failures') return '任务中心'
+  if (location.hash === '#colab') return '插件中心'
+  return nav.find(([name]) => links[name] === location.hash)?.[0] ?? '图库'
+}
+function demoPanel(): TaskPanel | undefined {
+  if (showcase && location.hash === '#duplicates') return 'duplicates'
+  if (showcase && location.hash === '#failures') return 'text'
 }
 function App({ user }: { user?: User }) {
   const reader = user?.role === 'reader'
   const [page, setPage] = useState<Page>(demoPage)
   const [findPlugin, setFindPlugin] = useState(false)
   const [drawer, setDrawer] = useState(false)
-  const [sheet, setSheet] = useState<Sheet>(showcase && location.hash === '#folders' ? 'settings' : null)
+  const [sheet, setSheet] = useState<Sheet>(null)
   const [showDemo, setShowDemo] = useState(!disk && persisted('showDemo', true))
   const [personal, setPersonal] = useState<Media[]>([])
   const [generation, setGeneration] = useState(0)
   const [mediaCount, setMediaCount] = useState(0)
   const [videoCount, setVideoCount] = useState(0)
-  const [taskPanel, setTaskPanel] = useState<TaskPanel>()
+  const [taskPanel, setTaskPanel] = useState<TaskPanel | undefined>(demoPanel)
   const [taskFilter, setTaskFilter] = useState<TaskFilter>('全部')
   const [favs, setFavs] = useState<string[]>(() => (disk ? [] : persisted('likes', defaultFav)))
   const [localAlbums, setAlbums] = useState<Album[]>(() => (disk ? [] : persisted('albums', [])))
@@ -282,8 +301,8 @@ function App({ user }: { user?: User }) {
   function liked(item: Media) {
     return disk ? shared.contains(item) : containsMedia(favs, item)
   }
-  const ocr = useOcr(disk && auth === 'ready' && !busy, lock)
-  const ai = useInference(disk && auth === 'ready' && !busy, ocr)
+  const ocr = useOcr(showcase || (disk && auth === 'ready' && !busy), lock)
+  const ai = useInference(showcase || (disk && auth === 'ready' && !busy), ocr)
   const hasVision = !!(ai.status?.configured && (ai.status.installed || ai.clips.status?.installed))
   const photoIndex = ai.status?.installed ? (ai.status.counts.complete ?? 0) : 0
   const videoIndex = ai.clips.status?.installed ? (ai.clips.status.counts.complete ?? 0) : 0
@@ -306,17 +325,23 @@ function App({ user }: { user?: User }) {
     if (!showcase) return
     function followLink() {
       setFocus(null)
-      if (location.hash === '#folders') {
-        setDrawer(false)
-        setSheet('settings')
-      } else go(demoPage())
+      const panel = demoPanel()
+      go(demoPage())
+      selectPanel(panel)
     }
     window.addEventListener('hashchange', followLink)
     return () => window.removeEventListener('hashchange', followLink)
   }, [])
+  // Deep links to an expanded queue should land on its header even on a narrow screen.
   useEffect(() => {
-    if (showcase && !sheet && location.hash === '#folders') history.replaceState(null, '', location.pathname)
-  }, [sheet])
+    if (!showcase || page !== '任务中心' || !taskPanel || !ocr.status || !ai.status) return
+    const frame = requestAnimationFrame(() =>
+      document
+        .querySelector('.queueCenter .foldHead[aria-expanded="true"]')
+        ?.scrollIntoView({ block: 'start' }),
+    )
+    return () => cancelAnimationFrame(frame)
+  }, [page, taskPanel, !!ocr.status, !!ai.status])
   function toast(text: string) {
     clearTimeout(timer.current)
     setMessage(text)
@@ -344,6 +369,16 @@ function App({ user }: { user?: User }) {
     void scan()
   }, [update, busy, focus, sheet, selection])
   async function scan(refresh = false) {
+    if (showcase) {
+      setBusy(true)
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      const diff = simulation!.scan()
+      ocr.refresh()
+      ai.refresh()
+      setBusy(false)
+      toast('演示扫描完成 · 新增 ' + diff.added + ' · 更新 ' + diff.updated + ' · 移出索引 ' + diff.removed)
+      return true
+    }
     setBusy(true)
     try {
       const res = await fetch('/api/media', {
@@ -422,7 +457,18 @@ function App({ user }: { user?: User }) {
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   })
-  const demoItems = showDemo ? store.samples(samples) : []
+  const demoItems = showDemo ? (simulation?.items() ?? samples) : []
+  const videos = showcase ? demoItems.filter((m) => m.video).length : videoCount
+  const total = showcase ? demoItems.length : mediaCount
+  const demoFlags = (m: Media) =>
+    simulation
+      ? {
+          ...flags,
+          ocr: flags.ocr && simulation.indexed('onepic.ocr', m.id),
+          vision: simulation.indexed(m.video ? 'onepic.video' : 'onepic.vision', m.id),
+          summary: false,
+        }
+      : flags
   const hasFolders = store.folders.some((f) => f.mode)
   const books: Album[] = [...albums, ...(showDemo ? demoAlbums : [])]
   const current = books.find((x) => (disk ? x.id : x.name) === album)
@@ -476,19 +522,36 @@ function App({ user }: { user?: User }) {
     ? catalog.items
     : [...personal, ...demoItems].sort((a, b) => a.date.localeCompare(b.date) * (reverse ? 1 : -1))
   const taskItems = tasks
-    ? all.filter((m) => (disk ? ocr.status?.photos || m.video : m.video && m.origin === 'sample'))
+    ? all.filter((m) => {
+        if (showcase)
+          return (
+            taskFilter === '全部' || (taskFilter === '已完成') === simulation!.indexed('onepic.ocr', m.id)
+          )
+        return disk ? ocr.status?.photos || m.video : m.video && m.origin === 'sample'
+      })
     : []
   const visible = disk
     ? all
-    : all.filter((item) =>
-        page === '视频'
-          ? item.video
-          : page === '收藏'
-            ? favs.includes(item.id)
-            : current
-              ? current.ids.includes(item.id)
-              : true,
-      )
+    : all
+        .filter((item) => {
+          if (!showcase) return true
+          const { kind, from, to, mount } = selection
+          return (
+            (!kind || kind === (item.video ? 'video' : item.live ? 'live' : 'photo')) &&
+            (!from || item.date >= from) &&
+            (!to || item.date <= to) &&
+            (!mount || simulation!.mountOf(item.id) === mount)
+          )
+        })
+        .filter((item) =>
+          page === '视频'
+            ? item.video
+            : page === '收藏'
+              ? favs.includes(item.id)
+              : current
+                ? current.ids.includes(item.id)
+                : true,
+        )
   // Disk results already match both the photo and its companion filename.
   const hits: Hit[] =
     page === '智能搜索'
@@ -502,7 +565,9 @@ function App({ user }: { user?: User }) {
           : names
             ? all.map((item) => ({ item, channel: '文件名' }))
             : []
-        : search(all, q, mode, flags)
+        : showcase
+          ? all.flatMap((m) => search([m], q, mode, demoFlags(m)))
+          : search(all, q, mode, flags)
       : []
   const nameHits = hits.length
   if (lookup && matches.hits.length) {
@@ -531,6 +596,14 @@ function App({ user }: { user?: User }) {
     if (catalog.restarted) setFocus(null)
   }, [catalog.restarted])
   function selectPanel(panel?: TaskPanel) {
+    if (showcase && (panel || demoPage() === '任务中心'))
+      history.replaceState(
+        null,
+        '',
+        location.pathname +
+          location.search +
+          (panel === 'duplicates' ? '#duplicates' : panel === 'text' ? '#failures' : '#tasks'),
+      )
     setTaskPanel(panel)
     setTaskFilter('全部')
   }
@@ -539,22 +612,10 @@ function App({ user }: { user?: User }) {
     setJumped(undefined)
     if (disk && (next === '相册' || next === '收藏')) shared.sync()
     setSelection({})
-    if (page !== next) selectPanel()
+    if (page !== next || showcase) selectPanel()
     setFindPlugin(discover)
     setPage(next)
-    if (showcase)
-      history.replaceState(
-        null,
-        '',
-        location.pathname +
-          (next === '任务中心'
-            ? '#tasks'
-            : next === '插件中心'
-              ? location.hash === '#colab'
-                ? '#colab'
-                : '#plugins'
-              : ''),
-      )
+    if (showcase) history.replaceState(null, '', location.pathname + location.search + links[next])
     setAlbum('')
     setSortOpen(false)
     setSheet(null)
@@ -655,6 +716,10 @@ function App({ user }: { user?: User }) {
   }
   async function changed(text: string) {
     if (disk && !(await scan())) return
+    if (showcase) {
+      ocr.refresh()
+      ai.refresh()
+    }
     toast(showcase ? '演示 · ' + text : text)
   }
   async function remove() {
@@ -662,7 +727,7 @@ function App({ user }: { user?: User }) {
       if (await store.remove(focus.item)) {
         setSheet(null)
         setFocus(null)
-        await changed(showcase ? '已移入回收站，可在图库设置中恢复' : '已移入回收站，可在「图库文件夹」恢复')
+        await changed('已移入回收站，可在「图库文件夹」恢复')
       }
       return
     }
@@ -749,29 +814,19 @@ function App({ user }: { user?: User }) {
           )}
         </form>
         <div className="headerActions">
-          {showcase ? (
-            <button
-              className="primary import"
-              disabled={!demoItems.some((item) => item.video)}
-              onClick={() =>
-                open(
-                  demoItems.find((item) => item.video)!,
-                  0,
-                  demoItems.filter((item) => item.video),
-                )
-              }
-            >
-              <Play size={18} />
-              <span>播放示例</span>
+          {showcase && (
+            <button className="demoBadge" onClick={() => setSheet('settings')} title="查看演示说明和版本">
+              演示
             </button>
-          ) : reader ? null : disk ? (
+          )}
+          {reader ? null : managed ? (
             <SyncStatus
               ocr={ocr}
               ai={ai}
               state={ocr.status?.sync ?? lastSync}
               busy={busy}
-              photos={mediaCount - videoCount}
-              videos={videoCount}
+              photos={total - videos}
+              videos={videos}
               scan={() => void scan(true)}
             />
           ) : (
@@ -780,7 +835,7 @@ function App({ user }: { user?: User }) {
               <span>导入</span>
             </button>
           )}
-          {!disk && (
+          {!managed && (
             <button className="avatar" title="图库设置" onClick={() => setSheet('settings')}>
               <img src={samples.find((m) => m.id === 's12')!.poster} alt="图库设置" />
             </button>
@@ -800,7 +855,7 @@ function App({ user }: { user?: User }) {
             .filter(([name]) =>
               reader
                 ? ['图库', '视频', '收藏', '相册', '智能搜索'].includes(name)
-                : disk || !['图库文件夹', '资源监控', '账号管理'].includes(name),
+                : managed || !['图库文件夹', '资源监控', '账号管理'].includes(name),
             )
             .map(([name, Icon]) => (
               <div key={name}>
@@ -815,20 +870,20 @@ function App({ user }: { user?: User }) {
         <div className="sideFoot">
           <button
             className="storage"
-            title={disk ? '我的账号' : '图库设置'}
+            title={showcase ? '演示说明' : disk ? '我的账号' : '图库设置'}
             onClick={() => {
               setDrawer(false)
               setSheet('settings')
             }}
           >
-            {disk ? <UserRound size={20} /> : <HardDrive size={20} />}
+            {managed ? <UserRound size={20} /> : <HardDrive size={20} />}
             <div>
               <strong>{disk ? user?.username : showDemo ? '示例图库' : '本机图库'}</strong>
               <small>
                 {disk
                   ? '我的账号 · ' + (reader ? '普通用户' : '超级管理员')
                   : showcase
-                    ? '公开演示'
+                    ? '公开演示 · 刷新重置'
                     : '本地模式'}
               </small>
             </div>
@@ -870,7 +925,7 @@ function App({ user }: { user?: User }) {
                     : `${totalItems - totalVideo} 张照片 · ${totalVideo} 个视频`}
               </div>
               <div className="controls">
-                {disk && (
+                {managed && (
                   <button
                     className="filterBtn"
                     title="筛选"
@@ -934,10 +989,10 @@ function App({ user }: { user?: User }) {
                 回到开头 · 当前从{monthName(startMonth)}开始
               </button>
             )}
-            {disk && filtered && (
+            {managed && filtered && (
               <ActiveFilters value={selection} folders={store.folders} reset={() => setSelection({})} />
             )}
-            {disk && filtered && !visible.length && !reading && !catalog.error && (
+            {managed && filtered && !visible.length && !reading && !catalog.error && (
               <div className="empty">
                 <Images />
                 <h2>没有符合条件的内容</h2>
@@ -958,7 +1013,7 @@ function App({ user }: { user?: User }) {
                       ? reader
                         ? '相册中暂无可见内容。'
                         : '打开照片或视频，点击文件夹图标来添加。'
-                      : disk
+                      : managed
                         ? reader
                           ? '还没有可见内容，请联系管理员确认文件夹权限。'
                           : hasFolders
@@ -970,10 +1025,10 @@ function App({ user }: { user?: User }) {
                   <button
                     className="soft"
                     onClick={() =>
-                      showcase || page !== '图库' ? go('图库') : disk ? go('图库文件夹') : setSheet('import')
+                      page !== '图库' ? go('图库') : managed ? go('图库文件夹') : setSheet('import')
                     }
                   >
-                    {showcase || page !== '图库' ? '浏览图库' : disk ? '选择文件夹' : '导入文件'}
+                    {page !== '图库' ? '浏览图库' : managed ? '选择文件夹' : '导入文件'}
                   </button>
                 )}
               </div>
@@ -1083,7 +1138,7 @@ function App({ user }: { user?: User }) {
             </div>
             <div className="filters">
               {modeList
-                .filter((m) => !disk || m !== '画面' || hasVision)
+                .filter((m) => !managed || m !== '画面' || hasVision)
                 .map((m) => (
                   <button
                     key={m}
@@ -1145,9 +1200,11 @@ function App({ user }: { user?: User }) {
             {pictures.error && <p role="alert">画面检索暂不可用，请检查本地推理服务后重试。</p>}
             {disk && ocr.problem && <p className="intro">{ocr.problem}</p>}
             {!reader &&
-              (disk ? !flags.ocr || !ocr.status?.engine : !flags.scenes || !flags.ocr || !flags.vision) && (
+              (managed
+                ? !flags.ocr || !ocr.status?.engine
+                : !flags.scenes || !flags.ocr || !flags.vision) && (
                 <button className="textBtn" onClick={() => go('插件中心')}>
-                  {disk ? '查看文字识别插件' : '部分搜索插件已关闭，查看插件'} <ChevronRight size={15} />
+                  {managed ? '查看文字识别插件' : '部分搜索插件已关闭，查看插件'} <ChevronRight size={15} />
                 </button>
               )}
             {!q.trim() && showDemo && (
@@ -1208,7 +1265,7 @@ function App({ user }: { user?: User }) {
                       </span>
                     )}
                   </div>
-                  <h3>{scene && flags.ocr ? scene.text : item.title}</h3>
+                  <h3>{scene && demoFlags(item).ocr ? scene.text : item.title}</h3>
                   <small>
                     {channel} · {scene ? item.title : item.date}
                   </small>
@@ -1219,8 +1276,8 @@ function App({ user }: { user?: User }) {
             {lookup && matches.more}
           </section>
         )}
-        {!showcase && disk && !reader && page === '账号管理' && <Accounts store={store} lock={lock} />}
-        {page === '图库文件夹' && !showcase && disk && !reader && (
+        {managed && !reader && page === '账号管理' && <Accounts store={store} lock={lock} />}
+        {page === '图库文件夹' && managed && !reader && (
           <>
             <FolderPicker
               store={store}
@@ -1237,10 +1294,11 @@ function App({ user }: { user?: User }) {
             </div>
           </>
         )}
-        {disk && !showcase && !reader && page === '资源监控' && (
+        {managed && !reader && page === '资源监控' && (
           <section className="tool">
             <div className="heading">
               <h1>资源监控</h1>
+              {showcase && <span className="chip">模拟数据</span>}
             </div>
             <Resources ocr={ocr} folders={() => go('图库文件夹')} plugins={() => go('插件中心', true)} />
           </section>
@@ -1255,7 +1313,7 @@ function App({ user }: { user?: User }) {
               selectPanel(panel)
             }}
             items={demoItems}
-            ocr={disk ? ocr : undefined}
+            ocr={managed ? ocr : undefined}
             flags={flags}
             toggle={(k) => {
               const next = { ...flags, [k]: !flags[k] }
@@ -1270,11 +1328,11 @@ function App({ user }: { user?: User }) {
               <h1>任务中心</h1>
               {!disk && <span className="chip">示例</span>}
             </div>
-            {!showcase && disk && !reader ? (
+            {managed && !reader ? (
               <TaskCenter
                 open={(item, items) => open(item, 0, items)}
-                photos={mediaCount - videoCount}
-                videos={videoCount}
+                photos={total - videos}
+                videos={videos}
                 ocr={ocr}
                 ai={ai}
                 store={store}
@@ -1289,7 +1347,7 @@ function App({ user }: { user?: User }) {
                 <Tasks
                   store={store}
                   focused={!!focus}
-                  mediaCount={ocr.status?.photos ? mediaCount : videoCount}
+                  mediaCount={ocr.status?.photos ? total : videos}
                   onFilter={setTaskFilter}
                   ocr={ocr}
                   enabled
@@ -1317,7 +1375,7 @@ function App({ user }: { user?: User }) {
           key={focus.item.id}
           item={focus.item}
           at={focus.at}
-          flags={flags}
+          flags={demoFlags(focus.item)}
           saving={shared.saving}
           liked={liked(focus.item)}
           like={() => like(focus.item)}
@@ -1339,7 +1397,7 @@ function App({ user }: { user?: User }) {
         <Modal
           title={
             {
-              settings: disk ? '我的账号' : '图库设置',
+              settings: showcase ? 'One Pic · v' + appVersion + ' 演示说明' : disk ? '我的账号' : '图库设置',
               filter: '筛选图库',
               manage: '管理相册',
               import: '导入到浏览器',
@@ -1351,7 +1409,7 @@ function App({ user }: { user?: User }) {
             if (!store.saving) setSheet(null)
           }}
         >
-          {sheet === 'filter' && disk && (
+          {sheet === 'filter' && managed && (
             <GalleryFilters
               value={selection}
               videos={page === '视频'}
@@ -1381,12 +1439,31 @@ function App({ user }: { user?: User }) {
             <div className="note">
               <ShieldCheck size={19} />
               <span>
-                公开演示仅含合成素材和预设结果，不连接私人图库。目录权限和回收站操作仅作演示，刷新后重置。
+                这里只展示合成素材。任务、识别结果、账号和资源用量均为模拟，不连接
+                NAS。操作只影响当前页面，刷新后重置。
               </span>
             </div>
           )}
           {sheet === 'settings' && !showcase && user && <MyAccount user={user} />}
-          {sheet === 'settings' && showcase && <DemoFolders store={store} changed={changed} />}
+          {sheet === 'settings' && showcase && (
+            <div className="suggestions">
+              <button
+                className="soft"
+                onClick={() => {
+                  go('任务中心')
+                  selectPanel('duplicates')
+                }}
+              >
+                查看照片查重
+              </button>
+              <button className="soft" onClick={() => go('资源监控')}>
+                查看资源监控
+              </button>
+              <button className="soft" onClick={() => location.reload()}>
+                重置演示
+              </button>
+            </div>
+          )}
           {sheet === 'settings' && !showcase && !disk && (
             <>
               <div className="lineRow">

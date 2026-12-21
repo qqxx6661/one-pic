@@ -1,3 +1,4 @@
+import { operation } from './operations'
 import { Disclosure } from './Disclosure'
 import type { TaskPanel } from './TaskCenter'
 import { useEffect, useState } from 'react'
@@ -31,7 +32,7 @@ export function useInference(enabled: boolean, ocr: Ocr) {
   const [revision, refresh] = useState(0)
   const lock = ocr.lock
   useEffect(() => {
-    if (showcase || !enabled) {
+    if (!enabled) {
       set(undefined)
       return
     }
@@ -41,7 +42,7 @@ export function useInference(enabled: boolean, ocr: Ocr) {
     let timer: number
     async function poll() {
       try {
-        const r = await fetch('/api/v1/inference', { signal })
+        const r = await operation('inference', { signal })
         if (r.status === 401) return lock()
         if (!r.ok) throw Error()
         const data: State = await r.json()
@@ -70,8 +71,7 @@ export function useInference(enabled: boolean, ocr: Ocr) {
     }
   }, [enabled, pending, revision, lock])
   async function post(path: string, body: object, signal?: AbortSignal) {
-    if (showcase) throw Error()
-    const r = await fetch('/api/v1/' + path, {
+    const r = await operation(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),

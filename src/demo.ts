@@ -1,0 +1,590 @@
+// One short-lived library per public tab. No browser storage, real accounts, files or timers.
+import type { Media } from './library'
+import type { FolderInfo, Choice } from './Folders'
+import type { Rule } from './Ocr'
+import type { Plugin, QueuePolicy } from './queueSummary'
+import type { PriorityBatch } from './Queue'
+import type { Report } from './Resources'
+
+type State = 'complete' | 'queued' | 'paused' | 'failed'
+type Job = { state: State; cause?: string; priority?: number; enhanced?: boolean }
+type Queue = { installed: boolean; suspended: boolean; jobs: Map<string, Job> }
+type Command = {
+  kind?: Rule['kind'] | 'exact' | 'similar'
+  scope?: Rule['scope']
+  id?: string | number
+  action?: string
+  plugin?: Plugin | 'thumbnails' | 'trends'
+  discard?: boolean
+  enabled?: boolean
+  suspended?: boolean
+  order?: Plugin[]
+  target?: string
+  priority?: boolean
+  upgrade?: boolean
+  page?: number
+  minutes?: number
+  mode?: Report['workload']['mode']
+}
+type Account = {
+  id: string
+  username: string
+  role: string
+  disabled: boolean
+  grants: { mount: string; relative: string; token: string }[]
+}
+const MiB = 1024 ** 2
+const choice = (mount: string, relative = '') => ({ relative, token: mount + '-' + relative })
+const mountOf = (id: string) => (id.includes('-') ? '2' : Number(id.slice(1)) < 9 ? '0' : '1')
+const directory = (m: Media) =>
+  m.id.includes('-') ? (m.id.endsWith('-copy') ? '原片副本' : '小图') : m.video ? '视频' : '照片'
+
+export function createDemo(samples: Media[], clock = Date.now) {
+  const start = clock()
+  let last = start,
+    at = start - 45000,
+    minutes = 60,
+    revision = 0
+  const folders: FolderInfo[] = ['镰仓的夏天', '山间徒步', '分享备份'].map((name, i) => ({
+    id: String(i),
+    name,
+    mode: 'ro',
+    allowWrite: true,
+    revision: '0',
+    containerPath: ['/photos/coast', '/photos/hiking', '/photos/shared'][i],
+    selection: [choice(String(i))],
+  }))
+  const media = samples.map((m) => ({ ...m, date: mountOf(m.id) === '1' ? '2025-09-08' : m.date }))
+  const pairs = [
+    { kind: 'exact', ids: ['s6', 's6-copy'] },
+    { kind: 'exact', ids: ['s10', 's10-copy'] },
+    { kind: 'similar', ids: ['s0', 's0-small'] },
+    { kind: 'similar', ids: ['s1', 's1-small'] },
+  ]
+  for (const {
+    ids: [source, id],
+    kind,
+  } of pairs) {
+    const item = media.find((m) => m.id === source)!
+    const small = kind === 'similar'
+    media.push({
+      ...item,
+      id,
+      url: small ? item.poster! : item.url,
+      title: item.title + (small ? '（小图）' : '（副本）'),
+      date: '2025-03-10',
+    })
+  }
+  const hidden = new Set<string>()
+  const inScope = (m: Media, mount: string, relative: string) =>
+    mount === mountOf(m.id) && (!relative || directory(m) === relative)
+  function items() {
+    return media.flatMap((m) => {
+      const root = folders[Number(mountOf(m.id))]
+      if (hidden.has(m.id) || !root.mode || !root.selection?.some((c) => inScope(m, root.id, c.relative)))
+        return []
+      return [
+        {
+          ...m,
+          folder: root.name,
+          writable: root.mode === 'rw',
+          relativeName: directory(m) + '/' + m.title + (m.video ? '.mp4' : '.webp'),
+        },
+      ]
+    })
+  }
+  function browse(mount: string, relative: string) {
+    const names = media.filter((m) => mountOf(m.id) === mount).map(directory)
+    return {
+      current: choice(mount, relative),
+      entries: relative ? [] : [...new Set(names)].map((s) => choice(mount, s)),
+      after: null,
+    }
+  }
+  const accounts: Account[] = [
+    { id: 'owner', username: '图库主人', role: 'admin', disabled: false, grants: [] },
+    {
+      id: 'reader',
+      username: '小满',
+      role: 'reader',
+      disabled: false,
+      grants: [{ mount: '0', ...choice('0') }],
+    },
+  ]
+  function users(command?: { id?: string; username?: string; action?: string; grants?: Account['grants'] }) {
+    if (command) {
+      const user = accounts.find((u) => u.id === command.id && u.role === 'reader')
+      if (command.action === 'create' && command.username) {
+        if (accounts.some((u) => u.username === command.username)) throw 409
+        accounts.push({
+          id: String(accounts.length),
+          username: command.username,
+          role: 'reader',
+          disabled: false,
+          grants: command.grants ?? [],
+        })
+      } else if (user) {
+        if (command.action === 'access') user.grants = command.grants ?? []
+        else user.disabled = command.action === 'disable'
+      }
+    }
+    return structuredClone(accounts)
+  }
+
+  const policy: QueuePolicy = {
+    automatic: true,
+    order: ['onepic.ocr', 'onepic.vision', 'onepic.video', 'onepic.duplicates'],
+  }
+  const queue = (): Queue => ({ installed: true, suspended: false, jobs: new Map() })
+  const queues: Record<Plugin, Queue> = {
+    'onepic.ocr': queue(),
+    'onepic.vision': queue(),
+    'onepic.video': queue(),
+    'onepic.duplicates': queue(),
+  }
+  const text = queues['onepic.ocr']
+  const video = queues['onepic.video']
+  const eligible = (plugin: Plugin, m: Media) =>
+    plugin === 'onepic.ocr' || m.video === (plugin === 'onepic.video')
+  const utilities = { trends: true, thumbnails: true }
+  let mode: Report['workload']['mode'] = 'auto',
+    enhanced = false,
+    paused = false,
+    warm = true,
+    cached = media.length
+  let batches: PriorityBatch[] = [],
+    sequence = 0
+  for (const p of policy.order) {
+    for (const m of media.filter((m) => eligible(p, m))) queues[p].jobs.set(m.id, { state: 'complete' })
+  }
+  for (const id of ['s0', 's4', 's8', 's13', 's14', 's15']) text.jobs.set(id, { state: 'queued' })
+  text.jobs.set('s3', { state: 'failed', cause: 'timeout' })
+  text.jobs.set('s12', { state: 'failed', cause: 'permission' })
+  text.jobs.delete('s1-small')
+  video.suspended = true
+  video.jobs.set('s16', { state: 'queued' })
+  queues['onepic.vision'].jobs.delete('s6-copy')
+
+  function scan() {
+    const active = items()
+    for (const p of policy.order) {
+      const q = queues[p]
+      for (const id of q.jobs.keys()) if (!active.some((m) => m.id === id)) q.jobs.delete(id)
+      if (q.installed && policy.automatic)
+        for (const m of active)
+          if (eligible(p, m) && !previous.has(m.id)) q.jobs.set(m.id, { state: 'queued' })
+    }
+    const next = new Set(active.map((m) => m.id))
+    stats = {
+      added: [...next].filter((id) => !previous.has(id)).length,
+      updated: 0,
+      removed: [...previous].filter((id) => !next.has(id)).length,
+    }
+    previous = next
+    at = clock()
+    revision++
+    return stats
+  }
+  let previous = new Set(media.map((m) => m.id))
+  let stats = { added: 2, updated: 0, removed: 0 }
+  function bind(id: string, selection: Choice[], access: 'ro' | 'rw') {
+    const root = folders.find((f) => f.id === id)!
+    root.selection = selection
+    root.mode = selection.length ? access : null
+    root.revision = String(Number(root.revision) + 1)
+    scan()
+  }
+  function trash(id: string, remove: boolean) {
+    if (remove) hidden.add(id)
+    else hidden.delete(id)
+    scan()
+  }
+
+  const interval = () => ({ eco: 17000, auto: 10000, full: 3000 })[mode]
+  const pending = (q: Queue) => [...q.jobs.entries()].filter(([, j]) => j.state === 'queued')
+  function active() {
+    return policy.order
+      .filter((p) => queues[p].installed && !queues[p].suspended && pending(queues[p]).length)
+      .slice(0, mode === 'eco' ? 1 : 2)
+  }
+  const first = (q: Queue) => {
+    const jobs = pending(q)
+    for (const batch of batches) {
+      const found = jobs.find(([, j]) => j.priority === batch.id)
+      if (found) return found
+    }
+    return jobs[0]
+  }
+  function tick() {
+    const now = clock(),
+      step = interval()
+    while (last + step <= now) {
+      const running = active()
+      if (!running.length) {
+        last = now
+        break
+      }
+      for (const p of running) {
+        const q = queues[p]
+        const [id] = first(q)
+        q.jobs.set(id, { state: 'complete', enhanced: p === 'onepic.ocr' && enhanced })
+      }
+      last += step
+    }
+    if (minutes && at + minutes * 60000 <= now) scan()
+  }
+  function status(p: Plugin) {
+    const q = queues[p]
+    const running = active().includes(p) ? first(q)?.[0] : undefined
+    const jobs = [...q.jobs].map(([id, j]) => {
+      const durationMs = (media.find((m) => m.id === id)?.seconds ?? 0) * 1000 || 1
+      const state: State | 'running' = id === running ? 'running' : j.state
+      return {
+        id,
+        state,
+        durationMs,
+        done:
+          state === 'complete' ? Math.ceil(durationMs / 2000) : state === 'running' && durationMs > 1 ? 2 : 0,
+      }
+    })
+    const counts = { running: 0, queued: 0, complete: 0, failed: 0, paused: 0 }
+    for (const j of jobs) counts[j.state]++
+    const pace =
+      running && counts.complete >= 2
+        ? {
+            hourly: 3600000 / interval(),
+            seconds: Math.ceil(((1 + counts.queued) * interval()) / 1000),
+            samples: counts.complete,
+          }
+        : undefined
+    return {
+      jobs,
+      counts,
+      pace,
+      installed: q.installed,
+      suspended: q.suspended,
+      current: jobs.find((j) => j.state === 'running'),
+      stepMs: p === 'onepic.video' ? 5000 : 2000,
+    }
+  }
+  function priority() {
+    return batches
+      .map((batch) => {
+        const q = queues[batch.plugin],
+          jobs = pending(q).filter(([, j]) => j.priority === batch.id)
+        const running = active().includes(batch.plugin) && first(q)?.[1].priority === batch.id
+        return { ...batch, remaining: jobs.length, active: Number(running) }
+      })
+      .filter((b) => b.remaining && queues[b.plugin].installed)
+  }
+  function ocr() {
+    const sync = {
+      serverTime: clock(),
+      at,
+      minutes,
+      next: minutes ? at + minutes * 60000 : null,
+      retryAt: at + 15000,
+      failed: false,
+      scanning: false,
+      stats,
+      previews: !utilities.thumbnails ? 'off' : paused ? 'paused' : warm ? 'idle' : 'demand',
+    }
+    return {
+      ...status('onepic.ocr'),
+      policy,
+      priority: priority(),
+      sync,
+      backgroundRevision: revision,
+      photos: true,
+      bundled: 'sample',
+      engine: text.installed ? 'sample' : null,
+      enhanced,
+    }
+  }
+  function inference() {
+    return {
+      ...status('onepic.vision'),
+      configured: true,
+      online: true,
+      enhanced,
+      video: status('onepic.video'),
+      duplicates: status('onepic.duplicates'),
+    }
+  }
+  function batch(p: Plugin, d: Command) {
+    const q = queues[p],
+      scope = d.scope ?? 'all',
+      kind =
+        p === 'onepic.ocr'
+          ? d.kind === 'photo' || d.kind === 'video'
+            ? d.kind
+            : 'all'
+          : p === 'onepic.video'
+            ? 'video'
+            : 'photo'
+    const selected = items().filter(
+      (m) =>
+        eligible(p, m) &&
+        (kind === 'all' || m.video === (kind === 'video')) &&
+        (scope === 'all' || inScope(m, scope.mount, scope.relative)),
+    )
+    const missing = selected.filter((m) => {
+      const job = q.jobs.get(m.id)
+      return d.upgrade ? job?.state === 'complete' && !job.enhanced : !job
+    })
+    const stored = selected.filter((m) => q.jobs.has(m.id))
+    if (d.action === 'plan')
+      return {
+        total: selected.length,
+        count: missing.length,
+        stored: stored.length,
+        pending: stored.filter((m) => q.jobs.get(m.id)?.state === 'queued').length,
+        videos: missing.filter((m) => m.video).length,
+        estimateBytes:
+          missing.filter((m) => !m.video).length *
+          (p === 'onepic.duplicates' ? 388 : p === 'onepic.ocr' ? 24576 : 3072),
+      }
+    if (d.action === 'clear' || d.action === 'rebuild') for (const m of selected) q.jobs.delete(m.id)
+    const adding = d.action === 'clear' ? [] : d.action === 'rebuild' ? selected : missing
+    for (const m of adding) q.jobs.set(m.id, { state: 'queued' })
+    let prioritized = 0
+    if (d.priority) {
+      const id = ++sequence
+      for (const m of selected) {
+        const job = q.jobs.get(m.id)
+        if (job?.state === 'queued') {
+          job.priority = id
+          prioritized++
+        }
+      }
+      if (prioritized) batches.unshift({ id, scope, kind, plugin: p, remaining: prioritized, active: 0 })
+    }
+    return { added: adding.length, prioritized, removed: stored.length }
+  }
+  function failures(d: Command) {
+    const q = queues[d.plugin as Plugin]
+    const failed = items().filter((m) => q.jobs.get(m.id)?.state === 'failed')
+    if (d.action === 'list')
+      return {
+        items: failed.map((m) => ({
+          id: m.id,
+          folder: m.folder,
+          name: m.relativeName,
+          cause: q.jobs.get(m.id)?.cause,
+        })),
+        more: false,
+      }
+    const retry = failed.filter((m) => d.action === 'retryAll' || m.id === d.id)
+    for (const m of retry) q.jobs.set(m.id, { state: 'queued' })
+    return { added: retry.length }
+  }
+  function groups(kind: string, page = 0) {
+    const photos = items().filter((m) => queues['onepic.duplicates'].jobs.get(m.id)?.state === 'complete')
+    const matches = pairs
+      .filter((g) => g.kind === kind)
+      .map((g) => photos.filter((m) => g.ids.includes(m.id)))
+      .filter((g) => g.length > 1)
+    page = Math.max(0, Math.min(page, matches.length - 1))
+    const group = matches[page] ?? []
+    return { items: group, total: matches.length, page, offset: 0, count: group.length }
+  }
+  function preview() {
+    return {
+      installed: utilities.thumbnails,
+      count: cached,
+      bytes: cached * 39000,
+      limit: 256 * MiB,
+      paused,
+      running: false,
+      queued: 0,
+      auto: { enabled: warm, state: 'done', generated: warm ? cached : 0, skipped: 0 },
+    }
+  }
+  const startedAt = start - 5400000
+  function sample(time: number, load: number) {
+    const wave = Math.sin(time / 27000) * 0.04 + Math.cos(time / 5700) * 0.026
+    const cpu = 0.08 + wave + load * 0.24
+    return {
+      time,
+      cpu,
+      memory: 0.23 + load * 0.08 + wave * 0.25,
+      hostCpu: 0.17 + cpu * 0.5 + Math.sin(time / 12500) * 0.06,
+      hostMemory: 0.55 + wave * 0.1,
+      disk: 0.42,
+    }
+  }
+  let history = Array.from({ length: 119 }, (_, i) => sample(start - (119 - i) * 5000, i % 44 < 14 ? 1 : 0))
+  function report(): Report {
+    const now = clock()
+    const running = active(),
+      load = running.length
+    const snapshot = sample(now, load)
+    if (utilities.trends) {
+      const next = Math.max(now - 595000, (history.at(-1)?.time ?? now - 5000) + 5000)
+      for (let time = next; time <= now; time += 5000) history.push(sample(time, load))
+      history = history.slice(-120)
+    }
+    function worker(p: Plugin | 'previews', n: number, ram: number) {
+      const busy = p !== 'previews' && running.includes(p)
+      return {
+        startedAt: startedAt + 6000,
+        rate: busy ? (snapshot.cpu * 2) / load : 0,
+        peakRss: ram * MiB,
+        rss: busy ? ram * MiB : null,
+        loaded: busy,
+        tempBytes: 0,
+        tempFiles: 0,
+        busyMs: n * 1400,
+        cpuMs: n * 1000,
+        running: busy,
+        modelCalls: p === 'onepic.video' ? n * 4 : p === 'onepic.vision' ? n : undefined,
+        modelFailures: 0,
+      }
+    }
+    const { video: videoVision, duplicates, ...vision } = inference(),
+      recognized = status('onepic.ocr').counts.complete
+    return {
+      startedAt,
+      uptime: (now - startedAt) / 1000,
+      splitVideo: true,
+      aiOnline: true,
+      schedule: { reserve: 512 * MiB },
+      workload: {
+        mode,
+        slots: mode === 'eco' ? 1 : 2,
+        active: load,
+        peak: 2,
+        waiting:
+          policy.order.filter((p) => queues[p].installed && !queues[p].suspended && pending(queues[p]).length)
+            .length - load,
+        state: mode === 'auto' ? 'fast' : mode,
+        diskLow: false,
+        scanMs: 5,
+        previewMs: 12,
+        ocrMs: mode === 'full' ? 25 : mode === 'eco' ? 350 : 35,
+      },
+      host: {
+        cores: 4,
+        cpu: snapshot.hostCpu,
+        memory: { total: 8192 * MiB, used: 8192 * MiB * snapshot.hostMemory },
+      },
+      container: {
+        cores: 2,
+        cpu: snapshot.cpu,
+        cpuCores: snapshot.cpu * 2,
+        isolated: true,
+        memory: { total: 768 * MiB, used: 768 * MiB * snapshot.memory },
+      },
+      disk: { total: 4000000 * MiB, used: 1680000 * MiB, available: 2320000 * MiB },
+      dataPath: '/data',
+      processRss: 150 * MiB,
+      libraryBytes: 2 * MiB,
+      databaseBytes: 1.75 * MiB,
+      journalBytes: 0.25 * MiB,
+      locations: folders.map((f) => ({ ...f, selected: f.selection?.map((s) => s.relative) ?? [] })),
+      history: utilities.trends ? history : undefined,
+      previews: preview(),
+      vision,
+      videoVision,
+      duplicates,
+      pluginBytes: {
+        ocr: recognized * 19400,
+        vision: vision.counts.complete * 3072,
+        video: videoVision.counts.complete * 12288,
+        duplicates: duplicates.counts.complete * 388,
+      },
+      workers: {
+        ocr: worker('onepic.ocr', recognized, 83),
+        vision: worker('onepic.vision', vision.counts.complete, 322),
+        video: worker('onepic.video', videoVision.counts.complete, 351),
+        duplicates: worker('onepic.duplicates', duplicates.counts.complete, 28),
+        previews: worker('previews', cached, 50),
+      },
+    }
+  }
+  function run(path: string, d: Command = {}, method = 'GET') {
+    tick()
+    if (path === 'resources') {
+      if (d.mode) {
+        mode = d.mode
+        last = clock()
+      }
+      if (d.minutes !== undefined) minutes = d.minutes
+      return report()
+    }
+    if (path === 'utilities') {
+      if (d.plugin === 'trends' || d.plugin === 'thumbnails') {
+        utilities[d.plugin] = d.action === 'install'
+        if (d.plugin === 'trends') history = []
+        else if (d.discard) {
+          cached = 0
+          warm = false
+        }
+      }
+      return utilities
+    }
+    if (path === 'previews') {
+      if (d.action === 'auto') {
+        warm = true
+        cached = items().length
+      }
+      if (d.action === 'demand' || d.action === 'clear') warm = false
+      if (d.action === 'clear') cached = 0
+      if (d.action === 'pause' || d.action === 'resume') paused = d.action === 'pause'
+      return preview()
+    }
+    if (path === 'priority') {
+      if (d.order) policy.order = d.order
+      if (d.enabled !== undefined) policy.automatic = d.enabled
+      const found = batches.find((b) => b.id === d.id)
+      if (found) {
+        batches = batches.filter((b) => b !== found)
+        if (d.action === 'top') batches.unshift(found)
+      }
+      return policy
+    }
+    if (path === 'tasks/failures') return failures(d)
+    if (path === 'duplicates/groups') return groups(String(d.kind), d.page)
+    const p =
+      d.target === 'duplicates'
+        ? 'onepic.duplicates'
+        : d.target === 'video'
+          ? 'onepic.video'
+          : 'onepic.vision'
+    if (path === 'ocr/batch') return batch('onepic.ocr', d)
+    if (path === 'duplicates/batch') return batch('onepic.duplicates', d)
+    if (path === 'vision/batch') return batch(p, d)
+    if (path === 'ocr/status') return ocr()
+    if (path.startsWith('ocr/')) {
+      const [, id, task] = path.split('/')
+      if (method === 'DELETE') text.jobs.delete(id)
+      else text.jobs.set(id, { state: task === 'pause' ? 'paused' : 'queued' })
+      return ocr()
+    }
+    if (path === 'inference' || path === 'plugins/ocr' || path === 'plugins/ocr/install') {
+      const q = path === 'inference' ? queues[p] : text
+      if (d.action === 'install' || d.action === 'uninstall') {
+        q.installed = d.action === 'install'
+        if (d.discard) q.jobs.clear()
+      }
+      if (d.action === 'enhanced') enhanced = !!d.enabled
+      if (d.action === 'pause' || d.action === 'resume') q.suspended = d.action === 'pause'
+      if (d.suspended !== undefined) q.suspended = d.suspended
+      return q === text ? ocr() : inference()
+    }
+    throw Error('Unsupported demo operation')
+  }
+  return {
+    run,
+    items,
+    folders,
+    browse,
+    bind,
+    trash,
+    scan,
+    users,
+    mountOf,
+    indexed: (plugin: Plugin, id: string) =>
+      queues[plugin].installed && queues[plugin].jobs.get(id)?.state === 'complete',
+  }
+}

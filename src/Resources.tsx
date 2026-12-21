@@ -1,3 +1,4 @@
+import { operation } from './operations'
 import { useEffect, useState } from 'react'
 import {
   Activity,
@@ -69,7 +70,7 @@ type Workload = {
   previewMs: number
   ocrMs: number
 }
-type Report = {
+export type Report = {
   schedule: { reserve: number }
   workload: Workload
   host: Meter
@@ -259,7 +260,7 @@ export function ScanSchedule({ ocr }: { ocr: Ocr }) {
     busy(true)
     warn(false)
     try {
-      const response = await fetch('/api/v1/resources', {
+      const response = await operation('resources', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ minutes }),
@@ -308,7 +309,7 @@ export function Resources({ ocr, folders, plugins }: { ocr: Ocr; folders: () => 
     busy(true)
     warn(false)
     try {
-      const response = await fetch('/api/v1/resources', {
+      const response = await operation('resources', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -330,7 +331,7 @@ export function Resources({ ocr, folders, plugins }: { ocr: Ocr; folders: () => 
     async function refresh() {
       try {
         if (document.hidden) return
-        const res = await fetch('/api/v1/resources', { signal })
+        const res = await operation('resources', { signal })
         if (res.status === 401) return ocr.lock()
         if (!res.ok) throw Error()
         const value = await res.json()

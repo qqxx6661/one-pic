@@ -1,6 +1,7 @@
+import { operation } from './operations'
 import { useState, type ReactNode } from 'react'
 import { Comparisons, FailureList } from './QueueDetails'
-import { showcase, type Media } from './library'
+import { type Media } from './library'
 import { Copy, ArrowUp, ArrowDown, ArrowUpDown, Film, Images, Play, ScanText } from 'lucide-react'
 import { Batch } from './Batch'
 import { Disclosure } from './Disclosure'
@@ -57,11 +58,11 @@ export function TaskCenter({
   async function update(
     data: { action: 'order'; order: Plugin[] } | { action: 'automatic'; enabled: boolean },
   ) {
-    if (showcase || saving) return
+    if (saving) return
     save(true)
     notify('')
     try {
-      const res = await fetch('/api/v1/priority', {
+      const res = await operation('priority', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),

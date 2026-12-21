@@ -1,3 +1,4 @@
+import { operation } from './operations'
 import { useEffect, useRef, useState } from 'react'
 import { HardDrive, Pause, Play, Trash2 } from 'lucide-react'
 
@@ -168,7 +169,7 @@ export function PreviewSettings({ refresh }: { refresh: () => void }) {
     let initial = true
     async function refresh() {
       try {
-        const response = await fetch(api, { signal: controller.signal })
+        const response = await operation('previews', { signal: controller.signal })
         if (!response.ok) throw Error()
         const data: Cache = await response.json()
         if (controller.signal.aborted) return
@@ -198,7 +199,7 @@ export function PreviewSettings({ refresh }: { refresh: () => void }) {
     setPending(true)
     setError(false)
     try {
-      const response = await fetch(api, {
+      const response = await operation('previews', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, confirm }),

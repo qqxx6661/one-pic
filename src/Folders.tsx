@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { ChevronRight, Folder, LockKeyhole, Pencil, Trash2 } from 'lucide-react'
+import { ChevronRight, Trash2 } from 'lucide-react'
 import { showcase, type Media } from './library'
+import { simulation } from './operations'
 
 type Mode = 'ro' | 'rw'
 export type Choice = { relative: string; token?: string; unavailable?: boolean }
@@ -18,16 +19,8 @@ type Trashed = { id: string; mount: string; title: string; created: number }
 type Storage = { folders: FolderInfo[]; trash: Trashed[] }
 type Action = 'restore' | 'purge'
 
-const sampleFolders: FolderInfo[] = ['镰仓的夏天', '山间徒步'].map((name, i) => ({
-  name,
-  id: String(i),
-  allowWrite: true,
-  mode: 'ro',
-}))
-const sampleFolder = (id: string) => (Number(id.slice(1)) < 9 ? '0' : '1')
-
 export function useFolders(lock: () => void, toast: (text: string) => void) {
-  const [data, set] = useState<Storage>({ folders: showcase ? sampleFolders : [], trash: [] })
+  const [data, set] = useState<Storage>({ folders: simulation?.folders ?? [], trash: [] })
   const [saving, setSaving] = useState(false)
   async function refresh() {
     if (showcase) return
@@ -73,21 +66,12 @@ export function useFolders(lock: () => void, toast: (text: string) => void) {
     ...data,
     saving,
     refresh,
-    samples(items: Media[]) {
-      if (!showcase) return items
-      return items
-        .filter((item) => !data.trash.some((t) => t.id === item.id))
-        .map((item) => {
-          const root = data.folders.find((f) => f.id === sampleFolder(item.id))!
-          return { ...item, writable: root.mode === 'rw', folder: root.name }
-        })
-    },
     async browse(
       id: string,
       location: { relative: string; after: string },
       signal: AbortSignal,
     ): Promise<BrowsePage | undefined> {
-      if (showcase) return
+      if (showcase) return simulation!.browse(id, location.relative)
       const res = await fetch('/api/v1/folders/' + id + '/browse', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -118,155 +102,37 @@ export function useFolders(lock: () => void, toast: (text: string) => void) {
           confirmWrite,
           confirmRemove,
         },
-        () => data,
+        () => {
+          simulation!.bind(folder.id, selection, mode)
+          return { ...data, folders: [...simulation!.folders] }
+        },
       )
       if (!ok) await refresh().catch(() => {})
       return ok
     },
-    mode(folder: FolderInfo, mode: Mode) {
-      return write(
-        'folders/' + folder.id,
-        { mode, previous: folder.mode, revision: folder.revision, confirmWrite: mode === 'rw' },
-        () => ({
-          ...data,
-          folders: data.folders.map((f) => (f.id === folder.id ? { ...f, mode } : f)),
-        }),
-      )
-    },
     remove(item: Media) {
-      return write('media/' + item.id + '/trash', { confirm: 'trash', version: item.version }, () => ({
-        ...data,
-        trash: [
-          { id: item.id, mount: sampleFolder(item.id), title: item.title, created: Date.now() },
-          ...data.trash,
-        ],
-      }))
+      return write('media/' + item.id + '/trash', { confirm: 'trash', version: item.version }, () => {
+        simulation!.trash(item.id, true)
+        return {
+          ...data,
+          trash: [
+            { id: item.id, mount: simulation!.mountOf(item.id), title: item.title, created: Date.now() },
+            ...data.trash,
+          ],
+        }
+      })
     },
     handle(item: Trashed, action: Action) {
-      return write('trash/' + item.id + '/' + action, { confirm: action }, () => ({
-        ...data,
-        trash: data.trash.filter((t) => t.id !== item.id),
-      }))
+      return write('trash/' + item.id + '/' + action, { confirm: action }, () => {
+        simulation!.trash(item.id, false)
+        return { ...data, trash: data.trash.filter((t) => t.id !== item.id) }
+      })
     },
   }
 }
 type Props = {
   store: ReturnType<typeof useFolders>
   changed: (text: string) => Promise<void>
-}
-
-export function DemoFolders({ store, changed }: Props) {
-  const [edit, select] = useState<FolderInfo>()
-  const [mode, choose] = useState<Mode>('ro')
-  const [confirmed, confirm] = useState(false)
-  const busy = store.saving
-  async function apply() {
-    if (edit && (await store.mode(edit, mode))) {
-      select(undefined)
-      await changed(mode === 'ro' ? '目录已设为只读' : '目录已设为读写')
-    }
-  }
-  if (edit)
-    return (
-      <section className="folderPanel">
-        <h3>{edit.mode ? '目录权限' : '添加目录'}</h3>
-        <div className="folderName">
-          <Folder size={18} />
-          {edit.name}
-        </div>
-        <div role="radiogroup" aria-label="目录权限">
-          {(['ro', 'rw'] as const).map((m) => (
-            <label className={'modeOption' + (mode === m ? ' chosen' : '')} key={m}>
-              <input
-                type="radio"
-                name="permission"
-                checked={mode === m}
-                disabled={m === 'rw' && !edit.allowWrite}
-                onChange={() => {
-                  choose(m)
-                  confirm(false)
-                }}
-              />
-              <span>
-                <strong>{m === 'ro' ? '只读' : '读写'}</strong>
-                <small>
-                  {m === 'ro'
-                    ? '可以浏览、收藏和搜索，原件保持不变。'
-                    : edit.allowWrite
-                      ? '在图库删除时，原件会从原目录移入回收站。'
-                      : '此目录仅开放读取权限。'}
-                </small>
-              </span>
-            </label>
-          ))}
-        </div>
-        {mode === 'rw' && edit.mode !== mode && (
-          <label className="confirmWrite">
-            <input type="checkbox" checked={confirmed} onChange={(e) => confirm(e.target.checked)} />
-            我了解删除会影响原文件和使用它的其他应用
-          </label>
-        )}
-        <div className="folderButtons">
-          <button className="soft" disabled={busy} onClick={() => select(undefined)}>
-            取消
-          </button>
-          <button
-            className="primary"
-            disabled={busy || mode === edit.mode || (mode === 'rw' && !confirmed)}
-            onClick={apply}
-          >
-            {edit.mode ? '保存权限' : '确认添加'}
-          </button>
-        </div>
-      </section>
-    )
-  return (
-    <section className="folderPanel">
-      <div className="row">
-        <h3>图库目录</h3>
-      </div>
-      {store.folders.map((f) => (
-        <button
-          key={f.id}
-          className="folderRow"
-          onClick={() => {
-            select(f)
-            choose(f.mode ?? 'ro')
-            confirm(false)
-          }}
-        >
-          <Folder size={19} />
-          <strong>
-            {f.name}
-            {!!f.selection?.length && (
-              <span className="sourceSummary">
-                {f.selection
-                  .map((c) => (c.relative || '整个目录') + (c.unavailable ? '（不可访问）' : ''))
-                  .join('、')}
-              </span>
-            )}
-          </strong>
-          <small>
-            {f.mode === 'rw' ? (
-              <>
-                <Pencil size={13} />
-                读写
-              </>
-            ) : f.mode === 'ro' ? (
-              <>
-                <LockKeyhole size={13} />
-                只读
-              </>
-            ) : (
-              '添加目录'
-            )}
-          </small>
-          <ChevronRight size={15} />
-        </button>
-      ))}
-      <Trash store={store} changed={changed} />
-    </section>
-  )
 }
 
 export function Trash({ store, changed }: Props) {

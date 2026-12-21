@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, Folder, KeyRound, Plus, ShieldCheck, UserRound, X } from 'lucide-react'
 import type { Choice, useFolders } from './Folders'
+import { simulation } from './operations'
 import { showcase } from './library'
 import './accounts.css'
 
@@ -16,7 +17,10 @@ type Grant = { mount: string; relative: string; token: string }
 type Member = User & { grants: Grant[]; disabled: boolean; revision: number }
 type Store = ReturnType<typeof useFolders>
 async function api(path: string, data?: object) {
-  if (showcase) throw Error()
+  if (showcase) {
+    if (path === 'users') return simulation!.users(data)
+    throw Error()
+  }
   const r = await fetch(
     '/api/' + path,
     data
@@ -480,7 +484,7 @@ export function Accounts({ store, lock }: { store: Store; lock: () => void }) {
       : [],
   )
   useEffect(() => {
-    if (showcase || editor || saving) return
+    if (editor || saving) return
     let stopped = false
     async function refresh() {
       try {
@@ -536,7 +540,9 @@ export function Accounts({ store, lock }: { store: Store; lock: () => void }) {
       edit(undefined)
       report(
         action === 'create'
-          ? '普通账号已创建，首次登录需要修改初始密码。'
+          ? showcase
+            ? '示例账号已创建。'
+            : '普通账号已创建，首次登录需要修改初始密码。'
           : action === 'reset'
             ? '密码已重置，用户需要设置自己的密码。'
             : '账号设置已保存。',
@@ -566,6 +572,7 @@ export function Accounts({ store, lock }: { store: Store; lock: () => void }) {
         )}
       </div>
       <p className="intro">
+        {showcase && '可试用示例账号授权，无需填写密码。'}
         普通用户只能浏览、搜索和收藏获授权的内容。管理目录、插件及原件的权限由超级管理员保留。
       </p>
       {error && <p role="alert">{error}</p>}
@@ -588,8 +595,16 @@ export function Accounts({ store, lock }: { store: Store; lock: () => void }) {
                 : '可见文件夹'}{' '}
             {editor.user?.username}
           </h2>
-          {editor.action === 'create' && <Identity />}
-          {editor.action !== 'access' && <NewPassword temporary />}
+          {editor.action === 'create' &&
+            (showcase ? (
+              <label>
+                示例昵称
+                <input name="username" autoComplete="off" placeholder="例如 家人" required maxLength={24} />
+              </label>
+            ) : (
+              <Identity />
+            ))}
+          {!showcase && editor.action !== 'access' && <NewPassword temporary />}
           {editor.action !== 'reset' && (
             <>
               <h3>可见文件夹</h3>
@@ -665,10 +680,12 @@ export function Accounts({ store, lock }: { store: Store; lock: () => void }) {
                     <button disabled={saving} className="textBtn" onClick={() => open('access', u)}>
                       可见文件夹
                     </button>
-                    <button disabled={saving} className="textBtn" onClick={() => open('reset', u)}>
-                      <KeyRound size={14} />
-                      重置密码
-                    </button>
+                    {!showcase && (
+                      <button disabled={saving} className="textBtn" onClick={() => open('reset', u)}>
+                        <KeyRound size={14} />
+                        重置密码
+                      </button>
+                    )}
                     <button
                       disabled={saving}
                       className="textBtn"

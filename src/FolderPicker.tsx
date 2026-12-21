@@ -1,3 +1,4 @@
+import { showcase } from './library'
 import { useEffect, useState } from 'react'
 import { ArrowUp, ChevronRight, Folder, FolderOpen, LockKeyhole, X } from 'lucide-react'
 import type { FolderInfo, Choice, BrowsePage, useFolders } from './Folders'
@@ -40,7 +41,7 @@ export function FolderPicker({ store, done }: Props) {
               <ChevronRight size={15} />
             </button>
           ))}
-          <MappingHelp />
+          {!showcase && <MappingHelp />}
         </section>
         {root && (
           <section className="folderSelection">

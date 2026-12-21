@@ -613,3 +613,29 @@
     padding: 7px 8px;
   }
 }
+
+.queueCenter .foldHead {
+  scroll-margin-top: calc(var(--header) + 14px);
+}
+.demoBadge {
+  color: #2353b1;
+  font-size: 12px;
+  font-weight: 600;
+  background: #eff4ff;
+  border: 1px solid #d9e5ff;
+  border-radius: 8px;
+  padding: 5px 8px;
+  white-space: nowrap;
+}
+.demoBadge:hover {
+  background: #e2edff;
+}
+@media (max-width: 385px) {
+  .headerActions:has(.demoBadge) {
+    gap: 6px;
+  }
+  .demoBadge {
+    padding: 4px 6px;
+    font-size: 11px;
+  }
+}
