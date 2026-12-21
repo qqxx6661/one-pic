@@ -20,7 +20,8 @@
   --danger: #b22c38;
   --danger-soft: #fae6e6;
   --serif: Georgia, 'Times New Roman', 'Songti SC', STSong, 'Noto Serif CJK SC', 'Source Han Serif SC', serif;
-  --pad: max(5.4vw, 74px);
+  --pad: clamp(32px, 3.2vw, 68px);
+  --rail: clamp(180px, 15vw, 236px);
   --header: 76px;
   --bar-bottom: 0px;
   background: var(--paper);
@@ -112,36 +113,6 @@ header {
 .brand span {
   color: var(--accent);
 }
-.primaryNav,
-.pocketNav {
-  display: flex;
-  align-items: center;
-  gap: clamp(20px, 2vw, 36px);
-  white-space: nowrap;
-}
-.primaryNav button {
-  position: relative;
-  height: 46px;
-  color: var(--secondary);
-  font-weight: 500;
-  gap: 4px;
-}
-.primaryNav button[aria-current],
-.primaryNav button:hover,
-.primaryNav .manageMenu[aria-expanded='true'] {
-  color: var(--ink);
-}
-.primaryNav button[aria-current]::after,
-.primaryNav .manageMenu[aria-expanded='true']::after {
-  content: '';
-  position: absolute;
-  bottom: 2px;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: var(--accent);
-}
-.primaryNav button:not(.manageMenu) svg,
 .pocketNav,
 .quickSearch {
   display: none;
@@ -680,14 +651,11 @@ main:not(.galleryPage, .booksPage) {
 }
 @media (max-width: 1150px) {
   :root {
-    --pad: 42px;
+    --pad: 26px;
     --header: 68px;
   }
   header {
     gap: 24px;
-  }
-  .primaryNav {
-    gap: 17px;
   }
   .headerActions {
     gap: 10px;
@@ -712,9 +680,6 @@ main:not(.galleryPage, .booksPage) {
   }
 }
 @media (max-width: 960px) {
-  .primaryNav {
-    gap: 14px;
-  }
   header {
     gap: 19px;
   }
@@ -735,14 +700,13 @@ main:not(.galleryPage, .booksPage) {
     --header: 64px;
     --bar-bottom: calc(60px + env(safe-area-inset-bottom));
   }
-  .primaryNav {
-    display: none;
-  }
   .brandArea {
     gap: 8px;
   }
   .pocketNav {
     display: flex;
+    align-items: center;
+    white-space: nowrap;
     position: fixed;
     bottom: 0;
     left: 0;
@@ -1116,33 +1080,111 @@ main:not(.galleryPage, .booksPage) {
     scroll-behavior: auto !important;
   }
 }
+
+/* The phone drawer and the desktop sidebar share the same navigation and permissions. */
 @media (min-width: 861px) {
-  .rail .browseLink,
-  .rail .navLabel,
+  :root {
+    --nav-pad: clamp(22px, 2.25vw, 38px);
+  }
+  header {
+    padding-left: 0;
+    gap: var(--pad);
+  }
+  .brandArea {
+    width: var(--rail);
+    padding-left: var(--nav-pad);
+    height: 100%;
+    border-right: 1px solid var(--line);
+  }
+  .searchBar {
+    width: clamp(270px, 29vw, 480px);
+    margin: 0 auto 0 0;
+  }
+  .accountButton,
+  .headerActions .avatar,
+  .shade,
   .rail .mobile.row {
     display: none !important;
   }
   .rail {
-    top: calc(var(--header) - 4px);
-    left: calc(var(--pad) + 280px);
-    bottom: auto;
-    max-height: calc(100dvh - var(--header) - 12px);
+    top: var(--header);
+    width: var(--rail);
+    z-index: 9;
+    padding: clamp(12px, 3.4vh, 38px) calc(var(--nav-pad) - 14px) 20px;
+    background: var(--paper);
+    border-color: var(--line);
     transform: none;
-    padding: 10px 12px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    box-shadow: 0 12px 38px #211b121c;
+    visibility: visible;
+    scrollbar-width: thin;
+  }
+  .rail nav button {
+    position: relative;
+    padding: 0 14px;
+    gap: 13px;
+    margin: 0 0 3px;
+    height: clamp(36px, 5.1vh, 47px);
+    border-radius: 4px;
+  }
+  .rail nav button.selected {
+    background: none;
+    font-weight: 600;
+  }
+  .rail nav button.selected::before {
+    position: absolute;
+    content: '';
+    height: 18px;
+    width: 2px;
+    background: currentColor;
+    left: 0;
+  }
+  .rail nav svg {
+    width: 18px;
+    height: 18px;
+  }
+  .rail .navLabel {
+    border-top: 1px solid var(--line);
+    padding: clamp(10px, 2.3vh, 24px) 0 0;
+    margin: clamp(8px, 2vh, 22px) 14px 8px;
+    font-size: 12px;
+    letter-spacing: 0.11em;
   }
   .sideFoot {
-    padding-top: 5px;
+    padding-top: 14px;
+    margin: 0 8px;
+  }
+  .sideFoot .storage {
+    padding: 16px 6px 4px;
+    gap: 8px;
   }
   .sideFoot .appVersion {
-    text-align: left;
-    padding: 0 12px;
+    padding: 6px 0 0 34px;
+    font-size: 11px;
   }
-  .shade {
-    background: transparent;
-    z-index: 9;
+  main {
+    margin-left: var(--rail);
+  }
+}
+@media (min-width: 861px) and (max-width: 1120px) {
+  .albumFeature {
+    grid-template-columns: minmax(260px, 43%) minmax(0, 1fr);
+  }
+  .featureText {
+    padding: 20px;
+  }
+  .featureCover {
+    min-height: 265px;
+  }
+  .featureNav {
+    margin-top: 18px;
+  }
+  .heading {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .heading .controls {
+    gap: 12px;
+  }
+  .albumGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

@@ -89,8 +89,8 @@ const primary = [
 ] as const
 const nav = [
   ...primary,
-  ['图库文件夹', Folder],
   ['智能搜索', Sparkles],
+  ['图库文件夹', Folder],
   ['任务中心', ListChecks],
   ['资源监控', Activity],
   ['插件中心', Puzzle],
@@ -263,6 +263,13 @@ function App({ user }: { user?: User }) {
   const [page, setPage] = useState<Page>(demoPage)
   const [findPlugin, setFindPlugin] = useState(false)
   const [drawer, setDrawer] = useState(false)
+  useEffect(() => {
+    if (!drawer) return
+    const desktop = window.matchMedia('(min-width: 861px)')
+    const dismiss = () => setDrawer(false)
+    desktop.addEventListener('change', dismiss)
+    return () => desktop.removeEventListener('change', dismiss)
+  }, [drawer])
   const [sheet, setSheet] = useState<Sheet>(null)
   const [showDemo, setShowDemo] = useState(!disk && persisted('showDemo', true))
   const [personal, setPersonal] = useState<Media[]>([])
@@ -824,23 +831,17 @@ function App({ user }: { user?: User }) {
     <>
       <header className={page === '智能搜索' ? 'searching' : undefined}>
         <div className="brandArea">
-          <button aria-label="展开导航" className="icon mobile" onClick={() => setDrawer(true)}>
+          <button
+            aria-label="展开导航"
+            aria-controls="libraryNav"
+            aria-expanded={drawer}
+            className="icon mobile"
+            onClick={() => setDrawer(true)}
+          >
             <Menu />
           </button>
           <button aria-label="One Pic 首页" onClick={() => go('图库')}>
             <Brand />
-          </button>
-        </div>
-        <div className="primaryNav" role="navigation" aria-label="浏览">
-          {tabs}
-          <button
-            className="manageMenu"
-            aria-expanded={drawer}
-            aria-controls="libraryNav"
-            onClick={() => setDrawer(!drawer)}
-          >
-            {reader ? '更多' : '管理'}
-            <ChevronDown size={14} />
           </button>
         </div>
         <form
@@ -939,12 +940,13 @@ function App({ user }: { user?: User }) {
                 : managed || !['图库文件夹', '资源监控', '账号管理'].includes(name),
             )
             .map(([name, Icon]) => (
-              <div
-                key={name}
-                className={primary.some(([label]) => name === label) ? 'browseLink' : undefined}
-              >
+              <div key={name}>
                 {name === '图库文件夹' && <div className="navLabel">管理</div>}
-                <button className={name === page ? 'selected' : ''} onClick={() => go(name)}>
+                <button
+                  aria-current={name === page ? 'page' : undefined}
+                  className={name === page ? 'selected' : ''}
+                  onClick={() => go(name)}
+                >
                   <Icon size={20} strokeWidth={name === page ? 2.15 : 1.8} />
                   {name}
                 </button>
@@ -964,11 +966,7 @@ function App({ user }: { user?: User }) {
             <div>
               <strong>{disk ? user?.username : showDemo ? '示例图库' : '本机图库'}</strong>
               <small>
-                {disk
-                  ? '我的账号 · ' + (reader ? '普通用户' : '超级管理员')
-                  : showcase
-                    ? '公开演示 · 刷新重置'
-                    : '本地模式'}
+                {disk ? (reader ? '普通用户' : '超级管理员') : showcase ? '刷新后重置' : '本地模式'}
               </small>
             </div>
             <Settings2 size={17} />
