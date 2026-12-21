@@ -59,11 +59,14 @@ func desktopCheck(_ web: WKWebView) async {
                 const han=await request('v1/search/ocr',{query:'上海'})
                 if(!hits.hits.length || !han.hits.length)return 'OCR output '+ JSON.stringify((await request('v1/search/ocr',{query:'',mediaId:items.find(f=>f.title==='test-label.jpg').id})).hits.map(x=>x.text))
                 const found=await request('v1/search/vision',{query:'旅行',broad:true})
-                if(!Array.isArray(found.media))return 'semantic search unavailable'
+                if(!found.media.some(m=>m.video && Number.isFinite(m.atMs)))return 'no video hit for 旅行'
               }else{
                 if(photo.writable || !(await request('v1/ocr')).engine)return 'lost state'
                 const info=await request('v1/inference')
                 if(!info.scenes.installed || !info.duplicates.installed)return 'lost plugins'
+                if(localStorage.getItem('onepic:disk-collapsed')!=='true')return 'lost appearance'
+                await request('v1/folders/'+folders[0].id,{mode:'rw',previous:'ro',confirmWrite:true,revision:folders[0].revision})
+                if(!(await request('media')).find(f=>f.id===photo.id)?.writable)return 'read-write switch'
               }
               return 'OK'
             } catch(error) {return error.message}
@@ -73,6 +76,11 @@ func desktopCheck(_ web: WKWebView) async {
         web.reload()
         for _ in 0..<100 {
             if (try? await web.evaluateJavaScript("!!document.querySelector('nav button[aria-label=插件中心]') && !!document.querySelector('.openTile')")) as? Bool == true {
+                if seed {
+                    let clicked = try await web.evaluateJavaScript("!!document.querySelector('button[aria-label=收起侧栏]') && (document.querySelector('button[aria-label=收起侧栏]').click(),true)")
+                    guard clicked as? Bool == true else { print("No sidebar toggle"); exit(1) }
+                    try await Task.sleep(nanoseconds:500_000_000)
+                }
                 print("PASS sandboxed desktop",seed ? "setup, HEIC, photos, videos, trash, restore, permissions, OCR, scenes, duplicates, SigLIP" : "login, restored bookmarks, plugins and permissions")
                 NSApp.terminate(nil)
                 return

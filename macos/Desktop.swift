@@ -4,7 +4,7 @@ import LocalAuthentication
 import Darwin
 
 @main @MainActor
-final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     private let child = Process()
     private let input = Pipe()
     private let output = Pipe()
@@ -215,9 +215,42 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             reply["folder"] = folder
         } catch { reply["error"] = true }
     }
+    // The temporary WebKit store has a new origin at every launch. Keep only
+    // presentation preferences, never cookies, credentials or gallery content.
+    private let appearanceKey = "onepic.desktop.appearance"
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "appearance", message.frameInfo.isMainFrame,
+              message.frameInfo.securityOrigin.host == "127.0.0.1",
+              message.frameInfo.securityOrigin.port == base?.port,
+              let body = message.body as? [String:String], let key = body["key"],
+              let value = body["serialized"], value.utf8.count <= 256 else { return }
+        switch key {
+        case "theme": guard ["\"auto\"","\"light\"","\"dark\""].contains(value) else { return }
+        case "disk-collapsed","disk-small": guard value == "true" || value == "false" else { return }
+        case "disk-flags":
+            guard let flags = try? JSONDecoder().decode([String:Bool].self,from:Data(value.utf8)),
+                  Set(flags.keys) == Set(["scenes","vision","ocr","summary"]) else { return }
+        default: return
+        }
+        var saved = UserDefaults.standard.stringDictionary(forKey:appearanceKey) ?? [:]
+        saved[key] = value
+        UserDefaults.standard.set(saved,forKey:appearanceKey)
+    }
     private func display(_ url:URL,_ secret:String) async {
         let settings = WKWebViewConfiguration()
         settings.websiteDataStore = .nonPersistent()
+        settings.userContentController.add(self,name:"appearance")
+        if let saved = UserDefaults.standard.stringDictionary(forKey:appearanceKey),
+           let data = try? JSONEncoder().encode(saved), let json = String(data:data,encoding:.utf8) {
+            let script = """
+              if (location.origin === 'http://127.0.0.1:\(url.port!)') {
+                for (const [key, value] of Object.entries(\(json))) {
+                  if (localStorage.getItem('onepic:'+key) === null) localStorage.setItem('onepic:'+key, value)
+                }
+              }
+              """
+            settings.userContentController.addUserScript(WKUserScript(source:script,injectionTime:.atDocumentStart,forMainFrameOnly:true))
+        }
         let cookies = HTTPCookie.cookies(withResponseHeaderFields:["Set-Cookie":"onepicDesktop=\(secret); Path=/; HttpOnly; SameSite=Strict"],for:url)
         guard let cookie = cookies.first else { fail("无法建立本机连接。"); return }
         await settings.websiteDataStore.httpCookieStore.setCookie(cookie)

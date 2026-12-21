@@ -194,7 +194,14 @@ export function read<T>(key: string, initial: T): T {
 }
 export function save(key: string, value: unknown) {
   try {
-    localStorage.setItem('onepic:' + key, JSON.stringify(value))
+    const serialized = JSON.stringify(value)
+    localStorage.setItem('onepic:' + key, serialized)
+    if (desktop && ['theme', 'disk-collapsed', 'disk-small', 'disk-flags'].includes(key)) {
+      const host = window as Window & {
+        webkit?: { messageHandlers?: { appearance?: { postMessage: (message: object) => void } } }
+      }
+      host.webkit?.messageHandlers?.appearance?.postMessage({ key, serialized })
+    }
     return true
   } catch {
     return false
