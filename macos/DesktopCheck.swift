@@ -23,8 +23,8 @@ func desktopCheck(_ web: WKWebView) async {
               const folders=(await request('v1/folders')).folders
               if(folders.length!==1 || folders[0].mode!==(seed?'rw':'ro'))return 'unexpected scope '+JSON.stringify(folders)
               const items=await request('media')
-              if(items.length!==2)return 'missing media'
-              const photo=items.find(f=>!f.video)
+              if(items.length!==4)return 'missing media'
+              const photo=items.find(f=>f.title==='pic.webp')
               for(const item of items){
                 const image=await fetch(item.poster)
                 if(!image.ok || (await image.blob()).size<64)return 'failed preview '+item.title+' '+image.status
@@ -38,6 +38,27 @@ func desktopCheck(_ web: WKWebView) async {
                 if(trash.length!==1)return 'trash failure'
                 await request('v1/trash/'+trash[0].id+'/restore',{confirm:'restore'})
                 await request('v1/folders/'+folders[0].id,{mode:'ro',previous:'rw',revision:folders[0].revision})
+                await request('v1/desktop',{action:'models'})
+                for (const target of ['photo','video']) {
+                  await request('v1/inference',{target,action:'install'})
+                  await request('v1/vision/batch',{action:'start',scope:'all',target})
+                }
+                await request('v1/inference',{target:'photo',action:'enhanced',enabled:true})
+                await request('v1/ocr/batch',{action:'start',kind:'all',scope:'all'})
+                for (const name of ['scenes','duplicates'])await request('v1/'+name+'/batch',{action:'start',scope:'all'})
+                let stats
+                for(let i=0;i<145;i++){
+                  const o=await request('v1/ocr/status',{ids:[]})
+                  const v=await request('v1/inference')
+                  stats=[o.counts,v.counts,v.video.counts,v.scenes.counts,v.duplicates.counts]
+                  if(stats.every(c=>!c.running && !c.queued))break
+                  await new Promise(resolve=>setTimeout(resolve,500))
+                }
+                if(stats.map(c=>c.complete).join(',')!=='4,3,1,1,3')return 'queue results '+JSON.stringify(stats)
+                const hits=await request('v1/search/ocr',{query:'Shanghai'})
+                if(!hits.hits.length)return 'OCR output '+ JSON.stringify((await request('v1/search/ocr',{query:'',mediaId:items.find(f=>f.title==='test-label.jpg').id})).hits.map(x=>x.text))
+                const found=await request('v1/search/vision',{query:'旅行',broad:true})
+                if(!Array.isArray(found.media))return 'semantic search unavailable'
               }else{
                 if(photo.writable || !(await request('v1/ocr')).engine)return 'lost state'
                 const info=await request('v1/inference')
@@ -51,7 +72,7 @@ func desktopCheck(_ web: WKWebView) async {
         web.reload()
         for _ in 0..<100 {
             if (try? await web.evaluateJavaScript("!!document.querySelector('nav button[aria-label=插件中心]') && !!document.querySelector('.openTile')")) as? Bool == true {
-                print("PASS sandboxed desktop",seed ? "setup, folders, plugins, media, trash, restore, permissions" : "login, restored bookmarks, plugins and permissions")
+                print("PASS sandboxed desktop",seed ? "setup, HEIC, photos, videos, trash, restore, permissions, OCR, scenes, duplicates, SigLIP" : "login, restored bookmarks, plugins and permissions")
                 NSApp.terminate(nil)
                 return
             }

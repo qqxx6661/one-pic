@@ -175,7 +175,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             let url:URL
             var preferWrite = true
             #if MAC_SMOKE
-            url = state.deletingLastPathComponent().appendingPathComponent("Fixture",isDirectory:true)
+            url = models ? Bundle.main.resourceURL!.appendingPathComponent("Models",isDirectory:true) : state.deletingLastPathComponent().appendingPathComponent("Fixture",isDirectory:true)
             if !FileManager.default.fileExists(atPath:url.path) {
                 try FileManager.default.copyItem(at:Bundle.main.resourceURL!.appendingPathComponent("Fixture"),to:url)
             }

@@ -57,6 +57,8 @@ if [ "${1:-}" = check ];then
   plutil -replace CFBundleIdentifier -string "local.onepic.check.$(uuidgen)" "$app/Contents/Info.plist"
   mkdir -p "$res/Fixture/假期"
   cp public/demo/0.webp "$res/Fixture/假期/pic.webp"
+  cp tests/fixtures/phone.heic macos/test-label.jpg "$res/Fixture/"
+  cp -R dist-mac/OnePic-SigLIP "$res/Models"
   cp public/demo/2.mp4 "$res/Fixture/clip.mp4"
   host -D MAC_SMOKE macos/DesktopCheck.swift
   python3 - "$bin/OnePic" <<'PY'
