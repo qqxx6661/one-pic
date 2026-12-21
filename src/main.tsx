@@ -1799,7 +1799,7 @@ function App({
                   e.preventDefault()
                   const name = draft.trim()
                   if (!name) return
-                  if ((disk ? albums : [...albums, ...demoAlbums]).some((a) => a.name === name)) {
+                  if ((disk || mac ? albums : [...albums, ...demoAlbums]).some((a) => a.name === name)) {
                     toast('相册已存在')
                     return
                   }

@@ -30,6 +30,16 @@ func exerciseWindow(_ web: WKWebView, player: AVPlayerView) async {
             try await waitFor("document.querySelector('.stage img')?.naturalWidth > 0")
             try await run("document.querySelector('.viewActions button[title=收藏]').click()")
             try await waitFor("!!document.querySelector('.viewActions button[title=取消收藏]')")
+            try await run("document.querySelector('.viewActions button[title=添加到相册]').click()")
+            try await waitFor("!!document.querySelector('input[placeholder=新相册名称]')")
+            try await run("""
+                const field = document.querySelector('input[placeholder=新相册名称]');
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, '山间徒步');
+                field.dispatchEvent(new Event('input', {bubbles: true}));
+                """)
+            try await waitFor("!!document.querySelector('form .field + button.primary:enabled')")
+            try await run("document.querySelector('form .field + button.primary').click()")
+            try await waitFor("!document.querySelector('input[placeholder=新相册名称]')")
             try await run("document.querySelector('.viewer button[aria-label=返回]').click()")
             try await run("document.querySelector('.openTile[aria-label=\"clip.mp4\"]').click()")
             try await waitFor("!!document.querySelector('.macPlay')")
@@ -45,13 +55,15 @@ func exerciseWindow(_ web: WKWebView, player: AVPlayerView) async {
             exit(0)
         }
         try await waitFor("document.querySelectorAll('.openTile').length === 2 && !!document.querySelector('.like.liked')")
+        try await run("document.querySelector('nav button[aria-label=相册]').click()")
+        try await waitFor("document.querySelector('.album h3')?.textContent === '山间徒步' && document.querySelector('.album small')?.textContent === '1 项'")
         try await run("document.querySelector('nav button[aria-label=图库文件夹]').click()")
         try await waitFor("!!document.querySelector('.macFolders .folderSource')")
         try await run("document.querySelector('.folderSource button:last-child').click()")
         try await waitFor("!!document.querySelector('.folderSource .danger')")
         try await run("document.querySelector('.folderSource .danger').click()")
         try await waitFor("!!document.querySelector('.macStart')")
-        print("PASS relaunch, folder bookmark, favorites and removal")
+        print("PASS relaunch, folder bookmark, favorites, album and removal")
         exit(0)
     } catch {
         print("Mac smoke test failed:", error)
