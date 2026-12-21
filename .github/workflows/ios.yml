@@ -1,0 +1,28 @@
+name: iPhone client lab
+on:
+  push:
+    branches: [feat/ios-lab]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build for an Apple Silicon simulator
+        working-directory: ios
+        run: |
+          command -v xcodegen || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          xcodegen generate
+          xcodebuild -quiet -scheme OnePic -project OnePic.xcodeproj -derivedDataPath build -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+          ditto -c -k --keepParent build/Build/Products/Debug-iphonesimulator/OnePic.app OnePic-iOS-Simulator.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OnePic-iOS-Simulator
+          path: ios/OnePic-iOS-Simulator.zip
+          retention-days: 7

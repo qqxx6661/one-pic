@@ -2,7 +2,7 @@ name: Build and test One Pic
 on:
   push:
     branches-ignore: [gh-pages]
-    paths-ignore: ['macos/**', '.github/workflows/mac.yml', 'docs/mac.md', 'windows/**', '.github/workflows/windows.yml', '.github/workflows/test.yml']
+    paths-ignore: ['ios/**', '.github/workflows/ios.yml', 'macos/**', '.github/workflows/mac.yml', 'docs/mac.md', 'windows/**', '.github/workflows/windows.yml', '.github/workflows/test.yml']
   pull_request:
 permissions:
   contents: read
