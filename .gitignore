@@ -25,3 +25,5 @@ setup-code.txt
 dist-design/
 
 dist-mac/
+
+.mac-codec/

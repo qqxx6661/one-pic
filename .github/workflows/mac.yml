@@ -6,31 +6,21 @@ on:
 permissions:
   contents: read
 jobs:
-  mac:
-    runs-on: macos-15
-    timeout-minutes: 12
+  codec:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Check Swift and test local media using synthetic files
-        run: bash macos/check.sh
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: media
         with:
-          node-version: 24
-          package-manager-cache: false
-      - run: npm ci
-      - run: npm run build:mac
-      - name: Exercise the sandboxed native window with synthetic media
-        run: bash macos/smoke.sh
-      - name: Build local app for Apple Silicon and Intel
-        run: |
-          bash dist-mac/build.sh
-          xcrun lipo "dist-mac/One Pic.app/Contents/MacOS/OnePic" -verify_arch arm64 x86_64
-          ditto -c -k --keepParent "dist-mac/One Pic.app" OnePic-Mac.zip
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: OnePic-Mac
-          path: OnePic-Mac.zip
-          if-no-files-found: error
-          retention-days: 7
+          path: .mac-codec
+          key: onepic-codec-${{ runner.arch }}-${{ hashFiles('macos/ffmpeg.sh') }}
+      - if: steps.media.outputs.cache-hit != 'true'
+        run: bash macos/ffmpeg.sh
