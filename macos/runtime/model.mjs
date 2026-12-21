@@ -14,6 +14,9 @@ export async function encoder(root, kind) {
   }
   const session = await ort.InferenceSession.create(join(root, kind + '_model_quantized.onnx'), {
     executionProviders: ['cpu'],
+    // Intel Macs lack VNNI. Avoid saturation of the intermediate U8S8 sums
+    // on AVX2, which otherwise distorts multilingual similarity scores.
+    ...(process.arch === 'x64' && { extra: { session: { x64quantprecision: '1' } } }),
     intraOpNumThreads: 1,
     interOpNumThreads: 1,
     enableMemPattern: false,

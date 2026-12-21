@@ -58,8 +58,13 @@ func desktopCheck(_ web: WKWebView) async {
                 const hits=await request('v1/search/ocr',{query:'Shanghai'})
                 const han=await request('v1/search/ocr',{query:'上海'})
                 if(!hits.hits.length || !han.hits.length)return 'OCR output '+ JSON.stringify((await request('v1/search/ocr',{query:'',mediaId:items.find(f=>f.title==='test-label.jpg').id})).hits.map(x=>x.text))
-                const found=await request('v1/search/vision',{query:'旅行',broad:true})
-                if(!found.media.some(m=>m.video && Number.isFinite(m.atMs)))return 'no video hit for 旅行'
+                const matches=[]
+                for(const query of ['旅行','绿色的火车在海边行驶','落日下的渔船']){
+                  const found=await request('v1/search/vision',{query,broad:true})
+                  matches.push(found.media.find(m=>m.video)?.atMs)
+                }
+                if(!Number.isFinite(matches[0]) || matches[1]!==10000 || matches[2]!==15000)
+                  return 'unexpected travel, train, sunset hits '+JSON.stringify(matches)
               }else{
                 if(photo.writable || !(await request('v1/ocr')).engine)return 'lost state'
                 const info=await request('v1/inference')
