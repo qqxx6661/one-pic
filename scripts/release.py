@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 
 REPO = "qqxx6661/one-pic"
 BRANCH = "feat/gallery-prototype"
+ASSETS_BRANCH = "ci/release-assets"
 SITE = "https://qqxx6661.github.io/one-pic/"
 ACCEPT = ", ".join(["application/vnd.oci.image.manifest.v1+json",
                     "application/vnd.docker.distribution.manifest.v2+json"])
@@ -80,10 +81,14 @@ def publish_images(version, sha):
                 raise SystemExit(f"{tag} already exists. Use a new release version.")
         clean(sha)
         subprocess.run(["git", "push", "origin", sha + ":refs/heads/" + BRANCH], check=True)
+    wait_workflow("test.yml", BRANCH, sha)
+
+
+def wait_workflow(workflow, branch, sha):
     # A retry after a partial release can reuse the successful build for this exact commit.
     for _ in range(24):
-        runs = json.loads(output("gh", "run", "list", "-R", REPO, "--workflow", "test.yml",
-                                 "--branch", BRANCH, "--event", "push", "--commit", sha,
+        runs = json.loads(output("gh", "run", "list", "-R", REPO, "--workflow", workflow,
+                                 "--branch", branch, "--event", "push", "--commit", sha,
                                  "--json", "databaseId,status,conclusion", "--limit", "1"))
         if runs:
             run = runs[0]
@@ -196,6 +201,20 @@ def release_assets(version, sha, check):
     print("Verified release", release["html_url"])
 
 
+def publish_desktop(version, sha):
+    # Keep attachment uploads on GitHub. Some authenticated environments support
+    # git and api.github.com but cannot authenticate against uploads.github.com.
+    if output("git", "ls-remote", "--refs", "origin", "refs/tags/v" + version):
+        return  # Always validate existing tags and assets in the caller.
+    desktop_runs(sha)
+    clean(sha)
+    require(remote_head() == sha, "Release branch changed")
+    ref = "refs/heads/" + ASSETS_BRANCH
+    if output("git", "ls-remote", "--refs", "origin", ref).split()[:1] != [sha]:
+        subprocess.run(["git", "push", "origin", sha + ":" + ref], check=True)
+    wait_workflow("release.yml", ASSETS_BRANCH, sha)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Verify an existing release without pushing")
@@ -223,7 +242,9 @@ def main():
                             "GIT_AUTHOR_EMAIL": "qqxx6661@users.noreply.github.com",
                             "GIT_COMMITTER_EMAIL": "qqxx6661@users.noreply.github.com"})
     check_pages(version)
-    release_assets(version,sha,check)
+    if not check:
+        publish_desktop(version, sha)
+    release_assets(version, sha, True)
 
 
 if __name__ == "__main__":

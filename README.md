@@ -78,9 +78,9 @@ GitHub Pages 使用与 NAS 版相同的详情、任务和资源界面。照片�
 
 ### 正式发布
 
-本项目每个正式版本都更新公开演示和 Docker 镜像。维护者使用 Python 3.9+、已登录的 GitHub CLI、Git 和上述构建工具，在干净工作区提交新版本后执行 `npm run release`。命令会预先构建示例，推送当前提交到 `feat/gallery-prototype`，等待 GitHub Actions 测试并发布 GHCR 主镜像、同版 AI 镜像和 `latest`。匿名校验镜像版本、提交和标签通过后，用同一份代码更新 `gh-pages` 并核对线上页面。该命令不会连接或升级 NAS。
+本项目每个正式版本都更新公开演示和 Docker 镜像。维护者使用 Python 3.9+、已登录的 GitHub CLI、Git 和上述构建工具，在干净工作区提交新版本后执行 `npm run release`。命令会预先构建示例，推送当前提交到 `feat/gallery-prototype`，等待 GitHub Actions 测试并发布 GHCR 主镜像、同版 AI 镜像和 `latest`。匿名校验镜像版本、提交和标签通过后，用同一份代码更新 `gh-pages` 并核对线上页面。两种 Mac 包和 Windows 安装包通过验收后，脚本把同一个提交推到 `ci/release-assets`，由 GitHub Actions 为对应提交打版本标签，发布安装包、校验文件和解码器源码。该命令不会连接或升级 NAS。
 
-如果镜像已发布但 Pages 更新中断，可在同一提交重新执行。仅核对当前线上镜像与发布分支、演示站与本地构建是否一致，执行 `npm run release -- --check`。直接推送发布分支只会触发镜像流程。
+如果镜像已发布但 Pages 更新中断，可在同一提交重新执行。遇到 GitHub 构建机容量问题时，只需在对应任务中重跑失败项，然后在原提交重试发布命令。执行 `npm run release -- --check` 可只读核对镜像、演示站、版本标签和附件。仅推送发布分支会遗漏演示站与正式下载页。
 
 ### 单独更新演示
 

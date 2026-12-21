@@ -1,0 +1,41 @@
+name: Publish verified desktop assets
+on:
+  push:
+    branches: [ci/release-assets, ci/release-automation]
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.repository == 'qqxx6661/one-pic' && github.ref == 'refs/heads/ci/release-assets' && !github.event.deleted
+    needs: check-script
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    concurrency: one-pic-desktop-release
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check release branch, image labels and both desktop builds before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -u - <<'PY'
+          from scripts.release import *
+          sha = output("git", "rev-parse", "HEAD")
+          clean(sha)
+          require(remote_head() == sha, "A newer release is already on the branch")
+          version = json.loads(Path("package.json").read_text())["version"]
+          check_images(version, sha)
+          release_assets(version, sha, False)
+          PY
+
+  check-script:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 scripts/test-release.py
