@@ -4,13 +4,20 @@ import ImageIO
 import WebKit
 
 enum Images {
+    // A movie may contain links to other local files or remote tracks.
+    static func localMovie(_ url: URL) -> AVURLAsset {
+        AVURLAsset(url: url, options: [
+            AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue)
+        ])
+    }
+
     // Decode directly to a bounded pixel size. Keep images out of the JS message channel.
     static func jpeg(_ asset: Asset, pixels: Int) throws -> Data {
         let fd = try asset.openFile()
         defer { try? fd.close() }
         let bitmap: CGImage
         if asset.video {
-            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: asset.file))
+            let generator = AVAssetImageGenerator(asset: localMovie(asset.file))
             generator.appliesPreferredTrackTransform = true
             generator.maximumSize = CGSize(width: CGFloat(pixels), height: CGFloat(pixels))
             bitmap = try generator.copyCGImage(at: .zero, actualTime: nil)

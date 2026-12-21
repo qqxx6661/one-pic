@@ -2,6 +2,8 @@
 
 一个面向个人 NAS 的私有图库。目标是在没有 GPU 和外部服务时也能浏览照片、播放视频。需要时再安装插件，按画面或文字找到视频里的具体时刻，读到能跳回原片的全片总结。
 
+**[Mac 本机预览版](docs/mac.md)**　直接在系统选择器里添加只读文件夹，使用原生播放器。开发分支独立试用，无需调整 NAS 部署。
+
 **0.21.0**　[图库文件夹](https://qqxx6661.github.io/one-pic/?v=0.21.0#folders)可以从多个映射中追加子目录，已选范围和权限保持不变。桌面浏览器本机模式可只读关联电脑上的文件夹。[资源监控](https://qqxx6661.github.io/one-pic/?v=0.21.0#resources)内置最近约十分钟的曲线，重启后重新采集。[从 0.20 升级](docs/nas.md#从-github-拉取和升级) · [iOS 和 Windows 计划](docs/platforms.md)
 
 **0.20.0**　[视频时间轴](https://qqxx6661.github.io/one-pic/?v=0.21.0#video)合并镜头、画面文字和检索标签。可选的[视频智能分段插件](docs/video-scenes.md)在主容器使用 CPU 检测切换，按需读取代表画面。[从 0.19 升级](docs/nas.md#从-github-拉取和升级) · [H5 与跨平台规划](docs/platforms.md)

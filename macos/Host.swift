@@ -132,7 +132,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
         panel.contentView = view
         view.controlsStyle = .floating
         view.showsFullScreenToggleButton = true
-        view.player = AVPlayer(url: asset.file)
+        view.player = AVPlayer(playerItem: AVPlayerItem(asset: Images.localMovie(asset.file)))
         movie = panel
         panel.delegate = self
         panel.center()
