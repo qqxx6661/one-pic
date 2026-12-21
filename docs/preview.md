@@ -1,11 +1,13 @@
-# One Pic · 交互原型截图
+# One Pic 0.18.0 · 页面预览
 
-[手机图库](preview/mobile.webp)　·　[搜索“海边”](preview/search.webp)　·　[视频第 8 秒](preview/player.webp)　·　[插件中心](preview/plugins.webp)　·　[任务中心](preview/tasks.webp)　·　[手机任务](preview/tasks-mobile.webp)
+[打开在线演示](https://qqxx6661.github.io/one-pic/?v=0.18.0)　·　[相册](https://qqxx6661.github.io/one-pic/?v=0.18.0#albums)　·　[照片详情](https://qqxx6661.github.io/one-pic/?v=0.18.0#photo)　·　[视频详情](https://qqxx6661.github.io/one-pic/?v=0.18.0#video)
 
-![桌面图库按日期展示两组旅行素材，点击视频可查看摘要和章节](preview/gallery.webp)
+![按日期查看照片和视频，使用右侧时间轴跳转](preview/gallery.webp)
 
-[视频模型实测](colab.md) · [设置目录与回收站](folders.md) · [打开交互演示](https://qqxx6661.github.io/one-pic/) · [体验任务中心](https://qqxx6661.github.io/one-pic/#tasks) · [本机识别实测](video-ocr.md)
+[手机图库](preview/mobile.webp)　·　[相册封面](preview/albums.webp)　·　[夜间查看照片](preview/photo.webp)　·　[搜索“海边”](preview/search.webp)　·　[视频第 8 秒](preview/player.webp)　·　[插件中心](preview/plugins.webp)　·　[任务中心](preview/tasks.webp)　·　[手机任务](preview/tasks-mobile.webp)
 
-这里是静态截图。交互版本中，搜索“海边”后切换到“文字”，点击“江之电经过海边”可定位至视频第 8 秒。点击章节“落日下的渔船”可跳到第 12 秒。
+右上角可选择日间、夜间或跟随系统。进入相册、打开照片或返回图库，明暗设置保持一致。手机在底部切换常用页面，其他功能在左上角菜单里。
 
-常规图库示例采用合成素材与预设索引。Colab 实验报告来自同一批公开短片的实际 CPU 测试。公开演示不连接私人图库，不开放文件导入。插件开关、收藏和相册在刷新后重置。
+在视频详情中点击「江之电经过海边」跳到第 8 秒。画面检索每五秒采样，部分时刻没有可靠匹配。照片详情里的「前往本组查重」会定位到这张照片的完全重复组或画面相似组。
+
+示例只使用合成素材。详情页展示增强 OCR 和画面检索的 [CPU 实测记录](design-preview.md)，切换插件不会重新运行模型。公开站不访问私人图库，账号、任务和资源用量为模拟，刷新后重置。

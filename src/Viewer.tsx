@@ -1,6 +1,9 @@
-import { useRef, useState, useEffect } from 'react'
+import { useRef, useState, useEffect, useLayoutEffect } from 'react'
 import {
   ArrowLeft,
+  Pause,
+  Play,
+  Image,
   CircleDot,
   Heart,
   Download,
@@ -18,6 +21,8 @@ import {
 import { time, type Features, type Media } from './library'
 import type { Ocr } from './Ocr'
 import { PluginDetails } from './PluginDetails'
+import { ThemeMenu } from './Theme'
+import { Poster } from './Previews'
 
 function LiveClip({ clip }: { clip: NonNullable<Media['live']> }) {
   const [compat, setCompat] = useState(false)
@@ -82,7 +87,56 @@ function CameraDetails({ camera: c }: { camera: NonNullable<Media['camera']> }) 
   )
 }
 
+function Filmstrip({
+  order,
+  index,
+  select,
+}: {
+  order: Media[]
+  index: number
+  select: (item: Media) => void
+}) {
+  const center = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    const tile = center.current
+    const strip = tile?.parentElement
+    if (tile && strip) strip.scrollLeft = tile.offsetLeft + (tile.offsetWidth - strip.clientWidth) / 2
+  }, [index])
+  // Limit outstanding previews even when the gallery contains thousands of files.
+  const start = Math.max(0, Math.min(index - 8, order.length - 17))
+  return (
+    <div className="filmstrip" aria-label="胶片条">
+      {order.slice(start, start + 17).map((media, i) => {
+        const current = i + start === index
+        const thumbnail =
+          media.poster &&
+          (media.origin !== 'disk' || (media.poster !== media.url && media.poster !== media.display))
+        return (
+          <button
+            key={media.id}
+            ref={current ? center : undefined}
+            title={media.title}
+            aria-label={media.title}
+            aria-current={current ? 'true' : undefined}
+            onClick={() => {
+              if (!current) select(media)
+            }}
+          >
+            {thumbnail ? <Poster url={media.poster!} /> : <Image size={18} />}
+            {media.video && <Play size={12} fill="currentColor" />}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 type Props = {
+  order: Media[]
+  select: (item: Media) => void
+  slideshow: boolean
+  pause: () => void
+  advance: () => void
   info: boolean
   setInfo: (open: boolean) => void
   compare?: (exact: boolean) => void
@@ -101,6 +155,11 @@ type Props = {
   remove: () => void
 }
 export function Viewer({
+  order,
+  select,
+  slideshow,
+  pause,
+  advance,
   item,
   at,
   flags,
@@ -124,6 +183,16 @@ export function Viewer({
   const [failed, setFailed] = useState(false)
   const [size, setSize] = useState('')
   const [playing, setPlaying] = useState(false)
+  const index = order.findIndex((m) => m.id === item.id)
+  const next = useRef(advance)
+  useEffect(() => {
+    next.current = advance
+  })
+  useEffect(() => {
+    if (!slideshow || (item.video && !failed)) return
+    const timer = window.setTimeout(() => next.current(), 4500)
+    return () => clearTimeout(timer)
+  }, [slideshow, item.video, failed])
   const camera = item.camera
   const date = camera?.takenAt
     ? camera.takenAt.replace('T', ' ').slice(0, 19) + (camera.offset ? ' UTC' + camera.offset : '')
@@ -149,10 +218,25 @@ export function Viewer({
         <button aria-label="返回" onClick={close}>
           <ArrowLeft />
         </button>
-        <strong>{item.title}</strong>
+        <strong title={item.title}>{item.title}</strong>
+        {index >= 0 && order.length > 1 && (
+          <span className="filmIndex">
+            {index + 1}　/　{order.length}
+          </span>
+        )}
         <div className="viewActions">
+          {slideshow && (
+            <button title="暂停轮播" onClick={pause}>
+              <Pause size={20} />
+            </button>
+          )}
+          <ThemeMenu />
           <button disabled={saving} aria-pressed={liked} title={liked ? '取消收藏' : '收藏'} onClick={like}>
-            <Heart size={21} fill={liked ? '#ff647c' : 'none'} color={liked ? '#ff647c' : 'currentColor'} />
+            <Heart
+              size={21}
+              fill={liked ? 'var(--accent)' : 'none'}
+              color={liked ? 'var(--accent)' : 'currentColor'}
+            />
           </button>
           {album && (
             <button title="添加到相册" onClick={album}>
@@ -160,7 +244,13 @@ export function Viewer({
             </button>
           )}
           {!item.video && !playing && (
-            <button title={zoom ? '缩小' : '放大'} onClick={() => setZoom(!zoom)}>
+            <button
+              title={zoom ? '缩小' : '放大'}
+              onClick={() => {
+                pause()
+                setZoom(!zoom)
+              }}
+            >
               {zoom ? <ZoomOut size={21} /> : <ZoomIn size={21} />}
             </button>
           )}
@@ -187,6 +277,7 @@ export function Viewer({
             className="liveToggle"
             aria-pressed={playing}
             onClick={() => {
+              pause()
               setZoom(false)
               setPlaying(!playing)
             }}
@@ -204,7 +295,10 @@ export function Viewer({
             controls
             playsInline
             autoPlay
-            muted={item.origin === 'sample'}
+            muted={slideshow || item.origin === 'sample'}
+            onEnded={() => {
+              if (slideshow) advance()
+            }}
             ref={player}
             src={item.url}
             poster={item.poster}
@@ -221,7 +315,10 @@ export function Viewer({
             onError={() => setFailed(true)}
             src={item.display ?? item.url}
             alt={item.title}
-            onClick={() => setZoom(!zoom)}
+            onClick={() => {
+              pause()
+              setZoom(!zoom)
+            }}
             onLoad={(e) => {
               const { naturalWidth: w, naturalHeight: h } = e.currentTarget
               if (camera?.width && camera.height) {
@@ -243,6 +340,7 @@ export function Viewer({
           </>
         )}
       </div>
+      {canStep && index >= 0 && <Filmstrip order={order} index={index} select={select} />}
       {info && (
         <aside className="details">
           <h2>{item.video ? '视频详情' : '照片详情'}</h2>

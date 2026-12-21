@@ -38,8 +38,8 @@
 }
 
 .fold {
-  background: white;
-  border: 1px solid #dfe5ef;
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 14px;
   margin: 10px 0;
 }
@@ -55,7 +55,7 @@
 }
 .foldHead:hover,
 .foldHead[aria-expanded='true'] {
-  background: #f7faff;
+  background: var(--pale);
 }
 .foldHead[aria-expanded='true'] {
   border-radius: 14px 14px 0 0;
@@ -66,13 +66,13 @@
   border-radius: 10px;
 }
 .foldSummary {
-  color: #596b84;
+  color: var(--muted);
   font-size: 13px;
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
 .foldArrow {
-  color: #748298;
+  color: var(--muted);
   transition: transform 0.15s;
 }
 .foldHead[aria-expanded='true'] .foldArrow {
@@ -84,20 +84,20 @@
   padding: 4px 10px;
   font-size: 12px;
   font-weight: 500;
-  background: #f0f3f8;
-  color: #526178;
+  background: var(--pale);
+  color: var(--secondary);
 }
 .badge.good {
-  color: #047254;
-  background: #e2f7f0;
+  color: var(--positive);
+  background: var(--positive-soft);
 }
 .badge.warn {
-  color: #94531d;
-  background: #fff1df;
+  color: var(--warn);
+  background: var(--warn-soft);
 }
 .badge.busy {
-  color: #234fb9;
-  background: #e2edff;
+  color: var(--accent);
+  background: var(--tint);
 }
 .foldBody {
   border-top: 1px solid var(--line);
@@ -136,7 +136,7 @@
 }
 .pluginPage h2 {
   font-size: 15px;
-  color: #46536c;
+  color: var(--secondary);
   margin: 22px 0 8px;
 }
 .pluginPage .textBtn {
@@ -152,7 +152,7 @@
   max-width: 980px;
 }
 .queueCenter .taskSummary {
-  background: white;
+  background: var(--surface);
   margin: 0 0 14px;
   padding: 0;
   border: none;
@@ -171,7 +171,7 @@
   margin: 0 0 10px;
 }
 .holdNote {
-  color: #935720;
+  color: var(--warn);
   margin-bottom: 12px;
 }
 .queueCenter .batch {
@@ -210,7 +210,7 @@
 .meters .gauge progress {
   height: 7px;
   appearance: none;
-  background: #edf2f8;
+  background: var(--pale);
   border: none;
   border-radius: 5px;
   overflow: hidden;
@@ -219,18 +219,18 @@
   background: transparent;
 }
 .gauge progress::-webkit-progress-value {
-  background: var(--blue);
+  background: var(--accent);
   border-radius: 5px;
 }
 .gauge progress::-moz-progress-bar {
-  background: var(--blue);
+  background: var(--accent);
   border-radius: 5px;
 }
 .gauge + .gauge progress::-webkit-progress-value {
-  background: #098e78;
+  background: var(--positive);
 }
 .gauge + .gauge progress::-moz-progress-bar {
-  background: #098e78;
+  background: var(--positive);
 }
 .meters section > small {
   display: block;
@@ -247,7 +247,7 @@
 }
 .resources .metricHelp {
   font-size: 13px;
-  color: #536789;
+  color: var(--muted);
   margin: 16px 0;
 }
 .metricHelp summary {
@@ -352,7 +352,7 @@
 
 .queuePolicy {
   border-radius: 14px;
-  background: #f5f8fd;
+  background: var(--pale);
   padding: 15px 18px;
   gap: 12px;
 }
@@ -372,7 +372,7 @@
   padding: 3px;
   border-radius: 99px;
   cursor: pointer;
-  background: #8290a6;
+  background: var(--muted);
 }
 .queuePolicy input::after {
   content: '';
@@ -380,10 +380,10 @@
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: white;
+  background: var(--surface);
 }
 .queuePolicy input:checked {
-  background: var(--blue);
+  background: var(--accent);
 }
 .queuePolicy input:checked::after {
   transform: translateX(14px);
@@ -404,13 +404,13 @@
   gap: 5px;
 }
 .queueCounts b {
-  color: #1d304c;
+  color: var(--ink);
   font-size: 15px;
   font-weight: 600;
 }
 .hasFailures,
 .queueCounts .hasFailures b {
-  color: #a14419;
+  color: var(--warn);
 }
 .orderRow {
   display: flex;
@@ -425,8 +425,8 @@
 .orderRow > span {
   display: grid;
   place-items: center;
-  background: #e8effe;
-  color: var(--blue);
+  background: var(--tint);
+  color: var(--accent);
   width: 28px;
   height: 28px;
   border-radius: 8px;
@@ -437,14 +437,14 @@
 .orderRow button {
   display: grid;
   place-items: center;
-  background: #f1f5fb;
-  color: var(--blue);
+  background: var(--pale);
+  color: var(--accent);
   width: 36px;
   height: 36px;
   border-radius: 10px;
 }
 .orderRow button:disabled {
-  color: #9da9bd;
+  color: var(--muted);
   background: transparent;
 }
 @media (min-width: 761px) {
@@ -478,22 +478,22 @@
 .queueSpeed {
   display: block;
   margin-top: 5px;
-  color: #4168a0;
+  color: var(--accent);
   font-size: 12px;
 }
 .queueCenter .failureList,
 .queueCenter .comparePhotos {
   padding: 16px;
-  background: #f6f8fc;
+  background: var(--pale);
   margin: 0 0 16px;
   border-radius: 12px;
   font-size: 14px;
 }
 .queueCenter .failureList {
-  background: #fff8f1;
+  background: var(--warn-soft);
 }
 .failureList > .row > strong {
-  color: #964615;
+  color: var(--warn);
 }
 .failureItem {
   margin: 10px 0;
@@ -502,7 +502,7 @@
   padding-top: 10px;
   gap: 10px;
   justify-content: space-between;
-  border-top: 1px solid #efe2d3;
+  border-top: 1px solid var(--line);
 }
 .failureItem div {
   min-width: 0;
@@ -512,7 +512,7 @@
 }
 .failureItem .soft {
   flex: none;
-  background: white;
+  background: var(--surface);
 }
 .failureItem p {
   margin: 3px 0;
@@ -524,7 +524,7 @@
   align-items: center;
 }
 .compareTabs {
-  background: #e8edf6;
+  background: var(--pale);
   border-radius: 10px;
   padding: 3px;
 }
@@ -532,12 +532,12 @@
   font-weight: 600;
   font-size: 13px;
   padding: 7px 12px;
-  color: #586881;
+  color: var(--muted);
   border-radius: 8px;
 }
 .compareTabs button[aria-pressed='true'] {
-  background: white;
-  color: #2454c5;
+  background: var(--surface);
+  color: var(--accent);
   box-shadow: 0 1px 3px #17294914;
 }
 .comparePager {
@@ -545,7 +545,7 @@
 }
 .comparePhotos .comparisonEmpty {
   margin-bottom: 0;
-  color: #354a6b;
+  color: var(--secondary);
 }
 .comparePhotos .textBtn:disabled,
 .failureList .textBtn:disabled {
@@ -569,13 +569,13 @@
   border-radius: 10px;
 }
 .comparisonGrid button:hover {
-  color: var(--blue);
+  color: var(--accent);
 }
 .comparisonGrid button > span {
   display: grid;
   place-items: center;
   height: clamp(125px, 19vw, 232px);
-  background: #e7edf6;
+  background: var(--pale);
   border-radius: 10px;
   position: relative;
   margin-bottom: 4px;
@@ -589,7 +589,7 @@
   object-fit: contain;
 }
 .comparisonGrid small {
-  color: #516681;
+  color: var(--muted);
   font-size: 12px;
   line-height: 1.45;
 }
@@ -618,17 +618,17 @@
   scroll-margin-top: calc(var(--header) + 14px);
 }
 .demoBadge {
-  color: #2353b1;
+  color: var(--accent);
   font-size: 12px;
   font-weight: 600;
-  background: #eff4ff;
-  border: 1px solid #d9e5ff;
+  background: var(--pale);
+  border: 1px solid var(--line);
   border-radius: 8px;
   padding: 5px 8px;
   white-space: nowrap;
 }
 .demoBadge:hover {
-  background: #e2edff;
+  background: var(--tint);
 }
 @media (max-width: 385px) {
   .headerActions:has(.demoBadge) {

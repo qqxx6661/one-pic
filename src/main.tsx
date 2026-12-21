@@ -69,6 +69,8 @@ import { useCatalog, DiskAlbum } from './Catalog'
 import { Plugins, StorageNote, Switch } from './Tools'
 import { Poster } from './Previews'
 import { Viewer } from './Viewer'
+import { ThemeMenu, ThemeProvider } from './Theme'
+import { AlbumFeature } from './AlbumFeature'
 import { useOcr, useTextHits } from './Ocr'
 import { Timeline, localMonths, monthName } from './Timeline'
 import { Resources, ScanSchedule } from './Resources'
@@ -77,11 +79,16 @@ import './center.css'
 import './overview.css'
 import { Accounts, AccountGate, MyAccount, type User } from './Accounts'
 
-const nav = [
+import './journal.css'
+
+const primary = [
   ['图库', Images],
+  ['相册', Albums],
   ['视频', Video],
   ['收藏', Heart],
-  ['相册', Albums],
+] as const
+const nav = [
+  ...primary,
   ['图库文件夹', Folder],
   ['智能搜索', Sparkles],
   ['任务中心', ListChecks],
@@ -114,27 +121,20 @@ function group(items: Media[]) {
 function Brand() {
   return (
     <span className="brand">
-      <svg viewBox="0 0 40 40" width="38" height="38" fill="none" aria-hidden>
-        <rect x="1" y="9" width="28" height="26" rx="8" transform="rotate(-16 1 9)" fill="#85acff" />
-        <rect x="7" y="8" width="32" height="29" rx="8" fill="#3569ed" />
-        <circle cx="17" cy="17.5" r="3.3" fill="white" />
-        <path
-          d="M10.5 31 18 24.5 21.5 27.5 29 19.5 35.5 26.4V29a4.5 4.5 0 0 1-4.5 4.5H15a5 5 0 0 1-4.5-2.5Z"
-          fill="white"
-        />
-      </svg>
-      One Pic
+      One Pic<span>.</span>
     </span>
   )
 }
 function Tile({
   item,
+  lead,
   liked,
   saving,
   open,
   like,
 }: {
   item: Media
+  lead: boolean
   liked: boolean
   saving: boolean
   open: () => void
@@ -170,7 +170,13 @@ function Tile({
         ) : item.poster ? (
           <Poster
             alt={item.title}
-            url={item.poster}
+            url={
+              showcase && lead && !item.video
+                ? item.id === 's0'
+                  ? './thumbs/cover.webp'
+                  : item.url
+                : item.poster
+            }
             onError={() => setBroken(true)}
             onDuration={setDuration}
           />
@@ -279,6 +285,7 @@ function App({ user }: { user?: User }) {
   const [jumped, setJumped] = useState<{ key: string; month: string }>()
   const [sortOpen, setSortOpen] = useState(false)
   const [info, setInfo] = useState<boolean>()
+  const [slideshow, setSlideshow] = useState(false)
   const [focus, setFocus] = useState<{ item: Media; at: number; order: Media[] } | null>(null)
   const [flags, setFlags] = useState<Features>(() => persisted('flags', initialFeatures))
   const [message, setMessage] = useState('')
@@ -331,6 +338,7 @@ function App({ user }: { user?: User }) {
         const order = simulation!.items()
         const item = order.find((m) => m.id === example)
         if (item) {
+          setSlideshow(false)
           setInfo(true)
           setFocus({ item, at: 0, order })
           setSheet(null)
@@ -454,6 +462,7 @@ function App({ user }: { user?: User }) {
   }, [])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
       if (e.key === 'Escape') {
         if (sheet && !store.saving) setSheet(null)
         else if (focus) closeViewer()
@@ -461,8 +470,14 @@ function App({ user }: { user?: User }) {
         else if (sortOpen) setSortOpen(false)
         else if (page === '智能搜索') go('图库')
       } else if (!sheet && focus && !(e.target instanceof HTMLVideoElement)) {
-        if (e.key === 'ArrowLeft') step(-1)
-        if (e.key === 'ArrowRight') step(1)
+        if (e.key === 'ArrowLeft') {
+          setSlideshow(false)
+          step(-1)
+        }
+        if (e.key === 'ArrowRight') {
+          setSlideshow(false)
+          step(1)
+        }
       } else if (!sheet && !focus && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         input.current?.focus()
@@ -647,6 +662,7 @@ function App({ user }: { user?: User }) {
   }
   function open(item: Media, at = 0, order = visible) {
     setMessage('')
+    setSlideshow(false)
     setInfo(undefined)
     setFocus({ item, at, order })
   }
@@ -656,10 +672,16 @@ function App({ user }: { user?: User }) {
     const index = order.findIndex((candidate) => candidate.id === item.id)
     if (dir > 0 && index === order.length - 1 && catalog.nextCursor) {
       void catalog.load().then((next) => {
-        if (!next) return
+        if (!next) {
+          setSlideshow(false)
+          return
+        }
         const seen = new Set(order.map((m) => m.id))
         const extra = next.filter((m) => !seen.has(m.id))
-        if (!extra.length) return
+        if (!extra.length) {
+          setSlideshow(false)
+          return
+        }
         setFocus((current) =>
           current === focus ? { item: extra[0], at: 0, order: [...order, ...extra] } : current,
         )
@@ -788,15 +810,37 @@ function App({ user }: { user?: User }) {
   }
   const bookList = page === '相册' && !album
   const gallery = page === '图库' || page === '视频' || page === '收藏' || (page === '相册' && album)
+  function enterAlbum(id: string) {
+    setAlbum(id)
+    window.scrollTo(0, 0)
+  }
+  const tabs = primary.map(([name, Icon]) => (
+    <button key={name} aria-current={page === name ? 'page' : undefined} onClick={() => go(name)}>
+      <Icon size={20} />
+      {name}
+    </button>
+  ))
   return (
     <>
-      <header>
+      <header className={page === '智能搜索' ? 'searching' : undefined}>
         <div className="brandArea">
           <button aria-label="展开导航" className="icon mobile" onClick={() => setDrawer(true)}>
             <Menu />
           </button>
           <button aria-label="One Pic 首页" onClick={() => go('图库')}>
             <Brand />
+          </button>
+        </div>
+        <div className="primaryNav" role="navigation" aria-label="浏览">
+          {tabs}
+          <button
+            className="manageMenu"
+            aria-expanded={drawer}
+            aria-controls="libraryNav"
+            onClick={() => setDrawer(!drawer)}
+          >
+            {reader ? '更多' : '管理'}
+            <ChevronDown size={14} />
           </button>
         </div>
         <form
@@ -813,7 +857,7 @@ function App({ user }: { user?: User }) {
             aria-label="搜索"
             value={q}
             maxLength={disk ? 256 : undefined}
-            placeholder="搜索照片、视频或画面中的文字"
+            placeholder="搜索照片、视频或文字"
             onChange={(e) => {
               setQ(e.target.value)
               if (page !== '智能搜索') go('智能搜索')
@@ -835,6 +879,16 @@ function App({ user }: { user?: User }) {
           )}
         </form>
         <div className="headerActions">
+          <button
+            className="quickSearch icon"
+            title="智能搜索"
+            onClick={() => {
+              go('智能搜索')
+              requestAnimationFrame(() => input.current?.focus())
+            }}
+          >
+            <Search size={19} />
+          </button>
           {showcase && (
             <button className="demoBadge" onClick={() => setSheet('settings')} title="查看演示说明和版本">
               演示
@@ -856,6 +910,12 @@ function App({ user }: { user?: User }) {
               <span>导入</span>
             </button>
           )}
+          <ThemeMenu />
+          {disk && (
+            <button className="accountButton icon" title="我的账号" onClick={() => setSheet('settings')}>
+              <UserRound size={18} />
+            </button>
+          )}
           {!managed && (
             <button className="avatar" title="图库设置" onClick={() => setSheet('settings')}>
               <img src={samples.find((m) => m.id === 's12')!.poster} alt="图库设置" />
@@ -864,14 +924,14 @@ function App({ user }: { user?: User }) {
         </div>
       </header>
       {drawer && <div className="shade" onClick={() => setDrawer(false)} />}
-      <aside className={'rail ' + (drawer ? 'drawer' : '')}>
+      <aside id="libraryNav" className={'rail ' + (drawer ? 'drawer' : '')}>
         <div className="mobile row">
           <Brand />
           <button aria-label="关闭导航" className="icon" onClick={() => setDrawer(false)}>
             <X />
           </button>
         </div>
-        <nav>
+        <nav aria-label="全部功能">
           {nav
             .filter(([name]) =>
               reader
@@ -879,8 +939,11 @@ function App({ user }: { user?: User }) {
                 : managed || !['图库文件夹', '资源监控', '账号管理'].includes(name),
             )
             .map(([name, Icon]) => (
-              <div key={name}>
-                {name === '智能搜索' && <div className="navLabel">工具</div>}
+              <div
+                key={name}
+                className={primary.some(([label]) => name === label) ? 'browseLink' : undefined}
+              >
+                {name === '图库文件夹' && <div className="navLabel">管理</div>}
                 <button className={name === page ? 'selected' : ''} onClick={() => go(name)}>
                   <Icon size={20} strokeWidth={name === page ? 2.15 : 1.8} />
                   {name}
@@ -913,7 +976,18 @@ function App({ user }: { user?: User }) {
           <small className="appVersion">One Pic · v{appVersion}</small>
         </div>
       </aside>
-      <main className={gallery && months && months.length > 1 ? 'withTimeline' : undefined}>
+      <div className="pocketNav" role="navigation" aria-label="浏览">
+        {tabs}
+      </div>
+      <main
+        className={
+          gallery
+            ? 'galleryPage' + (months && months.length > 1 ? ' withTimeline' : '')
+            : bookList
+              ? 'booksPage'
+              : ''
+        }
+      >
         {gallery && months && months.length > 1 && (
           <Timeline months={months} loaded={visible.length} jump={jump} />
         )}
@@ -932,7 +1006,9 @@ function App({ user }: { user?: User }) {
                   <ArrowLeft size={21} />
                 </button>
               )}
-              <h1 className={album ? 'albumTitle' : undefined}>{current?.name || page}</h1>
+              <h1 className={album ? 'albumTitle' : undefined}>
+                {current?.name || (page === '图库' ? '所有影像' : page)}
+              </h1>
               {disk && !reader && current && (
                 <button className="icon" title="管理相册" onClick={() => setSheet('manage')}>
                   <Ellipsis size={20} />
@@ -946,6 +1022,20 @@ function App({ user }: { user?: User }) {
                     : `${totalItems - totalVideo} 张照片 · ${totalVideo} 个视频`}
               </div>
               <div className="controls">
+                {current && visible.length > 1 && (
+                  <button
+                    className="playBook"
+                    title="播放影集"
+                    onClick={() => {
+                      open(visible[0])
+                      setInfo(false)
+                      setSlideshow(true)
+                    }}
+                  >
+                    <Play size={14} fill="currentColor" />
+                    <span>播放影集</span>
+                  </button>
+                )}
                 {managed && (
                   <button
                     className="filterBtn"
@@ -1061,8 +1151,9 @@ function App({ user }: { user?: User }) {
                 <section className="day" data-month={date.slice(0, 7)} key={date}>
                   <div className="dayBar">
                     <h2>
-                      {p.year === new Date().getFullYear() ? '' : p.year + '年'}
-                      {p.day}
+                      <time dateTime={date}>
+                        {p.year} 年 {p.day.replace('月', ' 月 ').replace('日', ' 日')}
+                      </time>
                     </h2>
                     <span>{p.week}</span>
                     {where && (
@@ -1073,14 +1164,11 @@ function App({ user }: { user?: User }) {
                     )}
                   </div>
                   <div
-                    className={
-                      'photos ' +
-                      (small ? 'compact' : '') +
-                      (items.length === 9 && items.every((m) => m.origin === 'sample') ? ' composed' : '')
-                    }
+                    className={'photos ' + (small ? 'compact' : '') + (items.length >= 9 ? ' composed' : '')}
                   >
-                    {items.map((m) => (
+                    {items.map((m, i) => (
                       <Tile
+                        lead={!small && i === 0 && items.length >= 9}
                         key={m.id + (m.version ?? '')}
                         item={m}
                         saving={shared.saving}
@@ -1121,6 +1209,16 @@ function App({ user }: { user?: User }) {
               </p>
             )}
             {disk && !reader && <LegacyCollections store={shared} compact />}
+            {books.length > 0 && (
+              <AlbumFeature
+                books={books}
+                media={all}
+                oldest={reverse}
+                generation={generation + '-' + shared.revision}
+                lock={lock}
+                open={enterAlbum}
+              />
+            )}
             <div className="albumGrid">
               {books.map((a) => {
                 if (disk)
@@ -1131,12 +1229,12 @@ function App({ user }: { user?: User }) {
                       oldest={reverse}
                       generation={generation + '-' + shared.revision}
                       lock={lock}
-                      open={() => setAlbum(a.id!)}
+                      open={() => enterAlbum(a.id!)}
                     />
                   )
                 const contents = all.filter((m) => a.ids.includes(m.id))
                 return (
-                  <button className="album" key={a.name} onClick={() => setAlbum(a.name)}>
+                  <button className="album" key={a.name} onClick={() => enterAlbum(a.name)}>
                     <span>
                       {contents[0]?.poster ? <Poster url={contents[0].poster} /> : <Folder size={42} />}
                     </span>
@@ -1398,8 +1496,19 @@ function App({ user }: { user?: User }) {
       </main>
       {focus && (
         <Viewer
-          info={info ?? focus.item.video}
-          setInfo={setInfo}
+          info={info ?? (focus.item.video || window.matchMedia('(min-width:861px)').matches)}
+          setInfo={(on) => {
+            setSlideshow(false)
+            setInfo(on)
+          }}
+          order={focus.order}
+          select={(item) => {
+            setSlideshow(false)
+            setFocus({ ...focus, item, at: 0 })
+          }}
+          slideshow={slideshow && !sheet}
+          pause={() => setSlideshow(false)}
+          advance={() => step(1)}
           compare={
             reader
               ? undefined
@@ -1430,12 +1539,16 @@ function App({ user }: { user?: User }) {
             reader
               ? undefined
               : () => {
+                  setSlideshow(false)
                   setDraft('')
                   setSheet('album')
                 }
           }
           canStep={focus.order.length > 1}
-          step={step}
+          step={(dir) => {
+            setSlideshow(false)
+            step(dir)
+          }}
           close={closeViewer}
           remove={() => setSheet('delete')}
         />
@@ -1633,9 +1746,11 @@ function App({ user }: { user?: User }) {
   )
 }
 createRoot(document.getElementById('root')!).render(
-  !showcase && disk ? (
-    <AccountGate brand={<Brand />}>{(user) => <App key={user.id} user={user} />}</AccountGate>
-  ) : (
-    <App />
-  ),
+  <ThemeProvider>
+    {!showcase && disk ? (
+      <AccountGate brand={<Brand />}>{(user) => <App key={user.id} user={user} />}</AccountGate>
+    ) : (
+      <App />
+    )}
+  </ThemeProvider>,
 )

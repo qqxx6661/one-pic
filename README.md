@@ -2,6 +2,8 @@
 
 一个面向个人 NAS 的私有图库。目标是在没有 GPU 和外部服务时也能浏览照片、播放视频。需要时再安装插件，按画面或文字找到视频里的具体时刻，读到能跳回原片的全片总结。
 
+**0.18.0**　图库、相册和查看器共用日间、夜间与跟随系统三种外观。支持相册封面、影集轮播、查看器胶片条与[从照片直达查重分组](docs/photo-comparison.md#从单张照片进入)。[从 0.17 升级](docs/nas.md#从-github-拉取和升级)
+
 **0.17.0**　[照片和视频详情](docs/navigation.md#照片和视频详情)按插件显示识别文字、候选画面标签和重复或相似的照片。点击视频文字或标签可定位到对应时刻。[从 0.16 升级](docs/nas.md#从-github-拉取和升级)
 
 **0.16.0**　[任务中心](docs/queue.md)显示处理速度、预计剩余时间和失败原因，可单项或批量重试。[资源监控](docs/maintenance.md)拆分照片和视频检索用量。新增可选的[重复与相似照片](docs/photo-comparison.md)插件，使用本地 CPU 比对照片，保留所有原件。[从 0.15 升级](docs/nas.md#从-github-拉取和升级)
@@ -20,11 +22,11 @@
 
 [在线演示](https://qqxx6661.github.io/one-pic/) · [目录与回收站](https://qqxx6661.github.io/one-pic/#folders) · [任务中心](https://qqxx6661.github.io/one-pic/#tasks) · [查看截图](docs/preview.md) · [本机视频文字识别](docs/video-ocr.md)
 
-## 在 NAS 上运行 0.17.0
+## 在 NAS 上运行 0.18.0
 
 [威联通 TS-464C 安装与实测](docs/nas.md) · [Docker Compose 配置](compose.yaml)
 
-**公开镜像**　`docker pull ghcr.io/qqxx6661/one-pic:0.17.0`。支持 Linux x86-64，无需登录。已有 NAS 应用请按[更新说明](docs/nas.md#从-github-拉取和升级)替换镜像并重建 One Pic，保留原数据和媒体挂载。0.12 升级后需[创建唯一的超级管理员](docs/access-control.md#已经在用-012-时)。
+**公开镜像**　`docker pull ghcr.io/qqxx6661/one-pic:0.18.0`。支持 Linux x86-64，无需登录。已有 NAS 应用请按[更新说明](docs/nas.md#从-github-拉取和升级)替换镜像并重建 One Pic，保留原数据和媒体挂载。0.12 升级后需[创建唯一的超级管理员](docs/access-control.md#已经在用-012-时)。
 
 **可选的本地 AI**　[启用中英文增强文字识别及照片、视频画面检索](docs/inference.md)。可在「资源监控」查看各插件的 CPU、内存、临时文件和索引大小。基础安装仍可独立运行。增强功能另需 [Compose 扩展配置](compose.ai.yaml)。
 
@@ -56,9 +58,9 @@ npm start
 
 ## 公开示例站
 
-[打开 One Pic 0.17 演示](https://qqxx6661.github.io/one-pic/) · [照片详情](https://qqxx6661.github.io/one-pic/#photo) · [视频详情](https://qqxx6661.github.io/one-pic/#video) · [任务中心](https://qqxx6661.github.io/one-pic/#tasks) · [失败重试](https://qqxx6661.github.io/one-pic/#failures) · [照片查重](https://qqxx6661.github.io/one-pic/#duplicates) · [资源监控](https://qqxx6661.github.io/one-pic/#resources) · [插件中心](https://qqxx6661.github.io/one-pic/#plugins)
+[打开 One Pic 0.18 演示](https://qqxx6661.github.io/one-pic/) · [相册](https://qqxx6661.github.io/one-pic/#albums) · [照片详情](https://qqxx6661.github.io/one-pic/#photo) · [视频详情](https://qqxx6661.github.io/one-pic/#video) · [任务中心](https://qqxx6661.github.io/one-pic/#tasks) · [失败重试](https://qqxx6661.github.io/one-pic/#failures) · [照片查重](https://qqxx6661.github.io/one-pic/#duplicates) · [资源监控](https://qqxx6661.github.io/one-pic/#resources) · [插件中心](https://qqxx6661.github.io/one-pic/#plugins)
 
-GitHub Pages 使用与 NAS 版相同的详情、任务和资源界面。照片示例取自已校验的列车视频，带有中文字幕。线上 0.17.0 插件详情采用预设数据。本分支的详情改用 CPU 实测快照，仍需在支持 HTTP Range 的站点上测试视频跳转。示例额外展示 2 份原片副本和 2 张缩小版本，预先开启查重和资源曲线。可试用暂停、排序、文件夹加急、单项或批量重试、按时间和文件夹筛选、插件安装卸载和示例账号授权。处理进度和资源曲线是模拟数据，搜索按实测文字、候选标签、地点与文件名匹配，不运行实时推理。公开站不访问 NAS，不需要真实账号或密码，刷新即可重置。NAS 上的查重和资源曲线仍须自行安装。
+GitHub Pages 使用与 NAS 版相同的详情、任务和资源界面。照片示例取自已校验的列车视频，带有中文字幕。照片和视频详情展示增强 OCR 与画面标签的 CPU 实测快照。视频定位需要站点支持 HTTP Range。示例额外展示 2 份原片副本和 2 张缩小版本，预先开启查重和资源曲线。可试用暂停、排序、文件夹加急、单项或批量重试、按时间和文件夹筛选、插件安装卸载和示例账号授权。处理进度和资源曲线是模拟数据，搜索按实测文字、候选标签、地点与文件名匹配，不运行实时推理。公开站不访问 NAS，不需要真实账号或密码，刷新即可重置。NAS 上的查重和资源曲线仍须自行安装。
 
 运行 `npm run build:demo` 生成独立的 `dist-demo/`，需要 ImageMagick 7 的 `magick` 命令和带 libwebp 的 FFmpeg。站点使用相对路径，支持域名根目录和 GitHub Pages 项目子目录。仅发布这个目录。它不包含服务端、项目文档或数据库，禁用文件导入、浏览器存储和 API 请求。搜索及收藏状态在刷新后重置。
 

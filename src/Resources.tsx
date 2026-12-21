@@ -595,7 +595,7 @@ function Trends({ data, points }: { data: Report; points: Sample[] }) {
           (best, p) => (!best || Math.abs(p.time - cursor) < Math.abs(best.time - cursor) ? p : best),
           undefined,
         )
-  const colors = ['#3169eb', '#098e78']
+  const colors = ['var(--accent)', 'var(--positive)']
   const fields = series[metric]
   function line(key: (typeof fields)[number]) {
     let prev = 0
@@ -663,7 +663,7 @@ function Trends({ data, points }: { data: Report; points: Sample[] }) {
           onPointerLeave={() => setCursor(undefined)}
         >
           {[4, 39, 74, 109, 144].map((y) => (
-            <line key={y} x1="0" x2="800" y1={y} y2={y} stroke="#e3eaf5" strokeDasharray="4 4" />
+            <line key={y} x1="0" x2="800" y1={y} y2={y} stroke="var(--line)" strokeDasharray="4 4" />
           ))}
           {fields.map((key, i) => (
             <path
@@ -678,7 +678,7 @@ function Trends({ data, points }: { data: Report; points: Sample[] }) {
             />
           ))}
           {focused && cursor !== undefined && (
-            <line x1={x(focused.time)} x2={x(focused.time)} y1="0" y2="148" stroke="#a4b5d4" />
+            <line x1={x(focused.time)} x2={x(focused.time)} y1="0" y2="148" stroke="var(--track)" />
           )}
           {fields.map(
             (key, i) =>

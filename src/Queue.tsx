@@ -96,7 +96,7 @@ export function SyncStatus({
         onClick={() => toggle(!open)}
         title="查看图库同步详情"
       >
-        <Icon size={17} color={failed ? '#b84929' : scanning ? 'var(--blue)' : '#168569'} />
+        <Icon size={17} color={failed ? 'var(--warn)' : scanning ? 'var(--accent)' : 'var(--positive)'} />
         <span>
           <span>{label}</span>
           <small>{totals}</small>

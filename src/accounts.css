@@ -1,6 +1,6 @@
 .login.accountFields,
 .login:has(.accountFields) {
-  background: radial-gradient(ellipse at 30% 0%, #e7efff, transparent 66%), #f5f7fb;
+  background: radial-gradient(ellipse at 30% 0%, var(--tint), transparent 66%), var(--pale);
 }
 .accountFields form,
 .memberEditor {
@@ -27,7 +27,7 @@
 .grantTags small {
   font-size: 13px;
   line-height: 1.7;
-  color: #586982;
+  color: var(--muted);
   margin: 5px 0 0;
   overflow-wrap: anywhere;
 }
@@ -41,28 +41,28 @@
 .accountFields input:not([type='checkbox']) {
   width: 100%;
   min-width: 0;
-  border: 1px solid #dce3ef;
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 10px 12px;
   font-size: 15px;
   font-weight: 400;
   min-height: 42px;
-  background: white;
+  background: var(--surface);
 }
 .accountFields input:focus-visible {
-  outline: 2px solid #96b4ff;
+  outline: 2px solid var(--track);
   outline-offset: 2px;
 }
 .accountFields [role='alert'],
 .usersPage [role='alert'],
 .myAccount [role='alert'] {
-  color: #ab4025;
+  color: var(--warn);
   font-size: 13px;
 }
 .recoverHelp,
 .myAccount details {
   font-size: 14px;
-  color: #485b79;
+  color: var(--secondary);
 }
 .recoverHelp summary,
 .myAccount summary {
@@ -71,7 +71,7 @@
 .recoverHelp code,
 .myAccount output {
   display: block;
-  background: #f2f6fc;
+  background: var(--pale);
   border-radius: 8px;
   padding: 10px;
   overflow-wrap: anywhere;
@@ -87,7 +87,7 @@
 }
 .myAccount small {
   display: block;
-  color: #60718b;
+  color: var(--muted);
   margin-top: 5px;
 }
 .myAccount details {
@@ -135,7 +135,7 @@
   flex-wrap: wrap;
 }
 .usersPage [role='status'] {
-  color: #127858;
+  color: var(--positive);
   font-size: 14px;
 }
 .memberList,
@@ -159,18 +159,18 @@
   margin: 0;
 }
 .usersPage h3 small {
-  background: #f3f6fb;
+  background: var(--pale);
   padding: 3px 9px;
   font-weight: 500;
   font-size: 12px;
-  color: #516482;
+  color: var(--muted);
   border-radius: 6px;
 }
 .memberActions {
   gap: 18px;
 }
 .memberActions button:last-child {
-  color: #7c4c43;
+  color: var(--warn);
 }
 .memberEditor {
   padding: 24px;
@@ -197,7 +197,7 @@
   width: 32px;
   height: 36px;
   flex: none;
-  color: #71829e;
+  color: var(--muted);
 }
 .grantNode > div > label {
   display: flex;
@@ -214,15 +214,15 @@
 .grantNode input {
   width: 17px;
   height: 17px;
-  accent-color: var(--blue);
+  accent-color: var(--accent);
 }
 .grantNode small {
   color: var(--muted);
   margin-left: 36px;
 }
 .grantTags button {
-  background: #ecf3ff;
-  color: #2a58c6;
+  background: var(--pale);
+  color: var(--accent);
   padding: 6px 10px;
   font-size: 13px;
   gap: 7px;

@@ -90,6 +90,7 @@ export function Timeline({
       </label>
       <div
         className="timeRail"
+        style={{ maxHeight: 'min(55vh, ' + Math.min(months.length * 62, 620) + 'px)' }}
         ref={rail}
         aria-hidden="true"
         onPointerDown={(e) => {

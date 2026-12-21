@@ -44,12 +44,12 @@ main,
   width: 34px;
   height: 34px;
   margin: 0 -5px 22px;
-  color: var(--blue);
+  color: var(--accent);
   border-radius: 9px;
-  background: #f2f6ff;
+  background: var(--pale);
 }
 .timeline label:focus-within {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--accent);
 }
 .timeline select {
   position: absolute;
@@ -73,7 +73,7 @@ main,
   position: absolute;
   inset: 0 11px 0 auto;
   width: 2px;
-  background: #e6ebf2;
+  background: var(--line);
 }
 .timeRail span {
   position: absolute;
@@ -81,7 +81,7 @@ main,
   height: 2px;
   width: 9px;
   border-radius: 4px;
-  background: #c3cedd;
+  background: var(--track);
 }
 .timeRail b,
 .timeRail em {
@@ -97,10 +97,10 @@ main,
   font-size: 11px;
 }
 .timeRail .selected {
-  background: var(--blue);
+  background: var(--accent);
   height: 4px;
   width: 13px;
-  color: var(--blue);
+  color: var(--accent);
   right: 5px;
   z-index: 1;
 }
@@ -110,15 +110,15 @@ main,
   transform: translateY(-50%);
   padding: 8px 14px;
   white-space: nowrap;
-  background: var(--blue);
+  background: var(--accent);
   box-shadow: 0 5px 14px #001d4633;
-  color: white;
+  color: var(--on-accent);
   font-size: 13px;
   border-radius: 10px;
 }
 .jumpBack {
   font-size: 14px;
-  color: var(--blue);
+  color: var(--accent);
   margin-top: 14px;
 }
 .centerTabs {
@@ -142,7 +142,7 @@ main,
   gap: 10px;
 }
 .batchFields label {
-  color: #51617c;
+  color: var(--muted);
   font-size: 13px;
   flex: 1 1 150px;
   min-width: 0;
@@ -155,9 +155,9 @@ main,
   min-height: 42px;
   font-size: 14px;
   color: var(--ink);
-  background: white;
+  background: var(--surface);
   border-radius: 10px;
-  border: 1px solid #d8e0ef;
+  border: 1px solid var(--line);
   text-overflow: ellipsis;
 }
 .scopeLine {
@@ -165,7 +165,7 @@ main,
   color: var(--muted);
 }
 .scopeLine button {
-  color: var(--blue);
+  color: var(--accent);
 }
 .batchAuto {
   font-size: 14px;
@@ -175,7 +175,7 @@ main,
   margin: 0;
   width: 17px;
   height: 17px;
-  accent-color: var(--blue);
+  accent-color: var(--accent);
   flex: none;
 }
 .previewSettings .batchAuto {
@@ -193,7 +193,7 @@ main,
   gap: 7px;
 }
 .resources .uptime svg {
-  color: #168b6a;
+  color: var(--positive);
 }
 .meters {
   display: grid;
@@ -210,7 +210,7 @@ main,
   gap: 8px;
 }
 .resources h3 svg {
-  color: var(--blue);
+  color: var(--accent);
 }
 .resources h2 {
   margin: 28px 0 6px;
@@ -231,7 +231,7 @@ main,
 .gauge progress {
   display: block;
   width: 100%;
-  accent-color: var(--blue);
+  accent-color: var(--accent);
   margin: 5px 0;
   height: 8px;
 }
@@ -280,7 +280,7 @@ main,
   }
   .timeRail b {
     right: 6px;
-    background: white;
+    background: var(--surface);
     transform: translate(50%, -50%);
     font-size: 10px;
     padding-block: 2px;
@@ -355,9 +355,9 @@ main,
 }
 
 .policy {
-  border: 1px solid #dce6fd;
+  border: 1px solid var(--line);
   border-radius: 16px;
-  background: linear-gradient(110deg, #f2f6ff, #f9fbff);
+  background: linear-gradient(110deg, var(--pale), var(--pale));
   padding: 16px 20px;
   margin: 0 0 16px;
 }
@@ -373,19 +373,19 @@ main,
 }
 .speeds {
   padding: 3px;
-  border: 1px solid #dce4f4;
+  border: 1px solid var(--line);
   border-radius: 10px;
-  background: white;
+  background: var(--surface);
 }
 .speeds button {
   padding: 8px 14px;
   border-radius: 7px;
   font-size: 14px;
-  color: #546482;
+  color: var(--muted);
 }
 .speeds button[aria-pressed='true'] {
-  background: var(--blue);
-  color: white;
+  background: var(--accent);
+  color: var(--on-accent);
 }
 .policy details {
   margin-top: 12px;
@@ -393,10 +393,10 @@ main,
 }
 .policy summary {
   cursor: pointer;
-  color: var(--blue);
+  color: var(--accent);
 }
 .policy p {
-  color: #546482;
+  color: var(--muted);
 }
 @media (max-width: 480px) {
   .policy {
@@ -408,16 +408,16 @@ main,
 }
 .maintenance select {
   max-width: 100%;
-  border: 1px solid #dce4f4;
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 9px 14px;
-  background: white;
-  color: #274276;
+  background: var(--surface);
+  color: var(--secondary);
   font: inherit;
 }
 .folderExtras .maintenance [role='alert'],
 .batch .removeIndex {
-  color: #b43539;
+  color: var(--danger);
 }
 .maintenance small,
 .manageIndex,
@@ -428,13 +428,13 @@ main,
   line-height: 1.6;
 }
 .batch .manageIndex {
-  border-top: 1px solid #e6ebf3;
+  border-top: 1px solid var(--line);
   padding-top: 10px;
   overflow-wrap: anywhere;
 }
 .manageIndex summary {
   cursor: pointer;
-  color: #41587a;
+  color: var(--secondary);
 }
 .manageIndex .batchStart {
   margin-bottom: 6px;
@@ -447,7 +447,7 @@ main,
 .appVersion {
   display: block;
   padding: 10px 0 0 32px;
-  color: #64748b;
+  color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -469,7 +469,7 @@ main,
   border: 1px solid var(--line);
   border-radius: 17px;
   padding: 20px;
-  background: white;
+  background: var(--surface);
   min-width: 0;
 }
 .sourceGrid .sourceList h2,
@@ -483,7 +483,7 @@ main,
 .pluginPage .enhance p {
   font-size: 13px;
   line-height: 1.7;
-  color: #60708b;
+  color: var(--muted);
 }
 .sourceList > button {
   width: 100%;
@@ -500,16 +500,16 @@ main,
   min-width: 0;
 }
 .sourceList > button[aria-pressed='true'] {
-  color: #2359c8;
-  background: #f2f6ff;
-  border-color: #acbff4;
+  color: var(--accent);
+  background: var(--pale);
+  border-color: var(--track);
 }
 .sourceList > button small,
 .sourceList > button code,
 .mapEntry small {
   display: block;
   font-size: 13px;
-  color: #5d6e89;
+  color: var(--muted);
   margin-top: 6px;
 }
 .sourceList > button svg {
@@ -544,14 +544,14 @@ main,
   gap: 6px;
 }
 .pluginPage .centerTabs button span {
-  background: #eff2f8;
+  background: var(--pale);
   border-radius: 7px;
   padding: 2px 6px;
   font-size: 12px;
 }
 .pluginPage .centerTabs .active span {
-  color: #2058cd;
-  background: #e3edff;
+  color: var(--accent);
+  background: var(--tint);
 }
 .pluginPage .offlinePlugin p {
   line-height: 1.7;
@@ -574,12 +574,12 @@ main,
   font-size: 14px;
 }
 .modeChoices .current {
-  background: #f4f7ff;
-  border-color: #aec7ff;
-  color: #2157c6;
+  background: var(--pale);
+  border-color: var(--line);
+  color: var(--accent);
 }
 .pluginEmpty {
-  background: #f7f9fc;
+  background: var(--pale);
   border-radius: 14px;
   padding: 28px;
   font-size: 14px;
@@ -588,7 +588,7 @@ main,
 }
 .resources .livePolicy {
   font-weight: 500;
-  color: #30539b;
+  color: var(--accent);
 }
 .resourcePage .heading,
 .folderPage .heading {
@@ -624,11 +624,11 @@ main,
 }
 .usageTotal strong {
   font-size: 19px;
-  color: #205bd5;
+  color: var(--accent);
 }
 .storageMap .mapEntry {
   font-size: 14px;
-  color: #29466e;
+  color: var(--secondary);
   border-top: 1px solid var(--line);
   padding-top: 12px;
   margin: 12px 0;
@@ -641,12 +641,12 @@ main,
   flex-wrap: wrap;
 }
 .folderExtras .maintenance {
-  background: white;
+  background: var(--surface);
   border-color: var(--line);
 }
 .trendInvite {
   margin: 22px 0 12px;
-  color: #637494;
+  color: var(--muted);
   font-size: 13px;
 }
 .historyChart {
@@ -655,18 +655,18 @@ main,
 }
 .historyChart h3 svg,
 .storageMap h3 svg {
-  color: #376cdf;
+  color: var(--accent);
 }
 .historyChart small,
 .axis,
 .ticks {
-  color: #697997;
+  color: var(--muted);
   font-size: 12px;
 }
 .legend {
   gap: 10px 22px;
   margin: 14px 0;
-  color: #354762;
+  color: var(--secondary);
   font-size: 13px;
 }
 .legend time {
@@ -785,7 +785,7 @@ main,
 .priorityRow small {
   display: block;
   font-size: 12px;
-  color: #64738b;
+  color: var(--muted);
   font-weight: 400;
 }
 .syncDetails {
@@ -793,7 +793,7 @@ main,
   top: calc(100% + 6px);
   right: 0;
   width: 340px;
-  background: #fff;
+  background: var(--surface);
   border-radius: 14px;
   border: 1px solid var(--line);
   padding: 18px;
@@ -804,7 +804,7 @@ main,
 .syncDetails p,
 .priorityList p {
   font-size: 13px;
-  color: #556780;
+  color: var(--muted);
   line-height: 1.7;
   margin: 6px 0 0;
 }
@@ -825,7 +825,7 @@ main,
 }
 .syncQueues small {
   font-size: 12px;
-  color: #556780;
+  color: var(--muted);
 }
 .syncQueues progress {
   display: block;
@@ -834,20 +834,20 @@ main,
   height: 6px;
   appearance: none;
   border: 0;
-  background: #edf1f6;
+  background: var(--pale);
   border-radius: 20px;
   overflow: hidden;
-  color: var(--blue);
+  color: var(--accent);
 }
 .syncQueues progress::-webkit-progress-bar {
-  background: #edf1f6;
+  background: var(--pale);
 }
 .syncQueues progress::-webkit-progress-value {
-  background: var(--blue);
+  background: var(--accent);
   border-radius: 20px;
 }
 .syncQueues progress::-moz-progress-bar {
-  background: var(--blue);
+  background: var(--accent);
 }
 .syncDetails .soft {
   margin: 14px 0 0;
@@ -867,11 +867,11 @@ main,
 }
 .priorityList h2 svg,
 .priorityRow > span {
-  color: var(--blue);
+  color: var(--accent);
 }
 .priorityList h2 small {
   font-weight: 400;
-  color: #566582;
+  color: var(--muted);
 }
 .priorityRow {
   display: grid;
@@ -888,7 +888,7 @@ main,
 }
 .priorityRow > span {
   border-radius: 8px;
-  background: #edf3ff;
+  background: var(--pale);
   line-height: 26px;
   text-align: center;
   font-weight: 600;
@@ -904,12 +904,12 @@ main,
   min-height: 34px;
 }
 .priorityRow .textBtn:last-child {
-  color: #596b86;
+  color: var(--muted);
 }
 .batchStart .prioritize {
-  color: #244fbf;
-  border: 1px solid #c5d7ff;
-  background: white;
+  color: var(--accent);
+  border: 1px solid var(--line);
+  background: var(--surface);
 }
 @media (max-width: 1024px) {
   .syncTrigger small {

@@ -50,6 +50,13 @@ for (const item of samples) {
         ['webp:-', '-resize', '320x>', '-strip', '-quality', '67', out + '/thumbs/' + photo],
         { input: bytes },
       )
+      // Keep the measured small-copy fixture unchanged. The lead tile is displayed at twice its size.
+      if (item.id === 's0')
+        execFileSync(
+          'magick',
+          ['webp:-', '-resize', '800x>', '-strip', '-quality', '82', out + '/thumbs/cover.webp'],
+          { input: bytes },
+        )
       if (item.video) continue
     }
     await writeFile(out + '/demo/' + name, bytes)
