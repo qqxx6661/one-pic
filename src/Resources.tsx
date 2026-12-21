@@ -6,6 +6,9 @@ import {
   MemoryStick,
   HardDrive,
   ScanText,
+  Film,
+  Copy,
+  type LucideIcon,
   Images,
   Folder,
   Database,
@@ -194,32 +197,65 @@ const emptyWorker: Worker = {
 }
 function Work({
   meter,
+  icon,
+  source,
+  installed,
+  paused,
   name,
   note,
   storage,
   cache = false,
 }: {
   meter: Worker
+  icon: LucideIcon
+  source: string
+  installed: boolean
+  paused?: boolean
   name: string
   note: string
   storage: number
   cache?: boolean
 }) {
-  const usage = [
-    'CPU ' + (meter.rate === null ? '—' : percent(meter.rate)),
-    '内存 ' + (meter.rss !== null ? bytes(meter.rss) : meter.running ? '采样中' : '—'),
-    (cache ? '缓存 ' : '索引 ') + bytes(storage),
-  ]
+  const memory = meter.rss !== null ? bytes(meter.rss) : meter.running ? '采样中' : '—'
   return (
     <Disclosure
       title={name}
-      icon={name === '画面文字' ? ScanText : Images}
+      icon={icon}
       color={name === '画面文字' ? 'green' : 'blue'}
-      status={meter.running ? '运行中' : meter.loaded ? '模型待机' : '空闲'}
-      tone={meter.running ? 'busy' : 'quiet'}
-      summary={usage.join(' · ')}
+      status={
+        !installed
+          ? '未启用'
+          : paused
+            ? '已暂停'
+            : meter.running
+              ? '运行中'
+              : meter.loaded
+                ? '模型待机'
+                : '空闲'
+      }
+      tone={installed && paused ? 'warn' : meter.running ? 'busy' : 'quiet'}
+      summary={
+        <span className="pluginUsage">
+          <span>
+            CPU <b>{meter.rate === null ? '—' : percent(meter.rate)}</b>
+          </span>
+          <span>
+            内存 <b>{memory}</b>
+          </span>
+          <span>
+            {cache ? '缓存' : '索引'} <b>{bytes(storage)}</b>
+          </span>
+        </span>
+      }
     >
-      <p>{note}</p>
+      <p>
+        {source} · {note}
+        {paused && meter.running
+          ? ' · 正在完成已启动的任务'
+          : paused && meter.loaded
+            ? ' · 模型仍驻留内存'
+            : ''}
+      </p>
       <div className="workMeter">
         <div>
           <small>最近启动</small>
@@ -244,7 +280,7 @@ function Work({
         {meter.modelCalls !== undefined && (
           <div>
             <small>推理调用 / 失败</small>
-            {meter.modelCalls + ' / ' + meter.modelFailures}
+            {meter.modelCalls + ' / ' + (meter.modelFailures ?? '—')}
           </div>
         )}
       </div>
@@ -292,7 +328,7 @@ export function ScanSchedule({ ocr }: { ocr: Ocr }) {
           <option value={1440}>每天</option>
         </select>
       </div>
-      <p>只检查已选文件夹。新内容是否排队，取决于「任务中心」的全局自动入队开关。</p>
+      <p>只检查已选文件夹。新内容是否排队，取决于「插件中心」的全局自动入队开关。</p>
       {sync?.failed && <p role="alert">上次扫描未完成，请检查挂载和文件夹权限。</p>}
       {error && <p role="alert">扫描间隔未保存，请重试。</p>}
     </section>
@@ -420,53 +456,90 @@ export function Resources({ ocr, folders, plugins }: { ocr: Ocr; folders: () => 
         </div>
       )}
       <Storage data={data} folders={folders} />
-      <h2>插件与后台服务</h2>
-      {data.vision && (
-        <p>本地推理容器{data.aiOnline ? '在线，空闲约 45 秒释放模型。' : '离线，当前仅显示图库进程数据。'}</p>
-      )}
-      {previews && (
+      <h2>插件资源占用</h2>
+      <p>CPU 100% 表示一个逻辑核。展开可查看运行时间、峰值内存、临时文件和推理调用。横线表示暂无采样。</p>
+      <div className="pluginMeters">
+        {data.vision && (
+          <p>
+            本地推理容器{data.aiOnline ? '在线，空闲约 45 秒释放模型。' : '离线，当前仅显示图库进程数据。'}
+          </p>
+        )}
+        {previews && (
+          <Work
+            name="缩略图"
+            icon={Images}
+            source="主容器 · 照片缩略图与视频封面"
+            installed={previews.installed}
+            paused={previews.paused}
+            cache
+            meter={workers.previews}
+            storage={previews.bytes}
+            note={
+              !previews.installed
+                ? '缩略图已卸载'
+                : previews.paused
+                  ? '缩略图已暂停'
+                  : previews.count + ' 张缓存'
+            }
+          />
+        )}
         <Work
-          name="缩略图与预览"
-          cache
-          meter={workers.previews}
-          storage={previews.bytes}
-          note={
-            !previews.installed
-              ? '缩略图已卸载'
-              : previews.paused
-                ? '缩略图已暂停'
-                : previews.count + ' 张缓存'
-          }
+          name="画面文字"
+          icon={ScanText}
+          installed={!!ocr.status?.engine}
+          paused={ocr.status?.suspended}
+          source={ocr.status?.enhanced ? '主容器抽帧 · 推理容器增强识别' : '主容器 · 文字识别'}
+          meter={workers.ocr}
+          storage={data.pluginBytes.ocr ?? 0}
+          note={!ocr.status?.engine ? '未启用' : ocr.status.suspended ? '已暂停' : unfinished + ' 项待完成'}
         />
-      )}
-      <Work
-        name="画面文字"
-        meter={workers.ocr}
-        storage={data.pluginBytes.ocr}
-        note={!ocr.status?.engine ? '未启用' : ocr.status.suspended ? '已暂停' : unfinished + ' 项待完成'}
-      />
-      {(
-        [
-          ['照片画面检索', data.vision, workers.vision, data.pluginBytes.vision],
-          ['视频画面检索', data.videoVision, workers.video, data.pluginBytes.video],
-          ['重复与相似照片', data.duplicates, workers.duplicates, data.pluginBytes.duplicates],
-        ] as const
-      ).map(
-        ([name, index, meter, storage]) =>
-          index &&
-          (index.installed || !!storage || meter) && (
-            <Work
-              key={name}
-              name={name}
-              meter={meter ?? emptyWorker}
-              storage={storage ?? 0}
-              note={
-                !index.installed
-                  ? '未启用'
-                  : (index.suspended ? '已暂停 · ' : '') + '已完成 ' + (index.counts.complete ?? 0) + ' 项'
-              }
-            />
-          ),
+        {(
+          [
+            ['照片画面检索', Images, data.vision, workers.vision, data.pluginBytes.vision],
+            ['视频画面检索', Film, data.videoVision, workers.video, data.pluginBytes.video],
+            ['重复与相似照片', Copy, data.duplicates, workers.duplicates, data.pluginBytes.duplicates],
+          ] as const
+        ).map(
+          ([name, icon, index, meter, storage]) =>
+            index &&
+            (index.installed || !!storage || meter) && (
+              <Work
+                key={name}
+                name={name}
+                icon={icon}
+                installed={index.installed}
+                paused={index.suspended}
+                source={
+                  name === '重复与相似照片'
+                    ? '主容器 · 文件指纹和画面特征'
+                    : name === '视频画面检索'
+                      ? '主容器抽帧 · 推理容器编码视频帧'
+                      : '主容器读取照片 · 推理容器编码照片和查询文字'
+                }
+                meter={meter ?? emptyWorker}
+                storage={storage ?? 0}
+                note={
+                  !index.installed
+                    ? '未启用'
+                    : (index.suspended ? '已暂停 · ' : '') + '已完成 ' + (index.counts.complete ?? 0) + ' 项'
+                }
+              />
+            ),
+        )}
+      </div>
+      {data.history && (
+        <Disclosure
+          title="资源曲线"
+          icon={ChartLine}
+          status="采样中"
+          tone="good"
+          summary={'计入主容器 · 已保留 ' + data.history.length + ' / 120 个采样点'}
+        >
+          <p>
+            主服务每 5 秒采样一次，仅保留最近 10 分钟。CPU
+            和内存已计入主容器，无法单独拆分。历史不写入硬盘，重启或卸载后清空。
+          </p>
+        </Disclosure>
       )}
       {data.aiOnline && !data.splitVideo && (
         <p>旧版推理容器的照片和视频推理用量合并在照片检索行，更新推理容器后可分别查看。</p>
@@ -477,8 +550,7 @@ export function Resources({ ocr, folders, plugins }: { ocr: Ocr; folders: () => 
           主服务与推理容器分开统计。无法读取配额时用进程用量估算。整机数据以容器可见的系统统计为准。数据卷已用空间包含同卷其他文件。
         </p>
         <p>
-          近期 CPU 按两次采样之间的用量估算，100%
-          表示一个逻辑核。峰值取采到的单个工作进程最高内存。不同插件并行时无法分摊的 CPU
+          近期 CPU 按两次采样之间的用量估算。峰值取采到的单个工作进程最高内存。不同插件并行时无法分摊的 CPU
           时间略过，用「≥」标明下限。各容器重启后分别重新计时。
         </p>
         <p>

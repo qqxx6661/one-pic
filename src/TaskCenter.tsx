@@ -12,19 +12,21 @@ import { Priorities } from './Queue'
 import { remaining, queueRows, type QueueRow, type Plugin } from './queueSummary'
 
 export type TaskPanel = 'text' | 'photo' | 'video' | 'duplicates'
-type Props = {
+export type QueueOptions = {
   open: (item: Media, items: Media[]) => void
   photos: number
   videos: number
   ocr: Ocr
-  ai: Inference
   store: ReturnType<typeof useFolders>
   compareTarget?: { item: Media; exact: boolean }
   clearTarget: () => void
   panel?: TaskPanel
   select: (key?: TaskPanel) => void
   search: () => void
-  plugins: () => void
+}
+type Props = QueueOptions & {
+  ai: Inference
+  settings: (row: QueueRow) => ReactNode
   children: ReactNode
 }
 
@@ -40,7 +42,7 @@ export function TaskCenter({
   clearTarget,
   select,
   search,
-  plugins,
+  settings,
   children,
 }: Props) {
   const [resuming, busy] = useState(false)
@@ -124,10 +126,8 @@ export function TaskCenter({
       busy(false)
     }
   }
-  function row(
-    { key, plugin, title, index, status, tone, total, complete, pending, failed, unqueued, pace }: QueueRow,
-    position: number,
-  ) {
+  function row(item: QueueRow, position: number) {
+    const { key, plugin, title, index, status, tone, total, complete, pending, failed, unqueued, pace } = item
     if (editing && rows.length > 1)
       return (
         <div className="orderRow" key={plugin}>
@@ -186,6 +186,7 @@ export function TaskCenter({
         expanded={panel === key}
         onToggle={(open) => select(open ? key : undefined)}
       >
+        {settings(item)}
         {tone === 'busy' && (
           <p>
             {pace
@@ -247,7 +248,7 @@ export function TaskCenter({
     )
   }
   return (
-    <section className="tool queueCenter">
+    <section className="queueCenter" aria-label="处理任务">
       {policy && (
         <div className="queueNote queuePolicy">
           <div>
@@ -263,7 +264,7 @@ export function TaskCenter({
             </label>
             <p>
               {policy.automatic
-                ? '扫描所有已绑定文件夹时，新增和替换的文件会自动加入对应的识别队列。'
+                ? '扫描所有已绑定文件夹时，新增和替换的文件会加入已安装的识别和查重队列。'
                 : '新增和替换内容需手动加入，已入队的任务继续处理。'}
             </p>
           </div>
@@ -275,42 +276,40 @@ export function TaskCenter({
         </div>
       )}
       {message && <p role="status">{message}</p>}
-      <div className="queueNote">
-        <p>{rows.length > 1 ? '排在前面的插件优先处理。' : ''}展开插件可为文件夹加急。</p>
-        {rows.length > 1 && policy && (
-          <button className="textBtn" onClick={() => edit(!editing)} disabled={saving}>
-            <ArrowUpDown size={15} />
-            {editing ? '完成排序' : '调整插件顺序'}
-          </button>
-        )}
-        {!!pausedCount && (
-          <button className="soft" disabled={resuming || ai.pending} onClick={resume}>
-            <Play size={15} />
-            {resuming ? '正在恢复…' : '恢复暂停的队列 · ' + pausedCount}
-          </button>
-        )}
-      </div>
+      {!!rows.length && (
+        <div className="queueNote">
+          <p>
+            {rows.length > 1 ? '排在前面的插件优先处理。' : ''}展开插件可管理任务、为文件夹加急或修改设置。
+          </p>
+          {rows.length > 1 && policy && (
+            <button
+              className="textBtn"
+              onClick={() => {
+                select()
+                edit(!editing)
+              }}
+              disabled={saving}
+            >
+              <ArrowUpDown size={15} />
+              {editing ? '完成排序' : '调整插件顺序'}
+            </button>
+          )}
+          {!!pausedCount && (
+            <button className="soft" disabled={resuming || ai.pending} onClick={resume}>
+              <Play size={15} />
+              {resuming ? '正在恢复…' : '恢复暂停的队列 · ' + pausedCount}
+            </button>
+          )}
+        </div>
+      )}
       {pausedCount > 0 && <p className="holdNote">恢复队列不会启动单独暂停的项目。</p>}
       {hold && (
         <p className="holdNote" role="status">
           {hold === 'disk' ? '数据卷空间不足或暂时不可用' : '可用内存不足'}，资源恢复后会自动继续。
         </p>
       )}
-      {((pausedCount && resumeError) || ocr.problem || ai.error) && (
-        <p role="alert">{(pausedCount && resumeError) || ocr.problem || ai.error}</p>
-      )}
+      {!!pausedCount && resumeError && <p role="alert">{resumeError}</p>}
       {rows.map(row)}
-      {!rows.length &&
-        (ocr.status && ai.status ? (
-          <div className="pluginEmpty">
-            还没有启用后台任务插件。
-            <button className="textBtn" onClick={plugins}>
-              选择插件
-            </button>
-          </div>
-        ) : (
-          <p className="intro">正在读取队列…</p>
-        ))}
     </section>
   )
 }

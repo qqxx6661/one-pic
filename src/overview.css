@@ -639,3 +639,56 @@
     font-size: 11px;
   }
 }
+
+.pluginPage .queueCenter {
+  max-width: none;
+}
+.pluginPage .queueCenter .textBtn {
+  margin-top: 0;
+}
+.pluginSettings {
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.pluginSettings > summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.pluginSettings > summary span {
+  margin-left: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+.pluginSettings .offlinePlugin {
+  padding: 15px 0 4px;
+}
+.pluginUsage {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.pluginUsage b {
+  color: var(--ink);
+  font-weight: 500;
+}
+@media (min-width: 761px) {
+  .pluginMeters .foldHead {
+    grid-template-columns: auto 8em minmax(0, 1fr) 84px auto;
+  }
+}
+@media (max-width: 1120px) {
+  .pluginUsage b {
+    display: block;
+  }
+}
+@media (max-width: 760px) {
+  .pluginMeters .foldSummary {
+    margin-top: 6px;
+    grid-column: 1/-1;
+    text-align: center;
+  }
+}

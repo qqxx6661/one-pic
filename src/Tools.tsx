@@ -1,8 +1,8 @@
 import { operation } from './operations'
 import { Disclosure } from './Disclosure'
 import { PreviewSettings } from './Previews'
-import type { TaskPanel } from './TaskCenter'
-import { useState, useEffect } from 'react'
+import { TaskCenter, type QueueOptions, type TaskPanel } from './TaskCenter'
+import { useState, useEffect, type ReactNode } from 'react'
 import { EnhancedText, VisionPlugin, type Inference } from './Inference'
 import { Activity, ScanText, Images, Sparkles, Film, ShieldCheck, Plug } from 'lucide-react'
 import { initialFeatures, showcase, type Feature, type Features, type Media } from './library'
@@ -14,7 +14,7 @@ const capabilities = [
     key: 'scenes',
     title: '视频分段',
     icon: Film,
-    description: '提取视频中的代表画面，在播放器中按时间跳转。',
+    description: '计划用 CPU 检测镜头变化，按场景提取代表画面，支持按时间跳转。',
     color: 'violet',
   },
   {
@@ -35,7 +35,7 @@ const capabilities = [
     key: 'summary',
     title: '视频总结',
     icon: Sparkles,
-    description: '在视频详情中展示全片概述和章节信息。',
+    description: '计划用关键帧和识别文字生成全片概述与章节。优先支持自有 GPU 加速，具体配置待实测。',
     color: 'orange',
   },
 ] as const
@@ -58,108 +58,123 @@ function TextPlugin({
   ocr,
   show,
   toggle,
-  tasks,
+  changed,
 }: {
   ai: Inference
   ocr: Ocr
   show: boolean
   toggle: () => void
-  tasks: (panel: TaskPanel) => void
+  changed: (installed: boolean) => void
 }) {
   const active = !!ocr.status?.engine
   const bundled = !!ocr.status?.bundled
   const [discard, setDiscard] = useState(false)
   const mode = !bundled ? 'RapidOCR' : ai.status?.enhanced ? '增强模式' : '轻量模式'
+  const body = (
+    <div className="offlinePlugin">
+      {!bundled ? (
+        <p>
+          {active
+            ? '使用本地 CPU 每 2 秒抽取一帧。'
+            : '请在服务器配置 RapidOCR 或使用内置文字识别的 NAS 镜像。'}
+        </p>
+      ) : (
+        <details>
+          <summary>识别方式与资源占用</summary>
+          <p>
+            {ai.status?.enhanced
+              ? '增强模式使用 PP-OCRv4，长边最多 2240 像素。'
+              : '轻量模式使用 Tesseract，长边最多 1120 像素。'}
+            在 NAS 上使用
+            CPU，与媒体预览共享资源。可在「资源监控」调节处理速度。照片识别一次，实况只读静态照片，视频每 2
+            秒识别一帧。短暂、小字或复杂背景可能漏识或误识。卸载时默认保留进度和索引，重新安装会继续之前的任务。
+          </p>
+        </details>
+      )}
+      {active && (
+        <>
+          {bundled && <EnhancedText ai={ai} />}
+          <div className="lineRow">
+            <div>
+              <h3>显示识别结果</h3>
+              <p>仅影响本机的文字搜索和详情展示，后台任务照常运行。</p>
+            </div>
+            <Switch label="显示识别结果" on={show} set={toggle} />
+          </div>
+        </>
+      )}
+      {bundled && (
+        <div className="pluginActions">
+          {active && (
+            <label className="batchAuto uninstallOption">
+              <input
+                type="checkbox"
+                disabled={ocr.configuring}
+                checked={discard}
+                onChange={(e) => setDiscard(e.target.checked)}
+              />
+              卸载时同时清除全库文字索引、命中小图和进度
+            </label>
+          )}
+          <button
+            className={active ? 'soft' : 'primary'}
+            disabled={ocr.configuring}
+            onClick={async () => {
+              if (await ocr.configure(active ? 'uninstall' : 'install', active && discard)) changed(!active)
+              setDiscard(false)
+            }}
+          >
+            {ocr.configuring ? '处理中…' : active ? '卸载' : '安装插件'}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+  if (active)
+    return (
+      <details className="pluginSettings">
+        <summary>
+          插件设置<span>{mode + (show ? '' : ' · 本机已隐藏')}</span>
+        </summary>
+        {body}
+      </details>
+    )
   return (
     <Disclosure
       title="画面文字"
       icon={ScanText}
       color="green"
-      summary={
-        (bundled ? '识别照片和视频中的中英文' : '识别视频中的中英文') +
-        (active && !show ? ' · 本机已隐藏' : '')
-      }
-      status={active ? mode : bundled ? '可安装' : '未配置'}
-      tone={active ? 'good' : 'quiet'}
+      summary={bundled ? '识别照片和视频中的中英文' : '识别视频中的中英文'}
+      status={bundled ? '可安装' : '未配置'}
+      tone="quiet"
     >
-      <div className="offlinePlugin">
-        {!bundled ? (
-          <p>
-            {active
-              ? '使用本地 CPU 每 2 秒抽取一帧。'
-              : '请在服务器配置 RapidOCR 或使用内置文字识别的 NAS 镜像。'}
-          </p>
-        ) : (
-          <details>
-            <summary>识别方式与资源占用</summary>
-            <p>
-              {ai.status?.enhanced
-                ? '增强模式使用 PP-OCRv4，长边最多 2240 像素。'
-                : '轻量模式使用 Tesseract，长边最多 1120 像素。'}
-              在 NAS 上使用
-              CPU，与媒体预览共享资源。可在「资源监控」调节处理速度。照片识别一次，实况只读静态照片，视频每 2
-              秒识别一帧。短暂、小字或复杂背景可能漏识或误识。卸载时默认保留进度和索引，重新安装会继续之前的任务。
-            </p>
-          </details>
-        )}
-        {active && (
-          <>
-            {bundled && <EnhancedText ai={ai} />}
-            <div className="lineRow">
-              <div>
-                <h3>显示识别结果</h3>
-                <p>仅影响本机的文字搜索和详情展示，后台任务照常运行。</p>
-              </div>
-              <Switch label="显示识别结果" on={show} set={toggle} />
-            </div>
-            <button className="textBtn" onClick={() => tasks('text')}>
-              管理识别任务
-            </button>
-          </>
-        )}
-        {bundled && (
-          <div className="pluginActions">
-            {active && (
-              <label className="batchAuto uninstallOption">
-                <input
-                  type="checkbox"
-                  disabled={ocr.configuring}
-                  checked={discard}
-                  onChange={(e) => setDiscard(e.target.checked)}
-                />
-                卸载时同时清除全库文字索引、命中小图和进度
-              </label>
-            )}
-            <button
-              className={active ? 'soft' : 'primary'}
-              disabled={ocr.configuring}
-              onClick={() => {
-                void ocr.configure(active ? 'uninstall' : 'install', active && discard)
-                setDiscard(false)
-              }}
-            >
-              {ocr.configuring ? '处理中…' : active ? '卸载' : '安装插件'}
-            </button>
-          </div>
-        )}
-      </div>
+      {body}
     </Disclosure>
   )
 }
 
 type Utilities = { thumbnails?: boolean; trends: boolean }
-type OfflineProps = {
-  findPlugin: boolean
+export type PluginTab = '已安装' | '未安装' | '规划中'
+type PluginProps = {
+  tab: PluginTab
+  choose: (tab: PluginTab, panel?: TaskPanel) => void
   ai: Inference
-  ocr: Ocr
-  tasks: (panel: TaskPanel) => void
   monitor: () => void
+  children: ReactNode
+}
+type OfflineProps = PluginProps & {
+  queues: QueueOptions
   show: boolean
   toggle: () => void
 }
-function OfflinePlugins(props: OfflineProps) {
-  const { ai, ocr, tasks, monitor } = props
-  const [tab, choose] = useState(props.findPlugin ? '未安装' : '已安装')
+function OfflinePlugins({ ai, queues, monitor, tab, choose, show, toggle, children }: OfflineProps) {
+  const { ocr } = queues
+  function changed(panel: TaskPanel) {
+    return (installed: boolean) => choose('已安装', installed ? panel : undefined)
+  }
+  function textPlugin() {
+    return <TextPlugin ai={ai} ocr={ocr} show={show} toggle={toggle} changed={changed('text')} />
+  }
   const [state, update] = useState<Utilities>()
   const [busy, setBusy] = useState(false)
   const [problem, fail] = useState('')
@@ -289,7 +304,7 @@ function OfflinePlugins(props: OfflineProps) {
         <h1>插件中心</h1>
       </div>
       <div className="filters centerTabs" aria-label="插件分类">
-        {['已安装', '未安装', '规划中'].map((name, i) => (
+        {(['已安装', '未安装', '规划中'] as const).map((name, i) => (
           <button
             key={name}
             className={tab === name ? 'active' : ''}
@@ -308,7 +323,7 @@ function OfflinePlugins(props: OfflineProps) {
         {tab === '规划中'
           ? '以下能力还在规划，暂时无法安装。'
           : showcase
-            ? '可在示例图库里试用插件，刷新后恢复初始状态。'
+            ? '插件操作与任务进度为模拟，刷新后重置。'
             : '插件由本地服务提供，安装状态对整座图库生效。'}
       </p>
       {problem && <p role="alert">{problem}</p>}
@@ -316,28 +331,35 @@ function OfflinePlugins(props: OfflineProps) {
       {ocr.problem && <p role="alert">{ocr.problem}</p>}
       {tab !== '规划中' ? (
         <>
-          {state?.thumbnails === installed && (
+          {installed ? (
+            <TaskCenter
+              {...queues}
+              ai={ai}
+              settings={({ index, key }) =>
+                index ? <VisionPlugin ai={index} changed={changed(key)} /> : textPlugin()
+              }
+            >
+              {children}
+            </TaskCenter>
+          ) : (
             <>
-              <h2>浏览</h2>
-              {utility('thumbnails')}
+              {(!ocrOn || visionOn === false || videoOn === false) && <h2>画面与文字识别</h2>}
+              {!ocrOn && textPlugin()}
+              {visionOn === false && <VisionPlugin ai={ai} changed={changed('photo')} />}
+              {videoOn === false && <VisionPlugin ai={ai.clips} changed={changed('video')} />}
+              {duplicateOn === false && (
+                <>
+                  <h2>照片整理</h2>
+                  <VisionPlugin ai={ai.duplicates} changed={changed('duplicates')} />
+                </>
+              )}
             </>
           )}
-          {(ocrOn === installed || visionOn === installed || videoOn === installed) && (
-            <h2>画面与文字识别</h2>
-          )}
-          {ocrOn === installed && <TextPlugin {...props} />}
-          {ai.status && visionOn === installed && <VisionPlugin ai={ai} tasks={tasks} />}
-          {ai.clips.status && videoOn === installed && <VisionPlugin ai={ai.clips} tasks={tasks} />}
-          {duplicateOn === installed && (
+          {(state?.thumbnails === installed || state?.trends === installed) && (
             <>
-              <h2>照片整理</h2>
-              <VisionPlugin ai={ai.duplicates} tasks={tasks} />
-            </>
-          )}
-          {state?.trends === installed && (
-            <>
-              <h2>监控</h2>
-              {utility('trends')}
+              <h2>浏览与监控</h2>
+              {state?.thumbnails === installed && utility('thumbnails')}
+              {state?.trends === installed && utility('trends')}
             </>
           )}
           {!ai.status && <p className="intro">正在检查本地推理服务…</p>}
@@ -368,24 +390,18 @@ function OfflinePlugins(props: OfflineProps) {
 }
 
 export function Plugins({
-  findPlugin,
-  monitor,
-  ai,
-  tasks,
+  queues,
   flags,
   items,
   toggle,
-  ocr,
-}: {
-  ai: Inference
-  tasks: (panel: TaskPanel) => void
-  monitor: () => void
-  findPlugin: boolean
+  ...props
+}: PluginProps & {
+  queues?: QueueOptions
   flags: Features
   items: Media[]
   toggle: (key: Feature) => void
-  ocr?: Ocr
 }) {
+  const ocr = queues?.ocr
   if (ocr && !ocr.status)
     return (
       <section className="tool">
@@ -393,18 +409,8 @@ export function Plugins({
         <p>{ocr.problem || '正在读取插件…'}</p>
       </section>
     )
-  if (ocr)
-    return (
-      <OfflinePlugins
-        findPlugin={findPlugin}
-        monitor={monitor}
-        ai={ai}
-        ocr={ocr}
-        show={flags.ocr}
-        toggle={() => toggle('ocr')}
-        tasks={tasks}
-      />
-    )
+  if (queues)
+    return <OfflinePlugins {...props} queues={queues} show={flags.ocr} toggle={() => toggle('ocr')} />
   return (
     <section className="tool">
       <div className="heading">
@@ -436,6 +442,7 @@ export function Plugins({
           </article>
         ))}
       </div>
+      {props.children}
       {import.meta.env.MODE !== 'nas' && (
         <>
           <h2>处理服务</h2>

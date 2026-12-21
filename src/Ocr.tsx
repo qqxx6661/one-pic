@@ -159,6 +159,7 @@ export function useOcr(enabled: boolean, lock: () => void) {
       setStatus((prev) => ({ ...data, policy: prev?.policy, sync: prev?.sync, priority: prev?.priority }))
       setProblem('')
       refresh((n) => n + 1)
+      return true
     } catch {
       setProblem('未能更改插件，请检查图库和已有识别服务。')
     } finally {

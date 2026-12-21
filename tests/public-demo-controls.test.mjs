@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { samples, initialFeatures, search } from '../src/library.ts'
 import { measured } from '../src/demo-results.ts'
+import { queueRows } from '../src/queueSummary.ts'
 import { createDemo } from '../src/demo.ts'
 
 test('the public queue retries only failures, respects pause and reverts on reload', () => {
@@ -108,4 +109,42 @@ test('showcase search preserves missing labels, OCR timing and independent frame
   assert.equal(hits('日落', '画面').find((h) => h.item.id === 's2').scene.at, 15)
   assert.equal(hits('渔船', '文字').find((h) => h.item.id === 's2').scene.at, 12)
   assert.equal(samples.find((m) => m.id === 's2').scenes[3].at, 12)
+})
+
+test('plugin queues and resource reports agree after uninstalling and restoring a paused video plugin', () => {
+  const { run } = createDemo(samples, () => 60000)
+  const order = ['onepic.video', 'onepic.ocr', 'onepic.vision', 'onepic.duplicates']
+  run('priority', { action: 'order', order })
+  const rows = () => {
+    const { video, duplicates, ...status } = run('inference')
+    return queueRows(
+      { status: run('ocr/status') },
+      { status, clips: { status: video, video: true }, duplicates: { status: duplicates, duplicate: true } },
+      18,
+      4,
+    )
+  }
+  assert.deepEqual(
+    rows().map((row) => row.plugin),
+    order,
+  )
+  const initial = run('resources')
+  assert.equal(initial.videoVision.suspended, true)
+  assert.ok(initial.pluginBytes.video > 0)
+  assert.equal(rows()[0].status, '手动暂停')
+  run('inference', { target: 'video', action: 'uninstall', discard: false })
+  assert.deepEqual(
+    rows().map((row) => row.plugin),
+    order.slice(1),
+  )
+  const retained = run('resources')
+  assert.equal(retained.videoVision.installed, false)
+  assert.equal(retained.pluginBytes.video, initial.pluginBytes.video)
+  run('inference', { target: 'video', action: 'install' })
+  assert.equal(rows()[0].key, 'video')
+  assert.equal(rows()[0].status, '手动暂停')
+  assert.equal(rows()[0].complete, initial.videoVision.counts.complete)
+  run('inference', { target: 'video', action: 'resume' })
+  assert.equal(run('resources').videoVision.suspended, false)
+  assert.notEqual(rows()[0].status, '手动暂停')
 })

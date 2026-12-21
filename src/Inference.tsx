@@ -1,6 +1,5 @@
 import { operation } from './operations'
 import { Disclosure } from './Disclosure'
-import type { TaskPanel } from './TaskCenter'
 import { useEffect, useState } from 'react'
 import { showcase, type Media } from './library'
 import type { Ocr, Scope, Manage } from './Ocr'
@@ -157,20 +156,71 @@ export function useInference(enabled: boolean, ocr: Ocr) {
 export type Inference = ReturnType<typeof useInference>
 
 export type VisionControl = Inference['clips']
-export function VisionPlugin({ ai, tasks }: { ai: VisionControl; tasks: (panel: TaskPanel) => void }) {
+export function VisionPlugin({ ai, changed }: { ai: VisionControl; changed: (installed: boolean) => void }) {
   const s = ai.status
   const [discard, setDiscard] = useState(false)
-  const state = ai.duplicate
-    ? s?.installed
-      ? '已安装'
-      : '可安装'
-    : !s?.configured
-      ? '需配置'
-      : !s.online
-        ? '服务离线'
-        : s.installed
-          ? '服务在线'
-          : '可安装'
+  const state = ai.duplicate ? '可安装' : !s?.configured ? '需配置' : !s.online ? '服务离线' : '可安装'
+  const body = (
+    <div className="offlinePlugin">
+      <p>
+        {ai.duplicate
+          ? '在本机读取照片，计算文件指纹和画面特征。展开插件即可加入已有照片、查看分组和比较原片。不会自动删除或修改文件。'
+          : ai.video
+            ? '每 5 秒抽取一帧，可从搜索结果跳到最匹配的片段。可能漏掉短暂画面。与照片检索共用本地模型，单独排队，可断点续跑。'
+            : '为照片建立索引，然后到「智能搜索 → 画面」输入“海边的火车”或 “a dog”。'}
+      </p>
+      {ai.duplicate ? (
+        <p>无需推理容器。首次比对需要顺序读取原片，可按文件夹分批加入。</p>
+      ) : !s ? (
+        <p>正在检查本地推理服务…</p>
+      ) : !s.configured ? (
+        <p>
+          需要部署本地推理容器。使用 <code>compose.ai.yaml</code>{' '}
+          与原配置一起启动，已有图库和轻量识别仍可使用。
+        </p>
+      ) : !s.online ? (
+        <p role="alert">推理容器未连接。连接恢复后自动续跑，手动暂停的任务保持暂停。</p>
+      ) : (
+        <p>推理服务在线 · 模型按需加载，空闲约 45 秒释放。</p>
+      )}
+      {s?.configured && (
+        <div className="pluginActions">
+          {s?.installed && (
+            <label className="batchAuto uninstallOption">
+              <input
+                type="checkbox"
+                checked={discard}
+                onChange={(e) => setDiscard(e.target.checked)}
+                disabled={ai.pending}
+              />
+              卸载时清除该插件的全部索引和进度
+            </label>
+          )}
+          <button
+            className={s.installed ? 'soft' : 'primary'}
+            disabled={ai.pending || (!s.online && !s.installed)}
+            onClick={async () => {
+              if (await ai.change(s.installed ? 'uninstall' : 'install', undefined, s.installed && discard))
+                changed(!s.installed)
+              setDiscard(false)
+            }}
+          >
+            {s.installed ? '卸载' : '安装'}
+            {ai.title}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+  if (s?.installed)
+    return (
+      <details className="pluginSettings">
+        <summary>
+          插件设置<span>{ai.duplicate ? '本机 CPU' : '本地推理 · CPU'}</span>
+        </summary>
+        {body}
+      </details>
+    )
   return (
     <Disclosure
       icon={ai.duplicate ? Copy : ai.video ? Film : Images}
@@ -183,65 +233,9 @@ export function VisionPlugin({ ai, tasks }: { ai: VisionControl; tasks: (panel: 
             : '用中英文描述搜索照片'
       }
       status={state}
-      tone={s?.installed ? (s.online ? 'good' : 'warn') : 'quiet'}
+      tone="quiet"
     >
-      <div className="offlinePlugin">
-        <p>
-          {ai.duplicate
-            ? '在本机读取照片，计算文件指纹和画面特征。打开任务中心加入已有照片、查看分组和比较原片。不会自动删除或修改文件。'
-            : ai.video
-              ? '每 5 秒抽取一帧，可从搜索结果跳到最匹配的片段。可能漏掉短暂画面。与照片检索共用本地模型，单独排队，可断点续跑。'
-              : '在任务中心为照片建立索引，然后到「智能搜索 → 画面」输入“海边的火车”或 “a dog”。'}
-        </p>
-        {s?.installed && s.configured && (
-          <button
-            className="textBtn"
-            onClick={() => tasks(ai.duplicate ? 'duplicates' : ai.video ? 'video' : 'photo')}
-          >
-            {ai.duplicate ? '查看查重结果和任务' : '管理索引任务'}
-          </button>
-        )}
-        {ai.duplicate ? (
-          <p>无需推理容器。首次比对需要顺序读取原片，可按文件夹分批加入。</p>
-        ) : !s ? (
-          <p>正在检查本地推理服务…</p>
-        ) : !s.configured ? (
-          <p>
-            需要部署本地推理容器。使用 <code>compose.ai.yaml</code>{' '}
-            与原配置一起启动，已有图库和轻量识别仍可使用。
-          </p>
-        ) : !s.online ? (
-          <p role="alert">推理容器未连接。连接恢复后自动续跑，手动暂停的任务保持暂停。</p>
-        ) : (
-          <p>推理服务在线 · 模型按需加载，空闲约 45 秒释放。</p>
-        )}
-        {s?.configured && (
-          <div className="pluginActions">
-            {s?.installed && (
-              <label className="batchAuto uninstallOption">
-                <input
-                  type="checkbox"
-                  checked={discard}
-                  onChange={(e) => setDiscard(e.target.checked)}
-                  disabled={ai.pending}
-                />
-                卸载时清除该插件的全部索引和进度
-              </label>
-            )}
-            <button
-              className={s.installed ? 'soft' : 'primary'}
-              disabled={ai.pending || (!s.online && !s.installed)}
-              onClick={() => {
-                void ai.change(s.installed ? 'uninstall' : 'install', undefined, s.installed && discard)
-                setDiscard(false)
-              }}
-            >
-              {s.installed ? '卸载' : '安装'}
-              {ai.title}
-            </button>
-          </div>
-        )}
-      </div>
+      {body}
     </Disclosure>
   )
 }
@@ -285,7 +279,7 @@ export function EnhancedText({ ai }: { ai: Inference }) {
           : !s.online
             ? '推理容器未连接。'
             : '默认推理上限为 1 核、896 MiB，空闲约 45 秒释放模型。'}
-        切换只影响新任务，旧照片可到任务中心重新识别。
+        切换只影响新任务，可在下方选择旧照片重新识别。
       </p>
     </section>
   )

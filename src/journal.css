@@ -113,6 +113,7 @@ header {
 .brand span {
   color: var(--accent);
 }
+.sideToggle,
 .pocketNav,
 .quickSearch {
   display: none;
@@ -134,8 +135,13 @@ header {
   background: transparent;
   box-shadow: none;
 }
+.searchBar .searchMark {
+  flex: none;
+  color: var(--accent);
+  stroke-width: 1.65;
+}
 .searchBar input {
-  font-size: 13px;
+  font-size: 14px;
 }
 .searchBar svg {
   width: 17px;
@@ -1092,9 +1098,22 @@ main:not(.galleryPage, .booksPage) {
   }
   .brandArea {
     width: var(--rail);
-    padding-left: var(--nav-pad);
+    padding: 0 calc(var(--nav-pad) - 10px) 0 var(--nav-pad);
+    justify-content: space-between;
     height: 100%;
     border-right: 1px solid var(--line);
+  }
+  .sideToggle {
+    display: inline-flex;
+    color: var(--muted);
+    width: 34px;
+    height: 36px;
+    border-radius: 5px;
+  }
+  .sideToggle:hover,
+  .sideToggle:focus-visible {
+    color: var(--ink);
+    background: var(--pale);
   }
   .searchBar {
     width: clamp(270px, 29vw, 480px);
@@ -1162,6 +1181,54 @@ main:not(.galleryPage, .booksPage) {
   }
   main {
     margin-left: var(--rail);
+  }
+}
+@media (min-width: 861px) {
+  :root:has(header[data-collapsed='true']) {
+    --rail: 68px;
+  }
+  header[data-collapsed='true'] .brandArea {
+    justify-content: center;
+    padding: 0;
+  }
+  header[data-collapsed='true'] .brandArea button:has(.brand),
+  header[data-collapsed='true']
+    ~ .rail
+    :is(nav button span, .storage div, .storage svg:last-child, .appVersion) {
+    display: none;
+  }
+  header[data-collapsed='true'] ~ .rail {
+    padding-inline: 9px;
+  }
+  header[data-collapsed='true'] ~ .rail .navLabel {
+    font-size: 0;
+    margin-inline: 7px;
+    padding: 0;
+    margin-block: 14px;
+  }
+  header[data-collapsed='true'] ~ .rail .sideFoot {
+    margin: 0;
+  }
+  header[data-collapsed='true'] ~ .rail :is(nav button, .storage) {
+    justify-content: center;
+    padding-inline: 0;
+  }
+  header[data-collapsed='true'] ~ .rail nav svg {
+    width: 20px;
+    height: 20px;
+  }
+  header[data-collapsed='true'] ~ .rail button[aria-label]:is(:hover, :focus-visible)::after {
+    content: attr(aria-label);
+    position: fixed;
+    left: calc(var(--rail) + 7px);
+    font-weight: 500;
+    font-size: 13px;
+    background: var(--ink);
+    color: var(--paper);
+    padding: 6px 10px;
+    border-radius: 5px;
+    white-space: nowrap;
+    pointer-events: none;
   }
 }
 @media (min-width: 861px) and (max-width: 1120px) {

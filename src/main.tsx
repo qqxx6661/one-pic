@@ -1,7 +1,7 @@
 import { version as appVersion } from '../package.json'
 import { useInference, usePictureSearch } from './Inference'
 import { SyncStatus, type SyncInfo } from './Queue'
-import { TaskCenter, type TaskPanel } from './TaskCenter'
+import type { TaskPanel } from './TaskCenter'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -15,7 +15,8 @@ import {
   Settings2,
   LayoutGrid,
   Grid3X3,
-  ListChecks,
+  PanelLeftClose,
+  PanelLeftOpen,
   Menu,
   Upload,
   MapPin,
@@ -66,7 +67,7 @@ import { simulation } from './operations'
 import { Trash, useFolders } from './Folders'
 import { Tasks, type TaskFilter } from './Tasks'
 import { useCatalog, DiskAlbum } from './Catalog'
-import { Plugins, StorageNote, Switch } from './Tools'
+import { Plugins, StorageNote, Switch, type PluginTab } from './Tools'
 import { Poster } from './Previews'
 import { Viewer } from './Viewer'
 import { ThemeMenu, ThemeProvider } from './Theme'
@@ -91,9 +92,8 @@ const nav = [
   ...primary,
   ['智能搜索', Sparkles],
   ['图库文件夹', Folder],
-  ['任务中心', ListChecks],
-  ['资源监控', Activity],
   ['插件中心', Puzzle],
+  ['资源监控', Activity],
   ['账号管理', Users],
 ] as const
 type Page = (typeof nav)[number][0]
@@ -243,25 +243,43 @@ const links: Record<Page, string> = {
   相册: '#albums',
   图库文件夹: '#folders',
   智能搜索: '#search',
-  任务中心: '#tasks',
   资源监控: '#resources',
   插件中心: '#plugins',
   账号管理: '#accounts',
 }
-function demoPage(): Page {
-  if (!showcase) return '图库'
-  if (location.hash === '#duplicates' || location.hash === '#failures') return '任务中心'
-  if (location.hash === '#colab') return '插件中心'
-  return nav.find(([name]) => links[name] === location.hash)?.[0] ?? '图库'
+const panelLinks: Record<TaskPanel, string> = {
+  text: '#ocr',
+  photo: '#photo-index',
+  video: '#video-index',
+  duplicates: '#duplicates',
 }
 function demoPanel(): TaskPanel | undefined {
-  if (showcase && location.hash === '#duplicates') return 'duplicates'
-  if (showcase && location.hash === '#failures') return 'text'
+  if (!showcase) return
+  if (location.hash === '#failures') return 'text'
+  return (Object.keys(panelLinks) as TaskPanel[]).find((key) => panelLinks[key] === location.hash)
+}
+function demoPage(): Page {
+  if (!showcase) return '图库'
+  if (demoPanel() || location.hash === '#tasks' || location.hash === '#colab') return '插件中心'
+  return nav.find(([name]) => links[name] === location.hash)?.[0] ?? '图库'
 }
 function App({ user }: { user?: User }) {
   const reader = user?.role === 'reader'
   const [page, setPage] = useState<Page>(demoPage)
-  const [findPlugin, setFindPlugin] = useState(false)
+  const [pluginTab, setPluginTab] = useState<PluginTab>('已安装')
+  const [collapsed, setCollapsed] = useState(() =>
+    showcase ? new URLSearchParams(location.search).get('nav') === 'icons' : persisted('collapsed', false),
+  )
+  const toggleLabel = collapsed ? '展开侧栏' : '收起侧栏'
+  function toggleSidebar() {
+    setCollapsed(!collapsed)
+    if (showcase) {
+      const url = new URL(location.href)
+      if (collapsed) url.searchParams.delete('nav')
+      else url.searchParams.set('nav', 'icons')
+      history.replaceState(history.state, '', url)
+    } else persist('collapsed', !collapsed)
+  }
   const [drawer, setDrawer] = useState(false)
   useEffect(() => {
     if (!drawer) return
@@ -320,6 +338,18 @@ function App({ user }: { user?: User }) {
   const ocr = useOcr(showcase || (disk && auth === 'ready' && !busy), lock)
   const ai = useInference(showcase || (disk && auth === 'ready' && !busy), ocr)
   const hasVision = !!(ai.status?.configured && (ai.status.installed || ai.clips.status?.installed))
+  const searchHint = {
+    画面: '描述你记得的画面',
+    文字: '输入画面中的文字',
+    文件名: '文件名',
+    全部: [
+      (!managed || hasVision) && '画面',
+      flags.ocr && (!managed || ocr.status?.engine) && '文字',
+      '文件名',
+    ]
+      .filter(Boolean)
+      .join('、'),
+  }[mode]
   const photoIndex = ai.status?.installed ? (ai.status.counts.complete ?? 0) : 0
   const videoIndex = ai.clips.status?.installed ? (ai.clips.status.counts.complete ?? 0) : 0
   const visual = disk && page === '智能搜索' && mode === '画面' && hasVision
@@ -363,7 +393,7 @@ function App({ user }: { user?: User }) {
   }, [])
   // Deep links to an expanded queue should land on its header even on a narrow screen.
   useEffect(() => {
-    if (compareTarget || !showcase || page !== '任务中心' || !taskPanel || !ocr.status || !ai.status) return
+    if (compareTarget || page !== '插件中心' || !taskPanel || !ocr.status || !ai.status) return
     const frame = requestAnimationFrame(() =>
       document
         .querySelector('.queueCenter .foldHead[aria-expanded="true"]')
@@ -487,7 +517,8 @@ function App({ user }: { user?: User }) {
         }
       } else if (!sheet && !focus && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        input.current?.focus()
+        if (!input.current?.getClientRects().length) go('智能搜索')
+        requestAnimationFrame(() => input.current?.focus())
       }
     }
     window.addEventListener('keydown', key)
@@ -519,7 +550,9 @@ function App({ user }: { user?: User }) {
   }, [current?.id, album])
   const jumpKey = JSON.stringify([page, album, selection, reverse, generation])
   const startMonth = jumped?.key === jumpKey ? jumped.month : undefined
-  const tasks = page === '任务中心' && (!disk || (taskPanel === 'text' && !!ocr.status?.engine))
+  const tasks =
+    page === '插件中心' &&
+    (!managed || (pluginTab === '已安装' && taskPanel === 'text' && !!ocr.status?.engine))
   const names = page === '智能搜索' && !!q.trim() && (mode === '文件名' || mode === '全部')
   const list = page === '图库' || page === '视频' || page === '收藏' || !!current
   const filter =
@@ -632,13 +665,11 @@ function App({ user }: { user?: User }) {
     if (catalog.restarted) setFocus(null)
   }, [catalog.restarted])
   function selectPanel(panel?: TaskPanel) {
-    if (showcase && (panel || demoPage() === '任务中心'))
+    if (showcase && (panel || demoPage() === '插件中心'))
       history.replaceState(
         null,
         '',
-        location.pathname +
-          location.search +
-          (panel === 'duplicates' ? '#duplicates' : panel === 'text' ? '#failures' : '#tasks'),
+        location.pathname + location.search + (panel ? panelLinks[panel] : links.插件中心),
       )
     setCompareTarget(undefined)
     setTaskPanel(panel)
@@ -649,8 +680,8 @@ function App({ user }: { user?: User }) {
     setJumped(undefined)
     if (disk && (next === '相册' || next === '收藏')) shared.sync()
     setSelection({})
-    if (page !== next || showcase) selectPanel()
-    setFindPlugin(discover)
+    selectPanel()
+    setPluginTab(discover ? '未安装' : '已安装')
     setPage(next)
     if (showcase) history.replaceState(null, '', location.pathname + location.search + links[next])
     setAlbum('')
@@ -829,7 +860,7 @@ function App({ user }: { user?: User }) {
   ))
   return (
     <>
-      <header className={page === '智能搜索' ? 'searching' : undefined}>
+      <header data-collapsed={collapsed} className={page === '智能搜索' ? 'searching' : undefined}>
         <div className="brandArea">
           <button
             aria-label="展开导航"
@@ -843,6 +874,17 @@ function App({ user }: { user?: User }) {
           <button aria-label="One Pic 首页" onClick={() => go('图库')}>
             <Brand />
           </button>
+          <button
+            className="sideToggle"
+            type="button"
+            title={toggleLabel}
+            aria-label={toggleLabel}
+            aria-controls="libraryNav"
+            aria-expanded={!collapsed}
+            onClick={toggleSidebar}
+          >
+            {collapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={18} />}
+          </button>
         </div>
         <form
           className="searchBar"
@@ -852,13 +894,13 @@ function App({ user }: { user?: User }) {
             go('智能搜索')
           }}
         >
-          <Search size={20} />
+          <Sparkles className="searchMark" size={17} aria-hidden="true" />
           <input
             ref={input}
-            aria-label="搜索"
+            aria-label="智能搜索"
             value={q}
             maxLength={disk ? 256 : undefined}
-            placeholder="搜索照片、视频或文字"
+            placeholder={'智能搜索 · ' + searchHint}
             onChange={(e) => {
               setQ(e.target.value)
               if (page !== '智能搜索') go('智能搜索')
@@ -943,12 +985,13 @@ function App({ user }: { user?: User }) {
               <div key={name}>
                 {name === '图库文件夹' && <div className="navLabel">管理</div>}
                 <button
+                  aria-label={name}
                   aria-current={name === page ? 'page' : undefined}
                   className={name === page ? 'selected' : ''}
                   onClick={() => go(name)}
                 >
                   <Icon size={20} strokeWidth={name === page ? 2.15 : 1.8} />
-                  {name}
+                  <span>{name}</span>
                 </button>
               </div>
             ))}
@@ -956,7 +999,8 @@ function App({ user }: { user?: User }) {
         <div className="sideFoot">
           <button
             className="storage"
-            title={showcase ? '演示说明' : disk ? '我的账号' : '图库设置'}
+            aria-label={showcase ? '演示说明' : disk ? '我的账号' : '图库设置'}
+            title={collapsed ? undefined : showcase ? '演示说明' : disk ? '我的账号' : '图库设置'}
             onClick={() => {
               setDrawer(false)
               setSheet('settings')
@@ -1004,9 +1048,7 @@ function App({ user }: { user?: User }) {
                   <ArrowLeft size={21} />
                 </button>
               )}
-              <h1 className={album ? 'albumTitle' : undefined}>
-                {current?.name || (page === '图库' ? '所有影像' : page)}
-              </h1>
+              <h1 className={album ? 'albumTitle' : undefined}>{current?.name || page}</h1>
               {disk && !reader && current && (
                 <button className="icon" title="管理相册" onClick={() => setSheet('manage')}>
                   <Ellipsis size={20} />
@@ -1307,8 +1349,14 @@ function App({ user }: { user?: User }) {
               </label>
             )}
             {!reader && visual && ai.status?.online && !searchable && (
-              <button className="textBtn" onClick={() => go('任务中心')}>
-                前往任务中心建立画面索引
+              <button
+                className="textBtn"
+                onClick={() => {
+                  go('插件中心')
+                  selectPanel(ai.status?.installed ? 'photo' : 'video')
+                }}
+              >
+                在插件中心建立画面索引
               </button>
             )}
             {pictures.loading && (
@@ -1322,7 +1370,13 @@ function App({ user }: { user?: User }) {
               (managed
                 ? !flags.ocr || !ocr.status?.engine
                 : !flags.scenes || !flags.ocr || !flags.vision) && (
-                <button className="textBtn" onClick={() => go('插件中心')}>
+                <button
+                  className="textBtn"
+                  onClick={() => {
+                    go('插件中心', managed && !ocr.status?.engine)
+                    if (ocr.status?.engine) selectPanel('text')
+                  }}
+                >
                   {managed ? '查看文字识别插件' : '部分搜索插件已关闭，查看插件'} <ChevronRight size={15} />
                 </button>
               )}
@@ -1424,72 +1478,55 @@ function App({ user }: { user?: User }) {
             <Resources ocr={ocr} folders={() => go('图库文件夹')} plugins={() => go('插件中心', true)} />
           </section>
         )}
-        {page === '插件中心' && (
+        {!reader && page === '插件中心' && (
           <Plugins
-            findPlugin={findPlugin}
-            ai={ai}
-            monitor={() => go('资源监控')}
-            tasks={(panel) => {
-              go('任务中心')
+            tab={pluginTab}
+            choose={(tab, panel) => {
+              setPluginTab(tab)
               selectPanel(panel)
             }}
+            ai={ai}
+            monitor={() => go('资源监控')}
             items={demoItems}
-            ocr={managed ? ocr : undefined}
+            queues={
+              managed
+                ? {
+                    open: (item, items) => open(item, 0, items),
+                    photos: total - videos,
+                    videos,
+                    ocr,
+                    store,
+                    panel: taskPanel,
+                    compareTarget,
+                    clearTarget: () => setCompareTarget(undefined),
+                    select: selectPanel,
+                    search: () => {
+                      go('智能搜索')
+                      setMode('画面')
+                    },
+                  }
+                : undefined
+            }
             flags={flags}
             toggle={(k) => {
               const next = { ...flags, [k]: !flags[k] }
               setFlags(next)
               persist('flags', next)
             }}
-          />
-        )}
-        {page === '任务中心' && (
-          <>
-            <div className="heading">
-              <h1>任务中心</h1>
-              {!disk && <span className="chip">示例</span>}
-            </div>
-            {managed && !reader ? (
-              <TaskCenter
-                open={(item, items) => open(item, 0, items)}
-                photos={total - videos}
-                videos={videos}
-                ocr={ocr}
-                ai={ai}
-                store={store}
-                panel={taskPanel}
-                compareTarget={compareTarget}
-                clearTarget={() => setCompareTarget(undefined)}
-                select={selectPanel}
-                plugins={() => go('插件中心', true)}
-                search={() => {
-                  go('智能搜索')
-                  setMode('画面')
-                }}
-              >
-                <Tasks
-                  store={store}
-                  focused={!!focus}
-                  mediaCount={ocr.status?.photos ? total : videos}
-                  onFilter={setTaskFilter}
-                  ocr={ocr}
-                  enabled
-                  items={taskItems}
-                  plugins={() => go('插件中心')}
-                  open={(m) => open(m, 0, taskItems)}
-                />
-                {catalog.more}
-              </TaskCenter>
-            ) : (
-              <Tasks
-                focused={!!focus}
-                enabled={flags.ocr && flags.scenes}
-                items={taskItems}
-                plugins={() => go('插件中心')}
-                open={(m) => open(m, 0, taskItems)}
-              />
-            )}
-          </>
+          >
+            <Tasks
+              store={managed ? store : undefined}
+              focused={!!focus}
+              mediaCount={managed ? (ocr.status?.photos ? total : videos) : undefined}
+              onFilter={setTaskFilter}
+              ocr={managed ? ocr : undefined}
+              enabled={managed || (flags.ocr && flags.scenes)}
+              items={taskItems}
+              plugins={() => go('插件中心', true)}
+              open={(m) => open(m, 0, taskItems)}
+            />
+            {catalog.more}
+          </Plugins>
         )}
       </main>
       {focus && (
@@ -1513,7 +1550,7 @@ function App({ user }: { user?: User }) {
               : (exact) => {
                   const item = focus.item
                   setFocus(null)
-                  go('任务中心')
+                  go('插件中心')
                   selectPanel('duplicates')
                   setCompareTarget({ item, exact })
                 }
@@ -1608,7 +1645,7 @@ function App({ user }: { user?: User }) {
               <button
                 className="soft"
                 onClick={() => {
-                  go('任务中心')
+                  go('插件中心')
                   selectPanel('duplicates')
                 }}
               >
