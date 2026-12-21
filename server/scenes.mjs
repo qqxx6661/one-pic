@@ -68,8 +68,10 @@ export async function detectScenes(file, signal, startMs) {
     '-',
   ]
   const child = spawn(
-    '/bin/sh',
-    ['-c', 'ulimit -s 1024 && ulimit -d 131072 && exec nice -n 15 ffmpeg "$@"', 'onepic-scenes', ...args],
+    process.platform === 'darwin' ? 'ffmpeg' : '/bin/sh',
+    process.platform === 'darwin'
+      ? args
+      : ['-c', 'ulimit -s 1024 && ulimit -d 131072 && exec nice -n 15 ffmpeg "$@"', 'onepic-scenes', ...args],
     {
       stdio: ['ignore', 'pipe', 'pipe', file.handle.fd],
       env: { PATH: process.env.PATH, MALLOC_ARENA_MAX: '1', OMP_NUM_THREADS: '1', LC_ALL: 'C' },

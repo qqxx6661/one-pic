@@ -53,7 +53,13 @@ export async function createApp({
   livePhotos,
   ai,
   maintenanceOptions,
+  desktop,
 }) {
+  if (desktop) {
+    if (origin || mounts || !Array.isArray(directory) || !/^[a-f0-9]{64}$/.test(desktop.secret))
+      throw Error('Invalid desktop configuration')
+    maintenanceOptions = { ...maintenanceOptions, desktop }
+  }
   const external = origin === undefined ? null : parseOrigin(origin)
   const cookieFlags =
     '; Path=/; HttpOnly; SameSite=Strict' + (external?.protocol === 'https:' ? '; Secure' : '')
@@ -96,6 +102,14 @@ export async function createApp({
   const mode = catalog?.previews ? 'previews' : 'on'
   const html = catalog ? index.replace('<head>', '<head><meta name="disk" content="' + mode + '">') : index
   async function serve(req, res) {
+    if (
+      desktop &&
+      (req.headers.host !== '127.0.0.1:' + req.socket.localPort ||
+        !req.headers.cookie?.split(/;\s*/).includes('onepicDesktop=' + desktop.secret))
+    ) {
+      res.writeHead(403)
+      return res.end()
+    }
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader(
@@ -114,7 +128,12 @@ export async function createApp({
     if (read && path === '/healthz' && loopback) return send(200, 'ok')
     if (external ? host !== external.host : !loopback) return send(403)
     if (req.headers.origin && req.headers.origin !== (external?.origin ?? 'http://' + host)) return send(403)
-    if (read && path === '/') return send(200, html, 'text/html; charset=utf-8')
+    if (read && path === '/')
+      return send(
+        200,
+        desktop ? html.replace('<head>', '<head><meta name="desktop" content="mac">') : html,
+        'text/html; charset=utf-8',
+      )
     const type = { js: 'text/javascript', css: 'text/css', webp: 'image/webp', mp4: 'video/mp4' }[
       path.split('.').pop()
     ]
@@ -159,6 +178,8 @@ export async function createApp({
       try {
         if (action === 'users') return json(await auth.manage(session, data))
         if (action === 'pair') return json(auth.pairing(token))
+        if (desktop && action === 'setup' && auth.profile().phase === 'setup')
+          data.code = (await readFile(join(dirname(database), 'setup-code.txt'), 'utf8')).trim()
         const freshToken = await auth.authenticate(action, data, token)
         auth.drop(token)
         res.setHeader('Set-Cookie', 'onepic=' + freshToken + cookieFlags + '; Max-Age=28800')
@@ -174,6 +195,31 @@ export async function createApp({
     const scope = session.scope()
     const permitted = (id) => !scope || scope.allows(id)
     const valid = () => session.valid() && (!scope || scope.unchanged())
+    if (desktop && path === '/api/v1/desktop') {
+      if (reader || req.method !== 'POST' || req.headers['content-type'] !== 'application/json')
+        return send(403)
+      const { data } = await readJson(req)
+      if (!data || Object.keys(data).length !== 1 || !['add', 'models'].includes(data.action))
+        return send(400)
+      if (desktop.picking) return send(409)
+      desktop.picking = true
+      try {
+        const config = await desktop.pick(data.action)
+        if (!config) return send(204)
+        if (!valid()) return send(401)
+        if (data.action === 'models') {
+          await desktop.models(config)
+          return json({ installed: true })
+        }
+        const id = await catalog.attach(config, valid)
+        desktop.remember(config.nativeId)
+        return json({ id })
+      } catch (error) {
+        return send(error.status || 409)
+      } finally {
+        desktop.picking = false
+      }
+    }
     if (path.startsWith('/api/v1/')) {
       const { ocr, previews } = catalog
       if (path === '/api/v1/tasks/failures') {
@@ -259,6 +305,7 @@ export async function createApp({
         const { vision } = catalog
         const state = async () => ({
           configured: !!ai,
+          desktopModels: desktop ? desktop.hasModels() : undefined,
           online: !!(await ai?.status()),
           enhanced: ocr.enhanced,
           ...vision.status(),
@@ -303,6 +350,12 @@ export async function createApp({
             return json(await state())
           }
           if (!ai) return send(409)
+          if (
+            desktop &&
+            !desktop.hasModels() &&
+            (path === '/api/v1/vision/batch' || path === '/api/v1/search/vision' || data.action === 'install')
+          )
+            return send(409)
           if (local) return send(400)
           if (path === '/api/v1/search/vision') {
             const stop = new AbortController()
@@ -452,7 +505,7 @@ export async function createApp({
         if (frame.seconds) res.setHeader('X-OnePic-Duration', String(frame.seconds))
         return frame.mp4 ? send(200, frame.mp4, 'video/mp4') : send(200, frame.jpeg, 'image/jpeg')
       }
-      if (read && path === '/api/v1/folders') return json(catalog.folders())
+      if (read && path === '/api/v1/folders') return json({ ...catalog.folders(), offline: desktop?.offline })
       const browse = path.match(/^\/api\/v1\/folders\/([a-f0-9]{64})\/browse$/)
       if (browse) {
         if (req.method !== 'POST') return send(405)

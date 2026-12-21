@@ -1,8 +1,55 @@
 import { readFileSync, statSync } from 'node:fs'
 import { statfs } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { availableParallelism } from 'node:os'
+import { availableParallelism, cpus, freemem, totalmem } from 'node:os'
 
+let nativeUsage
+// Host memory includes reclaimable pages on macOS. Report the local service
+// separately from whole-machine totals and from the WebKit window.
+export function macSampler(usage) {
+  nativeUsage = usage
+  let previous, last
+  return () => {
+    const now = performance.now()
+    if (last && now - previous.now < 900) return last
+    const cpu = cpus()
+    let total = 0,
+      idle = 0
+    for (const { times } of cpu) {
+      idle += times.idle
+      total += Object.values(times).reduce((sum, v) => sum + v, 0)
+    }
+    const { user, system } = process.cpuUsage()
+    const info = usage()
+    let used = (user + system) / 1000 + (info.children ?? 0)
+    for (const meter of workers.values()) for (const pid of meter.active.keys()) used += usage(pid).cpuMs ?? 0
+    const cpuCores = previous ? Math.max(0, (used - previous.used) / (now - previous.now)) : null
+    const hostCpu =
+      previous && total > previous.total
+        ? Math.max(0, Math.min(1, 1 - (idle - previous.idle) / (total - previous.total)))
+        : null
+    previous = { now, total, idle, used }
+    last = {
+      host: {
+        cores: cpu.length,
+        cpu: hostCpu,
+        memory: memory(totalmem(), totalmem() - (info.available ?? freemem())),
+      },
+      container: {
+        desktop: true,
+        cores: null,
+        cpuCores,
+        cpu: null,
+        memory: null,
+        isolated: false,
+        parallelism: availableParallelism(),
+        unlimitedCpu: true,
+        unlimitedMemory: true,
+      },
+    }
+    return last
+  }
+}
 function read(path) {
   try {
     return readFileSync(path, 'utf8').trim()
@@ -106,6 +153,7 @@ function processTime() {
   return total * 10000
 }
 function childCpu() {
+  if (nativeUsage) return nativeUsage().children ?? null
   if (process.platform !== 'linux' || process.arch !== 'x64') return null
   const line = read('/proc/self/stat')
   const fields = line.slice(line.lastIndexOf(')') + 2).split(' ')
@@ -136,7 +184,9 @@ export function trackWorker(child, kind) {
   meter.active.set(child.pid, time)
   // Most decodes finish between two UI polls. Sample only live helpers.
   function measurePeak() {
-    const kb = field(read('/proc/' + child.pid + '/status'), 'VmHWM:')
+    const kb = nativeUsage
+      ? (nativeUsage(child.pid).rss ?? 0) / 1024
+      : field(read('/proc/' + child.pid + '/status'), 'VmHWM:')
     if (kb !== null) meter.peakRss = Math.max(meter.peakRss, kb * 1024)
     probe = setTimeout(measurePeak, 500)
     probe.unref()
@@ -167,6 +217,15 @@ function snapshot(kind) {
     rss = null
   for (const [pid, start] of meter.active) {
     busyMs += performance.now() - start
+    if (nativeUsage) {
+      const current = nativeUsage(pid)
+      currentCpu += current.cpuMs ?? 0
+      if (current.rss) {
+        rss = (rss ?? 0) + current.rss
+        meter.peakRss = Math.max(meter.peakRss, current.rss)
+      }
+      continue
+    }
     const status = read('/proc/' + pid + '/status')
     const kb = field(status, 'VmRSS:')
     meter.peakRss = Math.max(meter.peakRss, (field(status, 'VmHWM:') ?? 0) * 1024)

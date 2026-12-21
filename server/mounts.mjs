@@ -48,8 +48,9 @@ function pin(path) {
 }
 
 // Validate the state path before even creating a directory or WAL in a media tree.
-export function prepareState(configs, database) {
-  if (!Array.isArray(configs) || !configs.length) throw Error('Expected a nonempty directory list')
+export function prepareState(configs, database, desktop = false) {
+  if (!Array.isArray(configs) || (!configs.length && !desktop))
+    throw Error('Expected a nonempty directory list')
   if (database === ':memory:') return
   const file = resolve(database)
   let ancestor = dirname(file)
@@ -78,8 +79,18 @@ function checkRestore(base) {
   }
 }
 
-export function mountStore(db, configs, database) {
-  if (!Array.isArray(configs) || !configs.length) throw Error('Expected a nonempty directory list')
+function writable(path) {
+  try {
+    accessSync(path, constants.W_OK | constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function mountStore(db, configs, database, desktop) {
+  if (!Array.isArray(configs) || (!configs.length && !desktop))
+    throw Error('Expected a nonempty directory list')
   db.exec(`CREATE TABLE IF NOT EXISTS mounts(id TEXT PRIMARY KEY, mode TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS folder_choices(id TEXT PRIMARY KEY, selection TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS trash(id TEXT PRIMARY KEY, mount TEXT NOT NULL, path TEXT NOT NULL,
@@ -90,10 +101,16 @@ export function mountStore(db, configs, database) {
   const choices = db.prepare('SELECT selection FROM folder_choices WHERE id=?')
   const saveChoices = db.prepare('INSERT OR REPLACE INTO folder_choices VALUES (?,?)')
   const roots = []
-  for (const config of configs) {
+  function register(config, adding = false) {
     const path = realpathSync(config.path)
     const s = stat(path)
-    const name = config.name ?? basename(path)
+    let name = config.name ?? basename(path)
+    if (desktop) {
+      check(!inside(dirname(resolve(database)), path))
+      const label = name.slice(0, 70)
+      name = label
+      for (let i = 2; roots.some((r) => r.name === name); i++) name = label + ' (' + i + ')'
+    }
     if (
       !s.isDirectory() ||
       path === sep ||
@@ -107,15 +124,20 @@ export function mountStore(db, configs, database) {
     )
       throw Error('Invalid, duplicate or overlapping media directory')
     const id = key(path + '\0' + identity(s))
-    const allowWrite = config.allowWrite === true && process.platform === 'linux'
-    let current = mode.get(id)?.mode ?? (config.legacy ? 'ro' : null)
+    const capable = config.allowWrite === true && (process.platform === 'linux' || !!desktop?.modify)
+    const allowWrite = capable && writable(path)
+    const stored = adding ? undefined : choices.get(id)
+    const initialMode =
+      desktop && !stored ? (allowWrite && config.preferWrite ? 'rw' : 'ro') : config.legacy ? 'ro' : null
+    let current = (adding ? null : mode.get(id)?.mode) ?? initialMode
     if (current === 'rw' && !allowWrite) {
       current = 'ro'
       save.run(id, current)
     }
-    const stored = choices.get(id)
     const selection = stored ? JSON.parse(stored.selection) : current ? [{ relative: '', token: id }] : []
-    roots.push({
+    const root = {
+      nativeId: desktop && config.nativeId,
+      capable,
       path,
       id,
       name,
@@ -123,17 +145,30 @@ export function mountStore(db, configs, database) {
       allowWrite,
       mode: selection.length ? current : null,
       selection,
-    })
+    }
+    roots.push(root)
+    return root
   }
-  // Never silently reactivate a previously removed writable configuration.
-  for (const row of db.prepare('SELECT id FROM mounts').all())
-    if (!roots.some((r) => r.id === row.id)) db.prepare('DELETE FROM mounts WHERE id=?').run(row.id)
+  for (const config of configs) {
+    const root = register(config)
+    if (desktop && !choices.get(root.id)) persist(root)
+  }
+  // An offline Mac volume can return later. Keep its previous selection, including read-only mode.
+  if (!desktop) {
+    // Never silently reactivate a previously removed writable configuration.
+    for (const row of db.prepare('SELECT id FROM mounts').all())
+      if (!roots.some((r) => r.id === row.id)) db.prepare('DELETE FROM mounts WHERE id=?').run(row.id)
 
-  for (const row of db.prepare('SELECT id FROM folder_choices').all())
-    if (!roots.some((r) => r.id === row.id)) db.prepare('DELETE FROM folder_choices WHERE id=?').run(row.id)
-
+    for (const row of db.prepare('SELECT id FROM folder_choices').all())
+      if (!roots.some((r) => r.id === row.id)) db.prepare('DELETE FROM folder_choices WHERE id=?').run(row.id)
+  }
   function verify(root) {
     check(root && realpathSync(root.path) === root.path && identity(stat(root.path)) === root.identity)
+    root.allowWrite = root.capable && writable(root.path)
+    if (root.mode === 'rw' && !root.allowWrite) {
+      root.mode = 'ro'
+      persist(root)
+    }
   }
   function get(id) {
     const root = roots.find((r) => r.id === id)
@@ -142,6 +177,13 @@ export function mountStore(db, configs, database) {
     return root
   }
   function status(containerPaths = false) {
+    for (const root of roots) {
+      try {
+        verify(root)
+      } catch {
+        root.allowWrite = false
+      }
+    }
     const folders = roots.map((root) => ({
       id: root.id,
       name: root.name,
@@ -218,8 +260,28 @@ export function mountStore(db, configs, database) {
         .split(sep)
         .some((part) => part.startsWith('.')),
     )
-    const parent = pin(dirname(row.path))
     const id = action === 'trash' ? randomUUID() : row.id
+    if (desktop?.modify) {
+      const parent = dirname(row.path)
+      check(realpathSync(parent) === parent)
+      if (action === 'trash') {
+        const s = stat(row.path)
+        check(s.isFile() && s.nlink === 1n && data.version === row.version && version(s) === row.version)
+        const stamp = fingerprint(s)
+        db.prepare('INSERT INTO trash VALUES (?,?,?,?,?)').run(id, root.id, row.path, stamp, Date.now())
+        try {
+          desktop.modify(action, parent, basename(row.path), id, stamp)
+        } catch (error) {
+          forget.run(id)
+          throw error
+        }
+      } else {
+        desktop.modify(action, parent, basename(row.path), id, row.stamp)
+        forget.run(id)
+      }
+      return
+    }
+    const parent = pin(dirname(row.path))
     const binName = '.onepic-trash-' + id
     const dir = join(parent.base, binName)
     const source = join(parent.base, basename(row.path))
@@ -293,6 +355,7 @@ export function mountStore(db, configs, database) {
   }
   return {
     roots,
+    register,
     status,
     get,
     verify,

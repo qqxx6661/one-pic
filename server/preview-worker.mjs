@@ -17,12 +17,14 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
   const enhanced = kind === 'enhanced'
   const text = kind === 'text' || enhanced
   const edge = enhanced ? 2240 : text ? 1120 : kind === 'scene' ? 192 : 480
-  const heif = type === 'image/heic' || type === 'image/heif'
+  const apple = process.platform === 'darwin'
+  const heif =
+    type === 'image/heic' || type === 'image/heif' || (apple && ['image/avif', 'image/tiff'].includes(type))
   const motion = kind === 'motion'
   const video = type.startsWith('video/')
   const semantic = kind === 'vision' || kind === 'videoVision' || kind === 'scene'
   if (signal.aborted || !size || (!heif && !formats[type]) || (motion && !(paired && video))) return null
-  if (heif) {
+  if (heif && !apple) {
     // libvips auto-detects loaders. Refuse disguised files before invoking it.
     const head = Buffer.alloc(12)
     if (
@@ -68,11 +70,9 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
           '-threads',
           '1',
           '-c:v',
-          'libx264',
-          '-preset',
-          'ultrafast',
-          '-crf',
-          '24',
+          ...(apple
+            ? ['h264_videotoolbox', '-allow_sw', '1', '-b:v', '2400k']
+            : ['libx264', '-preset', 'ultrafast', '-crf', '24']),
           '-pix_fmt',
           'yuv420p',
           '-c:a',
@@ -110,65 +110,70 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
           'pipe:1',
         ]
   // Use the HEIF primary item. FFmpeg's first stream can be a single grid tile.
-  const command = heif
-    ? [
-        'vipsthumbnail',
-        '--vips-concurrency=1',
-        '--vips-cache-max=0',
-        '-s',
-        kind === 'display' ? '1920>' : edge + '>',
-        '--output',
-        '.jpg[strip,Q=84]',
-        '/proc/self/fd/3',
-      ]
-    : [
-        'ffmpeg',
-        '-nostdin',
-        '-hide_banner',
-        '-loglevel',
-        video ? 'info' : 'error',
-        '-nostats',
-        '-max_alloc',
-        '67108864',
-        '-filter_threads',
-        '1',
-        '-threads',
-        '1',
-        '-probesize',
-        '1048576',
-        '-analyzeduration',
-        '1000000',
-        '-max_pixels',
-        '64000000',
-        '-protocol_whitelist',
-        'fd',
-        '-f',
-        formats[type],
-        ...(video && !motion && !text && !semantic && kind !== 'sample' ? ['-skip_frame', 'nokey'] : []),
-        ...(kind === 'scene' ? ['-skip_frame', 'noref'] : []),
-        ...(atMs ? ['-ss', String(atMs / 1000)] : []),
-        // Slow read-ahead for long clips while the decoder produces its first frame.
-        ...(video && !motion && !text && !semantic && size > 8 * 1024 * 1024
-          ? ['-readrate', '12', '-readrate_initial_burst', '0.1']
-          : []),
-        ...(!enhanced && type === 'image/jpeg' && size >= 131072 ? ['-lowres', '1'] : []),
-        '-fd',
-        '3',
-        '-i',
-        'fd:',
-        '-map',
-        video ? '0:V:0' : '0:v:0',
-        ...encode,
-      ]
+  const command =
+    apple && heif
+      ? ['OnePicTool', 'photo', String(kind === 'display' ? 1920 : edge)]
+      : heif
+        ? [
+            'vipsthumbnail',
+            '--vips-concurrency=1',
+            '--vips-cache-max=0',
+            '-s',
+            kind === 'display' ? '1920>' : edge + '>',
+            '--output',
+            '.jpg[strip,Q=84]',
+            '/proc/self/fd/3',
+          ]
+        : [
+            'ffmpeg',
+            '-nostdin',
+            '-hide_banner',
+            '-loglevel',
+            video ? 'info' : 'error',
+            '-nostats',
+            '-max_alloc',
+            '67108864',
+            '-filter_threads',
+            '1',
+            '-threads',
+            '1',
+            '-probesize',
+            '1048576',
+            '-analyzeduration',
+            '1000000',
+            '-max_pixels',
+            '64000000',
+            '-protocol_whitelist',
+            'fd',
+            '-f',
+            formats[type],
+            ...(video && !motion && !text && !semantic && kind !== 'sample' ? ['-skip_frame', 'nokey'] : []),
+            ...(kind === 'scene' ? ['-skip_frame', 'noref'] : []),
+            ...(atMs ? ['-ss', String(atMs / 1000)] : []),
+            // Slow read-ahead for long clips while the decoder produces its first frame.
+            ...(video && !motion && !text && !semantic && size > 8 * 1024 * 1024
+              ? ['-readrate', '12', '-readrate_initial_burst', '0.1']
+              : []),
+            ...(!enhanced && type === 'image/jpeg' && size >= 131072 ? ['-lowres', '1'] : []),
+            '-fd',
+            '3',
+            '-i',
+            'fd:',
+            '-map',
+            video ? '0:V:0' : '0:v:0',
+            ...encode,
+          ]
   const child = spawn(
-    '/bin/sh',
-    [
-      '-c',
-      'ulimit -s 1024 && ulimit -d "$1" && shift && exec nice -n 15 "$@"',
-      'onepic-preview',
-      enhanced ? '147456' : kind === 'scene' ? '131072' : '98304',
-      ...command,
-    ],
+    apple ? command[0] : '/bin/sh',
+    apple
+      ? command.slice(1)
+      : [
+          '-c',
+          'ulimit -s 1024 && ulimit -d "$1" && shift && exec nice -n 15 "$@"',
+          'onepic-preview',
+          enhanced ? '147456' : kind === 'scene' ? '131072' : '98304',
+          ...command,
+        ],
     {
       stdio: ['ignore', 'pipe', 'pipe', handle.fd],
       env: { PATH: process.env.PATH, MALLOC_ARENA_MAX: '1', OMP_NUM_THREADS: '1' },

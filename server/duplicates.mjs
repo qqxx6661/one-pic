@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createHash } from 'node:crypto'
 import { mediaIndex } from './media-index.mjs'
 import { renderFrame } from './preview-worker.mjs'
 import { trackWorker } from './resources.mjs'
@@ -46,6 +46,23 @@ async function helper(command, args, input, signal, max) {
 }
 
 async function digest(file, signal) {
+  if (process.platform === 'darwin') {
+    const hash = createHash('sha256')
+    const buffer = Buffer.alloc(256 * 1024)
+    for (let offset = 0; offset < file.size; ) {
+      signal.throwIfAborted()
+      const { bytesRead } = await file.handle.read(
+        buffer,
+        0,
+        Math.min(buffer.length, file.size - offset),
+        offset,
+      )
+      if (!bytesRead) throw Error('Read failed')
+      hash.update(buffer.subarray(0, bytesRead))
+      offset += bytesRead
+    }
+    return hash.digest('hex')
+  }
   const result = await helper('sha256sum', [], file.handle.fd, signal, 128)
   const hash = result.toString('ascii', 0, 64)
   if (!/^[0-9a-f]{64}$/.test(hash)) throw Error('Read failed')

@@ -22,7 +22,7 @@ export function workloadPlan({ host, container }, mode = 'auto', scanMs = 50, pr
   const quota = container.unlimitedCpu ? host.cores : container.cores
   const ram = container.unlimitedMemory ? host.memory : container.memory
   const trusted =
-    container.isolated &&
+    (container.isolated || container.desktop) &&
     quota &&
     ram &&
     host.cores &&

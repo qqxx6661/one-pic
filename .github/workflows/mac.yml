@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
-  codec:
+  desktop:
     strategy:
       fail-fast: false
       matrix:
@@ -24,3 +24,18 @@ jobs:
           key: onepic-codec-${{ runner.arch }}-${{ hashFiles('macos/ffmpeg.sh') }}
       - if: steps.media.outputs.cache-hit != 'true'
         run: bash macos/ffmpeg.sh
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci && npm ci --prefix macos/runtime --ignore-scripts
+      - run: npm run build:mac
+      - name: Exercise installed plugins, accounts, folders and trash in a sandboxed app
+        run: bash macos/desktop.sh check
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OnePic-Mac-${{ runner.arch }}
+          path: dist-mac/OnePic-Mac-*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

@@ -1,0 +1,61 @@
+import AppKit
+import WebKit
+@MainActor
+func desktopCheck(_ web: WKWebView) async {
+    do {
+        for _ in 0..<120 {
+            if (try? await web.evaluateJavaScript("!!document.querySelector('.accountFields form')")) as? Bool == true { break }
+            try await Task.sleep(nanoseconds:150_000_000)
+        }
+        let page = try await web.evaluateJavaScript("document.body.innerText.slice(0,180)")
+        print("Page",page ?? "unavailable")
+        let seed = CommandLine.arguments.contains("seed")
+        let value = try await web.callAsyncJavaScript("""
+            async function request(path, data) {
+              const response = await fetch('/api/'+path, data ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})
+              if(!response.ok)throw Error(path+' '+response.status)
+              return response.status===204?null:response.json()
+            }
+            try {
+              await request(seed?'setup':'login',{username:'check',password:'test desktop 42'})
+              if(seed)await request('v1/desktop',{action:'add'})
+              const folders=(await request('v1/folders')).folders
+              if(folders.length!==1 || folders[0].mode!==(seed?'rw':'ro'))return 'unexpected scope '+JSON.stringify(folders)
+              const items=await request('media')
+              if(items.length!==2)return 'missing media'
+              const photo=items.find(f=>!f.video)
+              for(const item of items){
+                const image=await fetch(item.poster)
+                if(!image.ok || (await image.blob()).size<64)return 'failed preview '+item.title+' '+image.status
+              }
+              if(seed) {
+                await request('v1/plugins/ocr/install',{action:'install',confirm:'install'})
+                await request('v1/inference',{target:'scenes',action:'install'})
+                await request('v1/inference',{target:'duplicates',action:'install'})
+                await request('v1/media/'+photo.id+'/trash',{confirm:'trash',version:photo.version})
+                const trash=(await request('v1/folders')).trash
+                if(trash.length!==1)return 'trash failure'
+                await request('v1/trash/'+trash[0].id+'/restore',{confirm:'restore'})
+                await request('v1/folders/'+folders[0].id,{mode:'ro',previous:'rw',revision:folders[0].revision})
+              }else{
+                if(photo.writable || !(await request('v1/ocr')).engine)return 'lost state'
+                const info=await request('v1/inference')
+                if(!info.scenes.installed || !info.duplicates.installed)return 'lost plugins'
+              }
+              return 'OK'
+            } catch(error) {return error.message}
+            """,arguments:["seed":seed],in:nil,in:.page)
+        guard value as? String == "OK" else {print("Desktop validation failed",value ?? "empty");exit(1)}
+        web.reload()
+        for _ in 0..<100 {
+            if (try? await web.evaluateJavaScript("!!document.querySelector('nav button[aria-label=插件中心]') && !!document.querySelector('.openTile')")) as? Bool == true {
+                print("PASS sandboxed desktop",seed ? "setup, folders, plugins, media, trash, restore, permissions" : "login, restored bookmarks, plugins and permissions")
+                NSApp.terminate(nil)
+                return
+            }
+            try await Task.sleep(nanoseconds:200_000_000)
+        }
+        print("No gallery",try await web.evaluateJavaScript("document.body.innerText.slice(0,350)") ?? "-")
+    } catch { print("WebKit failure",error) }
+    exit(1)
+}

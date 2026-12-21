@@ -33,7 +33,7 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
       COMMIT;`)
   }
   const queue = registry.register({ id: 'onepic.ocr', apiVersion: 1, provides: 'text.span.v1' })
-  const enhancedId = 'onepic.ppocrv4-zh-en-v1'
+  const enhancedId = engine?.enhancedId ?? 'onepic.ppocrv4-zh-en-v1'
   const preference = db.prepare("SELECT engine FROM plugin_installs WHERE plugin='onepic.ocr'")
   let enhanced = engine?.bundled && preference.get()?.engine === enhancedId
   const provider = () => (enhanced && ai ? enhancedId : engine.id)

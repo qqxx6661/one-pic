@@ -22,6 +22,7 @@ struct Root: Codable {
     var bookmark: Data
     // Compare the selected directory itself on reauthorization, even when paths change.
     let identity: String
+    var writeGrant: Bool? = nil
 
     static func check(_ url: URL) throws -> String {
         let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey,

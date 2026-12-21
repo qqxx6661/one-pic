@@ -77,7 +77,11 @@ async function recognize(jpeg, signal) {
 // for each seek, never the mutable library pathname.
 async function sample(file, signal, atMs, kind = 'text') {
   signal.throwIfAborted()
-  const handle = await open('/proc/self/fd/' + file.handle.fd, 'r')
+  const handle =
+    process.platform === 'darwin'
+      ? (await file.reopen())?.handle
+      : await open('/proc/self/fd/' + file.handle.fd, 'r')
+  if (!handle) throw Error('Media changed')
   try {
     return await renderFrame({ ...file, handle }, signal, kind, atMs)
   } finally {
@@ -111,7 +115,7 @@ export const offlineOCR = {
         if (!frame) throw Error('Missing frame')
         const result = inference
           ? await inference.run('ocr', frame.jpeg, signal)
-          : await recognize(frame.jpeg, signal)
+          : await (this.recognize ?? recognize)(frame.jpeg, signal)
         let preview
         if (result.text) {
           const thumb = frame.jpeg.length > 60000 ? await sample(file, signal, atMs, 'sample') : frame

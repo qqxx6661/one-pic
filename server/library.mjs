@@ -49,9 +49,9 @@ export async function library(
   if (!Number.isInteger(scanDelayMs) || scanDelayMs < 0 || scanDelayMs > 5000)
     throw Error('Expected ONEPIC_SCAN_DELAY_MS between 0 and 5000')
   const configs = typeof directory === 'string' ? [{ path: directory, legacy: true }] : directory
-  prepareState(configs, database)
+  prepareState(configs, database, options.desktop)
   const cache = database === ':memory:' ? database : join(dirname(database), 'previews.sqlite')
-  if (previewOptions) prepareState(configs, cache)
+  if (previewOptions) prepareState(configs, cache, options.desktop)
   const space = spaceGuard(database, options)
   const db = new DatabaseSync(database)
   db.exec(`PRAGMA journal_mode=WAL;
@@ -74,7 +74,7 @@ export async function library(
   })
   let mounts, previews
   try {
-    mounts = mountStore(db, configs, database)
+    mounts = mountStore(db, configs, database, options.desktop)
     if (previewOptions) previews = createPreviews(db, cache, openMedia, previewOptions, workload)
   } catch (error) {
     db.close()
@@ -163,12 +163,23 @@ export async function library(
         if (dirent.isSymbolicLink() || dirent.name.startsWith('.')) continue
         // QTS can expose recycle bins and snapshots inside a shared folder.
         if (dirent.isDirectory() && !visibleDirectory(dirent.name)) continue
+        if (
+          options.desktop &&
+          dirent.isDirectory() &&
+          /(?:\.(?:photoslibrary|photolibrary|app|bundle|framework|package|library|sparsebundle)|^#recycle$|^System Volume Information$)/i.test(
+            dirent.name,
+          )
+        )
+          continue
         const path = join(folder, dirent.name)
         if (dirent.isDirectory()) {
           await visit(root, path)
           continue
         }
-        const type = types.get(extname(path).toLowerCase())
+        const ext = extname(path).toLowerCase()
+        const type =
+          types.get(ext) ??
+          (options.desktop && { '.m4v': 'video/mp4', '.tiff': 'image/tiff', '.tif': 'image/tiff' }[ext])
         if (!dirent.isFile() || !type) continue
         const id = key(path)
         const prev = previous.get(id)
@@ -367,7 +378,13 @@ export async function library(
       await handle.close()
       return null
     }
-    return { handle, size: stat.size, type: row.type, paired: !!row.parent }
+    return {
+      handle,
+      size: stat.size,
+      type: row.type,
+      paired: !!row.parent,
+      reopen: () => openMedia(id, row.version),
+    }
   }
   const registry = taskRegistry(db)
   const ocr = createTextIndex(db, openMedia, recognizer, registry, mounts, workload, ai)
@@ -539,6 +556,20 @@ export async function library(
         return list()
       }),
     folders: () => mounts.status(options.containerPaths),
+    attach: (config, valid) =>
+      exclusive(async () => {
+        if (!options.desktop || !valid()) throw Object.assign(Error(), { status: 403 })
+        prepareState([config], database)
+        const root = mounts.register(config, true)
+        try {
+          ready = false
+          await scan(root)
+          return root.id
+        } catch (err) {
+          mounts.roots.splice(mounts.roots.indexOf(root), 1)
+          throw err
+        }
+      }),
     browse: mounts.browse,
     mount: (id, data, includeList = true) =>
       exclusive(async () => {
@@ -546,7 +577,12 @@ export async function library(
         ready = false
         const pending = ++revision
         try {
-          await scan(mounts.get(id))
+          const root = mounts.get(id)
+          await scan(root)
+          if (options.desktop && root.mode === null) {
+            mounts.roots.splice(mounts.roots.indexOf(root), 1)
+            options.desktop.forget(root.nativeId)
+          }
           if (includeList) return list()
         } catch (err) {
           if (revision === pending) undo()
