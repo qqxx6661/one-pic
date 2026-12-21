@@ -263,6 +263,7 @@ function App({ user }: { user?: User }) {
   const [generation, setGeneration] = useState(0)
   const [mediaCount, setMediaCount] = useState(0)
   const [videoCount, setVideoCount] = useState(0)
+  const [compareTarget, setCompareTarget] = useState<{ item: Media; exact: boolean }>()
   const [taskPanel, setTaskPanel] = useState<TaskPanel | undefined>(demoPanel)
   const [taskFilter, setTaskFilter] = useState<TaskFilter>('全部')
   const [favs, setFavs] = useState<string[]>(() => (disk ? [] : persisted('likes', defaultFav)))
@@ -347,14 +348,14 @@ function App({ user }: { user?: User }) {
   }, [])
   // Deep links to an expanded queue should land on its header even on a narrow screen.
   useEffect(() => {
-    if (!showcase || page !== '任务中心' || !taskPanel || !ocr.status || !ai.status) return
+    if (compareTarget || !showcase || page !== '任务中心' || !taskPanel || !ocr.status || !ai.status) return
     const frame = requestAnimationFrame(() =>
       document
         .querySelector('.queueCenter .foldHead[aria-expanded="true"]')
         ?.scrollIntoView({ block: 'start' }),
     )
     return () => cancelAnimationFrame(frame)
-  }, [page, taskPanel, !!ocr.status, !!ai.status])
+  }, [page, taskPanel, compareTarget, !!ocr.status, !!ai.status])
   function toast(text: string) {
     clearTimeout(timer.current)
     setMessage(text)
@@ -617,6 +618,7 @@ function App({ user }: { user?: User }) {
           location.search +
           (panel === 'duplicates' ? '#duplicates' : panel === 'text' ? '#failures' : '#tasks'),
       )
+    setCompareTarget(undefined)
     setTaskPanel(panel)
     setTaskFilter('全部')
   }
@@ -1182,7 +1184,9 @@ function App({ user }: { user?: User }) {
                     ' 个视频。' +
                     (ai.clips.status?.installed ? '点击视频跳到最匹配的片段。' : '')
                   : showDemo
-                    ? '试试搜索画面内容或视频中的文字。点击片段可直接播放。'
+                    ? showcase
+                      ? '按实测标签、识别文字、地点或文件名匹配。演示页不运行实时语义检索。'
+                      : '试试搜索画面内容或视频中的文字。点击片段可直接播放。'
                     : disk && ocr.status?.engine && flags.ocr
                       ? (ocr.status.photos
                           ? '可按文件名、照片或视频中的文字搜索。已识别 '
@@ -1232,7 +1236,9 @@ function App({ user }: { user?: User }) {
                 <div className="suggestions">
                   {(mode === '文字'
                     ? ['七里滨', '小船', '林中徒步', '江之电', '渔船']
-                    : ['海边', '花', '帐篷', '柴犬', '日落']
+                    : showcase
+                      ? ['海边', '咖啡', '山峰', '狗', '日落']
+                      : ['海边', '花', '帐篷', '柴犬', '日落']
                   ).map((word) => (
                     <button className="soft" key={word} onClick={() => setQ(word)}>
                       <Search size={15} />
@@ -1356,6 +1362,8 @@ function App({ user }: { user?: User }) {
                 ai={ai}
                 store={store}
                 panel={taskPanel}
+                compareTarget={compareTarget}
+                clearTarget={() => setCompareTarget(undefined)}
                 select={selectPanel}
                 plugins={() => go('插件中心', true)}
                 search={() => {
@@ -1392,6 +1400,17 @@ function App({ user }: { user?: User }) {
         <Viewer
           info={info ?? focus.item.video}
           setInfo={setInfo}
+          compare={
+            reader
+              ? undefined
+              : (exact) => {
+                  const item = focus.item
+                  setFocus(null)
+                  go('任务中心')
+                  selectPanel('duplicates')
+                  setCompareTarget({ item, exact })
+                }
+          }
           related={(item) => {
             // Keep the current browsing context, even when the match is outside this album.
             const order = focus.order.filter((m) => m.id !== item.id)
@@ -1467,8 +1486,8 @@ function App({ user }: { user?: User }) {
             <div className="note">
               <ShieldCheck size={19} />
               <span>
-                这里只展示合成素材。任务、识别结果、账号和资源用量均为模拟，不连接
-                NAS。操作只影响当前页面，刷新后重置。
+                这里只展示合成素材。插件详情来自本地 CPU
+                实测快照，切换插件不会重新推理。任务、账号和资源用量为模拟，不连接 NAS。刷新后重置。
               </span>
             </div>
           )}

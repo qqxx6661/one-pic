@@ -19,6 +19,8 @@ type Props = {
   ocr: Ocr
   ai: Inference
   store: ReturnType<typeof useFolders>
+  compareTarget?: { item: Media; exact: boolean }
+  clearTarget: () => void
   panel?: TaskPanel
   select: (key?: TaskPanel) => void
   search: () => void
@@ -34,6 +36,8 @@ export function TaskCenter({
   ai,
   store,
   panel,
+  compareTarget,
+  clearTarget,
   select,
   search,
   plugins,
@@ -206,7 +210,15 @@ export function TaskCenter({
           <p>请在部署时启用本地推理容器，原有索引和队列已保留。</p>
         ) : index?.duplicate ? (
           <div className="indexTasks">
-            <Comparisons ocr={ocr} open={open} complete={complete} active={tone === 'busy'} />
+            <Comparisons
+              key={compareTarget?.item.id}
+              target={compareTarget}
+              clearTarget={clearTarget}
+              ocr={ocr}
+              open={open}
+              complete={complete}
+              active={tone === 'busy'}
+            />
             <Batch ocr={ocr} store={store} vision={index} />
           </div>
         ) : !index ? (

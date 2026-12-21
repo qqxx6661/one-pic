@@ -1,4 +1,4 @@
-export type Scene = { at: number; text: string; image: string; tags: string }
+export type Scene = { at: number; labelAt?: number; text: string; image: string; tags: string }
 export type Media = {
   atMs?: number
   id: string
@@ -168,7 +168,10 @@ export function search(items: Media[], query: string, mode: Mode, features: Feat
             : visual && match(scene.tags + ' ' + item.location)
               ? '画面'
               : undefined
-        if (channel) found.push({ item, scene, channel })
+        if (channel) {
+          const hit = channel === '画面' && scene.labelAt != null ? { ...scene, at: scene.labelAt } : scene
+          found.push({ item, scene: hit, channel })
+        }
       }
     if (found.length) return found
     if (ocr && item.sampleText?.includes(q)) return [{ item, channel: '画面文字' }]

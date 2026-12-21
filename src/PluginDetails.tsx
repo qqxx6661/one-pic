@@ -59,10 +59,11 @@ type Props = {
   pos: number
   jump: (at: number) => void
   related: (m: Media) => void
+  compare?: (exact: boolean) => void
   enabled: boolean
 }
 type Cursor = 'textAfter' | 'frameAfter' | 'offset'
-export function PluginDetails({ item, ocr, pos, jump, related, enabled }: Props) {
+export function PluginDetails({ item, ocr, pos, jump, related, compare, enabled }: Props) {
   const [pages, setPages] = useState<Record<Cursor, number[]>>({ textAfter: [], frameAfter: [], offset: [] })
   const [data, setData] = useState<Insights>()
   const [error, setError] = useState('')
@@ -239,6 +240,12 @@ export function PluginDetails({ item, ocr, pos, jump, related, enabled }: Props)
             </button>
           ))}
           {pager('offset', matches.next)}
+          {compare && matches.entries.length > 0 && (
+            <button className="textBtn openCompare" onClick={() => compare(matches.entries[0].exact)}>
+              前往本组查重
+              <ChevronRight size={15} />
+            </button>
+          )}
         </Block>
       )}
     </div>

@@ -1,5 +1,5 @@
 import { operation } from './operations'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
 import type { Inference } from './Inference'
 import type { Ocr } from './Ocr'
@@ -126,6 +126,8 @@ export function FailureList({
 
 type Group = { total: number; page: number; offset: number; count: number; items: Media[] }
 export function Comparisons({
+  target,
+  clearTarget,
   ocr,
   open,
   complete,
@@ -133,10 +135,18 @@ export function Comparisons({
 }: {
   ocr: Ocr
   open: (item: Media, items: Media[]) => void
+  target?: { item: Media; exact: boolean }
+  clearTarget: () => void
   complete: number
   active: boolean
 }) {
-  const [kind, choose] = useState('exact')
+  const [kind, choose] = useState(target && !target.exact ? 'similar' : 'exact')
+  const box = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!target) return
+    const frame = requestAnimationFrame(() => box.current?.scrollIntoView({ block: 'start' }))
+    return () => cancelAnimationFrame(frame)
+  }, [target])
   const [page, jump] = useState(0)
   const [offset, move] = useState(0)
   const [result, set] = useState<Group>()
@@ -154,7 +164,12 @@ export function Comparisons({
   useEffect(() => {
     const abort = new AbortController()
     warn(false)
-    request<Group>('duplicates/groups', { kind, page, offset }, lock, abort.signal)
+    request<Group>(
+      'duplicates/groups',
+      { kind, page, offset, anchor: target && { id: target.item.id, version: target.item.version } },
+      lock,
+      abort.signal,
+    )
       .then((data) => {
         if (!abort.signal.aborted) set(data)
       })
@@ -162,10 +177,19 @@ export function Comparisons({
         if (!abort.signal.aborted) warn(true)
       })
     return () => abort.abort()
-  }, [kind, page, offset, revision, lock, ready, ocr.status?.backgroundRevision])
+  }, [target, kind, page, offset, revision, lock, ready, ocr.status?.backgroundRevision])
   const exact = kind === 'exact'
   return (
-    <section className="comparePhotos" aria-label="查重结果">
+    <section className="comparePhotos" aria-label="查重结果" ref={box}>
+      {target && (
+        <div className="targetPhoto">
+          <strong>当前照片 · {target.item.title}</strong>
+          <button className="textBtn" onClick={clearTarget}>
+            查看全部分组
+          </button>
+        </div>
+      )}
+      {target && <p>打开照片核对后，可将允许写入的原件移入回收站。只读目录和实况原件受保护。</p>}
       <div className="row">
         <div className="compareTabs">
           {['exact', 'similar'].map((k) => (
@@ -197,11 +221,13 @@ export function Comparisons({
         <p>正在读取…</p>
       ) : !result.total ? (
         <p className="comparisonEmpty">
-          {!complete
-            ? '加入照片后可在这里查看结果。'
-            : active
-              ? '已处理的照片中暂未发现匹配。'
-              : '已处理的照片中没有匹配。'}
+          {target
+            ? '当前照片在此分类没有匹配，或原文件已变更。'
+            : !complete
+              ? '加入照片后可在这里查看结果。'
+              : active
+                ? '已处理的照片中暂未发现匹配。'
+                : '已处理的照片中没有匹配。'}
         </p>
       ) : (
         <>
@@ -209,20 +235,22 @@ export function Comparisons({
             <strong>
               第 {result.page + 1} / {result.total} 组 · {result.count} 张
             </strong>
-            <div className="comparePager">
-              <button className="textBtn" disabled={!result.page} onClick={() => go(result.page - 1)}>
-                <ChevronLeft size={16} />
-                上一组
-              </button>
-              <button
-                className="textBtn"
-                disabled={result.page + 1 >= result.total}
-                onClick={() => go(result.page + 1)}
-              >
-                下一组
-                <ChevronRight size={16} />
-              </button>
-            </div>
+            {!target && (
+              <div className="comparePager">
+                <button className="textBtn" disabled={!result.page} onClick={() => go(result.page - 1)}>
+                  <ChevronLeft size={16} />
+                  上一组
+                </button>
+                <button
+                  className="textBtn"
+                  disabled={result.page + 1 >= result.total}
+                  onClick={() => go(result.page + 1)}
+                >
+                  下一组
+                  <ChevronRight size={16} />
+                </button>
+              </div>
+            )}
           </div>
           <div className="comparisonGrid">
             {result.items.map((m) => (

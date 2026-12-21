@@ -50,11 +50,15 @@ npm start
 - 示例媒体为两组 AI 生成的虚构旅行相册，共 14 张照片和 4 条配有字幕的照片短片。常规图库页的标签、OCR 命中、章节和摘要均为预设数据。插件中心单独展示模型实测结果。浏览器导入仅支持文件名搜索。真实文字识别需要在私人图库中手动启动。Google Colab 实验仅处理公开样本。尚未接入家庭 GPU 或 Immich。
 - 无挂载目录的本机模式下，“导入”仅向当前浏览器 IndexedDB 写入副本。此模式的收藏、相册与开关保存在当前浏览器。清理浏览器数据会移除这些记录。点击头像可隐藏示例。请自行备份原件。
 
+## 本地设计预览
+
+使用与公开示例相同的构建依赖，执行 `npm run design` 生成 `dist-design/one-pic.html`。此文件包含三套可交互的方案、日夜主题和模型实测快照。[查看设计依据与实测范围](docs/design-preview.md)。
+
 ## 公开示例站
 
 [打开 One Pic 0.17 演示](https://qqxx6661.github.io/one-pic/) · [照片详情](https://qqxx6661.github.io/one-pic/#photo) · [视频详情](https://qqxx6661.github.io/one-pic/#video) · [任务中心](https://qqxx6661.github.io/one-pic/#tasks) · [失败重试](https://qqxx6661.github.io/one-pic/#failures) · [照片查重](https://qqxx6661.github.io/one-pic/#duplicates) · [资源监控](https://qqxx6661.github.io/one-pic/#resources) · [插件中心](https://qqxx6661.github.io/one-pic/#plugins)
 
-GitHub Pages 使用与 NAS 版相同的详情、任务和资源界面。照片示例取自已校验的列车视频，带有中文字幕。插件结果为预设数据，视频需在支持 HTTP Range 的站点上测试跳转。示例额外展示 2 份原片副本和 2 张缩小版本，预先开启查重和资源曲线。可试用暂停、排序、文件夹加急、单项或批量重试、按时间和文件夹筛选、插件安装卸载和示例账号授权。处理进度、资源曲线与识别结果均为模拟。公开站不访问 NAS，不需要真实账号或密码，刷新即可重置。NAS 上的查重和资源曲线仍须自行安装。
+GitHub Pages 使用与 NAS 版相同的详情、任务和资源界面。照片示例取自已校验的列车视频，带有中文字幕。线上 0.17.0 插件详情采用预设数据。本分支的详情改用 CPU 实测快照，仍需在支持 HTTP Range 的站点上测试视频跳转。示例额外展示 2 份原片副本和 2 张缩小版本，预先开启查重和资源曲线。可试用暂停、排序、文件夹加急、单项或批量重试、按时间和文件夹筛选、插件安装卸载和示例账号授权。处理进度和资源曲线是模拟数据，搜索按实测文字、候选标签、地点与文件名匹配，不运行实时推理。公开站不访问 NAS，不需要真实账号或密码，刷新即可重置。NAS 上的查重和资源曲线仍须自行安装。
 
 运行 `npm run build:demo` 生成独立的 `dist-demo/`，需要 ImageMagick 7 的 `magick` 命令和带 libwebp 的 FFmpeg。站点使用相对路径，支持域名根目录和 GitHub Pages 项目子目录。仅发布这个目录。它不包含服务端、项目文档或数据库，禁用文件导入、浏览器存储和 API 请求。搜索及收藏状态在刷新后重置。
 

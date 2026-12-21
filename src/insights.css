@@ -141,3 +141,24 @@
 .resultPager button:disabled {
   opacity: 0.4;
 }
+.pluginResult .openCompare {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--blue);
+  padding: 10px 0 2px;
+}
+.comparePhotos:has(.targetPhoto) {
+  scroll-margin-top: 100px;
+}
+.targetPhoto {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.targetPhoto button {
+  color: var(--blue);
+}

@@ -85,6 +85,7 @@ function CameraDetails({ camera: c }: { camera: NonNullable<Media['camera']> }) 
 type Props = {
   info: boolean
   setInfo: (open: boolean) => void
+  compare?: (exact: boolean) => void
   related: (item: Media) => void
   ocr?: Ocr
   item: Media
@@ -115,6 +116,7 @@ export function Viewer({
   info,
   setInfo,
   related,
+  compare,
 }: Props) {
   const player = useRef<HTMLVideoElement>(null)
   const [pos, setPos] = useState(at)
@@ -270,7 +272,9 @@ export function Viewer({
               {item.location}
             </p>
           )}
-          {item.origin === 'sample' && <span className="chip">示例内容</span>}
+          {item.origin === 'sample' && (
+            <span className="chip">{ocr ? '示例素材 · 增强 OCR 与画面标签为实测快照' : '示例内容'}</span>
+          )}
           {item.origin !== 'sample' && (
             <p>
               {item.origin === 'disk'
@@ -288,6 +292,7 @@ export function Viewer({
               pos={pos}
               jump={jump}
               related={related}
+              compare={compare}
               enabled={flags.ocr}
             />
           )}

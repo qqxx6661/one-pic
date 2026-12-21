@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { samples } from '../src/library.ts'
+import { samples, initialFeatures, search } from '../src/library.ts'
+import { measured } from '../src/demo-results.ts'
 import { createDemo } from '../src/demo.ts'
 
 test('the public queue retries only failures, respects pause and reverts on reload', () => {
@@ -67,10 +68,17 @@ test('detail blocks follow the visible gallery, job state and installed plugins'
   const demo = createDemo(samples, () => 0)
   const read = (id) => demo.run('media/insights', { id })
   assert.equal(read('s0').text.entries[0].text, '江之电经过海边')
-  assert.ok(read('s0').vision.entries[0].labels.includes('铁路'))
+  assert.deepEqual(read('s0').vision.entries[0].labels, [])
+  assert.ok(read('s0-small').vision.entries[0].labels.includes('火车'))
+  assert.deepEqual(
+    demo.run('duplicates/groups', { kind: 'similar', anchor: { id: 's1-small' } }).items.map((m) => m.id),
+    ['s1-small', 's1'],
+  )
   assert.equal(read('s0').related.entries[0].exact, false)
   assert.equal(read('s6').related.entries[0].exact, true)
   assert.equal(read('s2').text.entries[2].atMs, 8000)
+  assert.equal(read('s2').text.entries[2].lastMs, 10000)
+  assert.ok(read('s2').text.entries[2].confidence < 1)
   assert.equal(read('s2').vision.entries[2].atMs, 10000)
   assert.equal(read('s2').related, undefined)
   assert.equal(read('s3').text.state, 'failed')
@@ -81,4 +89,23 @@ test('detail blocks follow the visible gallery, job state and installed plugins'
   assert.equal(read('s0').related.entries.length, 0)
   demo.run('inference', { action: 'uninstall', target: 'duplicates', discard: true })
   assert.ok(!read('s6').related)
+})
+
+test('showcase search preserves missing labels, OCR timing and independent frame timestamps', () => {
+  const items = createDemo(samples).items()
+  assert.deepEqual(items.map((m) => m.id).sort(), Object.keys(measured).sort())
+  const hits = (q, mode) => search(items, q, mode, initialFeatures)
+  assert.deepEqual(
+    hits('火车', '画面').map((h) => h.item.id),
+    ['s0-small'],
+  )
+  assert.deepEqual(
+    hits('江之电', '文字')
+      .map((h) => h.item.id)
+      .sort(),
+    ['s0', 's2'],
+  )
+  assert.equal(hits('日落', '画面').find((h) => h.item.id === 's2').scene.at, 15)
+  assert.equal(hits('渔船', '文字').find((h) => h.item.id === 's2').scene.at, 12)
+  assert.equal(samples.find((m) => m.id === 's2').scenes[3].at, 12)
 })

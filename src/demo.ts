@@ -1,4 +1,5 @@
 // One short-lived library per public tab. No browser storage, real accounts, files or timers.
+import { measured } from './demo-results.ts'
 import type { Insights } from './PluginDetails'
 import type { Media } from './library'
 import type { FolderInfo, Choice } from './Folders'
@@ -23,6 +24,7 @@ type Command = {
   target?: string
   priority?: boolean
   upgrade?: boolean
+  anchor?: { id: string; version?: string }
   page?: number
   minutes?: number
   mode?: Report['workload']['mode']
@@ -76,7 +78,26 @@ export function createDemo(samples: Media[], clock = Date.now) {
       date: '2025-03-10',
     })
   }
-  Object.assign(media.find((m) => m.id === 's0')!, { sampleText: '江之电经过海边' })
+  // Keep the showcase search in sync with the inspector. OCR and visual
+  // labels sample at different times within the same four-second scene.
+  for (const m of media) {
+    const capture = measured[m.id]
+    if (!m.video) {
+      m.sampleText = capture.text[0]?.[1]
+      m.tags = capture.labels[0][1].join(' ')
+    } else {
+      m.scenes = m.scenes?.map((scene, i, scenes) => {
+        const end = scenes[i + 1]?.at ?? Infinity
+        const frame = capture.labels.find(([at]) => at >= scene.at && at < end)
+        return {
+          ...scene,
+          text: capture.text.find(([at]) => at === scene.at)?.[1] ?? '',
+          tags: frame?.[1].join(' ') ?? '',
+          labelAt: frame?.[0],
+        }
+      })
+    }
+  }
   const hidden = new Set<string>()
   const inScope = (m: Media, mount: string, relative: string) =>
     mount === mountOf(m.id) && (!relative || directory(m) === relative)
@@ -380,14 +401,15 @@ export function createDemo(samples: Media[], clock = Date.now) {
     for (const m of retry) q.jobs.set(m.id, { state: 'queued' })
     return { added: retry.length }
   }
-  function groups(kind: string, page = 0) {
+  function groups(kind: string, page = 0, anchor?: Command['anchor']) {
     const photos = items().filter((m) => queues['onepic.duplicates'].jobs.get(m.id)?.state === 'complete')
     const matches = pairs
       .filter((g) => g.kind === kind)
       .map((g) => photos.filter((m) => g.ids.includes(m.id)))
-      .filter((g) => g.length > 1)
+      .filter((g) => g.length > 1 && (!anchor || g.some((m) => m.id === anchor.id)))
     page = Math.max(0, Math.min(page, matches.length - 1))
     const group = matches[page] ?? []
+    if (anchor) group.sort((a, b) => Number(b.id === anchor.id) - Number(a.id === anchor.id))
     return { items: group, total: matches.length, page, offset: 0, count: group.length }
   }
   function preview() {
@@ -513,36 +535,34 @@ export function createDemo(samples: Media[], clock = Date.now) {
       return s === 'queued' && q.suspended ? 'paused' : s
     }
     const result: Insights = {}
+    const capture = measured[id]
     if (text.installed) {
-      const lines =
-        item.scenes ?? (item.sampleText ? [{ at: 0, text: item.sampleText, image: item.poster }] : [])
       result.text = {
         state: state(text),
         next: null,
         entries:
           state(text) === 'complete'
-            ? lines.map(({ at, text, image }) => ({
+            ? capture.text.map(([at, text, end, confidence]) => ({
                 atMs: at * 1000,
-                lastMs: at * 1000,
-                stepMs: 4000,
+                lastMs: end * 1000,
+                stepMs: 2000,
                 text,
-                confidence: 1,
-                preview: image,
+                confidence,
+                preview: item.scenes?.find((s) => s.at === at)?.image,
               }))
             : [],
       }
     }
     const index = item.video ? video : queues['onepic.vision']
     if (index.installed) {
-      const frames = item.scenes ?? [{ tags: item.tags ?? '' }]
       result.vision = {
         state: state(index),
         next: null,
         entries:
           state(index) === 'complete'
-            ? frames.map(({ tags }, i) => ({
-                atMs: i * 5000,
-                labels: tags.split(' ').filter(Boolean).slice(0, 3),
+            ? capture.labels.map(([at, labels]) => ({
+                atMs: at * 1000,
+                labels,
               }))
             : [],
       }
@@ -607,7 +627,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
       return policy
     }
     if (path === 'tasks/failures') return failures(d)
-    if (path === 'duplicates/groups') return groups(String(d.kind), d.page)
+    if (path === 'duplicates/groups') return groups(String(d.kind), d.page, d.anchor)
     const p =
       d.target === 'duplicates'
         ? 'onepic.duplicates'

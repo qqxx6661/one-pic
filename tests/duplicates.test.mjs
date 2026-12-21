@@ -79,6 +79,12 @@ test(
     assert.equal(group('similar').count, 2)
     assert.ok(group('similar').items.some((i) => i.title === 'scaled.jpg'))
     const origin = group('exact').items.find((i) => i.title === 'original.webp')
+    for (const kind of ['exact', 'similar']) {
+      const focused = lib.duplicateGroups({ kind, anchor: origin })
+      assert.equal(focused.items[0].id, origin.id)
+      assert.equal(focused.items.length, 2)
+      assert.equal(lib.duplicateGroups({ kind, anchor: { ...origin, version: 'stale' } }).total, 0)
+    }
     const details = await lib.insights(origin)
     assert.deepEqual(
       details.related.entries.map((e) => [e.item.title, e.exact]),

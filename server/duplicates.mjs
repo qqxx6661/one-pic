@@ -215,7 +215,7 @@ export function createDuplicates(db, open, registry, mounts, workload) {
   })
   // Exact groups contain every copy. Similar groups show just one file per
   // distinct content hash. No hashes or absolute paths leave the server.
-  function groups({ kind, page = 0, offset = 0 }, describe) {
+  function groups({ kind, page = 0, offset = 0, anchor }, describe) {
     if (!index.enabled()) throw Object.assign(Error(), { status: 409 })
     if (
       !['exact', 'similar'].includes(kind) ||
@@ -223,6 +223,39 @@ export function createDuplicates(db, open, registry, mounts, workload) {
     )
       throw Object.assign(Error(), { status: 400 })
     const exact = kind === 'exact'
+    // A detail link follows the selected photo, never a mutable group number.
+    // Check its revision and put that exact file first even if it has other copies.
+    if (anchor !== undefined) {
+      if (typeof anchor?.id !== 'string' || typeof anchor.version !== 'string')
+        throw Object.assign(Error(), { status: 400 })
+      const empty = { total: 0, page: 0, offset: 0, count: 0, items: [] }
+      const row = db
+        .prepare(
+          `SELECT digest,cluster FROM duplicate_jobs j JOIN fingerprints USING(digest)
+          JOIN media m ON j.id=m.id AND j.version=m.version
+          WHERE j.id=? AND j.version=? AND j.model=? AND m.parent IS NULL`,
+        )
+        .get(anchor.id, anchor.version, model)
+      if (!row) return empty
+      const key = exact ? row.digest : row.cluster
+      const count = db
+        .prepare(
+          exact
+            ? 'SELECT count(*) AS n FROM duplicate_jobs WHERE digest=?'
+            : 'SELECT count(*) AS n FROM fingerprints WHERE cluster=?',
+        )
+        .get(key).n
+      if (count < 2) return empty
+      if (offset >= count) offset = 0
+      const rest = exact
+        ? 'SELECT id FROM duplicate_jobs WHERE digest=? AND id<>? ORDER BY rowid'
+        : 'SELECT (SELECT id FROM duplicate_jobs j WHERE j.digest=f.digest ORDER BY rowid LIMIT 1) AS id FROM fingerprints f WHERE cluster=? AND digest<>? ORDER BY rowid'
+      const rows = db
+        .prepare(rest + ' LIMIT ? OFFSET ?')
+        .all(key, exact ? anchor.id : row.digest, offset ? 8 : 7, Math.max(0, offset - 1))
+      if (!offset) rows.unshift({ id: anchor.id })
+      return { total: 1, page: 0, offset, count, items: rows.map((r) => describe(r.id)).filter(Boolean) }
+    }
     const set = exact
       ? 'SELECT digest AS k,count(*) AS n FROM duplicate_jobs WHERE digest IS NOT NULL GROUP BY digest HAVING count(*)>1'
       : 'SELECT cluster AS k,count(*) AS n FROM fingerprints GROUP BY cluster HAVING count(*)>1'
