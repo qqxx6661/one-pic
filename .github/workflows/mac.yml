@@ -35,6 +35,8 @@ jobs:
           path: dist-mac/OnePic-SigLIP
           key: onepic-models-${{ hashFiles('macos/models.sh') }}
       - run: bash macos/models.sh
+      - name: Compare multilingual scores on four synthetic video frames
+        run: PATH="$PWD/.mac-codec:$PATH" node macos/check-vectors.mjs
       - name: Exercise installed plugins, accounts, folders and trash in a sandboxed app
         run: bash macos/desktop.sh check
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
