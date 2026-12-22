@@ -145,7 +145,6 @@
   color: var(--secondary);
 }
 .mountArrow,
-.mountKind svg,
 .mountOption > svg:last-child {
   color: var(--muted);
 }
@@ -208,18 +207,6 @@
 .branchName {
   flex: 1;
   min-width: 0;
-}
-.mountOption em {
-  font-size: 12px;
-  font-style: normal;
-  color: var(--accent);
-  font-weight: 400;
-}
-.mountRemove {
-  margin-top: 22px;
-  min-height: 40px;
-  font-size: 13px;
-  color: var(--danger);
 }
 .mountLocation {
   padding: 16px 0;
@@ -491,9 +478,7 @@
     font-size: 12px;
     gap: 4px;
   }
-  .mountKind svg {
-    display: none;
-  }
+
   .mountIntro {
     margin: 16px 0;
   }
@@ -542,5 +527,236 @@
   }
   .mountMode svg {
     display: none;
+  }
+}
+
+.mountPage {
+  --iris: #5e4697;
+  --iris-soft: #ece6f9;
+}
+:root[data-theme='dark'] .mountPage {
+  --iris: #d2befb;
+  --iris-soft: #382e4c;
+}
+.mountKind > span[data-kind] {
+  width: fit-content;
+  padding: 5px 10px;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  border-radius: 6px;
+}
+.mountKind [data-kind='mixed'] {
+  background: var(--iris-soft);
+  color: var(--iris);
+}
+.mountKind [data-kind='whole'] {
+  background: var(--positive-soft);
+  color: var(--positive);
+}
+.mountKind [data-kind='inbox'] {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.mountKind > small {
+  margin: 7px 0 0 1px;
+}
+.mountRow[aria-expanded='true'] {
+  border-bottom-color: transparent;
+}
+.mountRow[aria-expanded='true'] .mountArrow {
+  transform: rotate(90deg);
+  color: var(--accent);
+}
+.mountInfo {
+  padding: 0 var(--row-pad) 20px calc(var(--row-pad) + 90px);
+  border-bottom: 1px solid var(--line);
+}
+.mountInfo dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px clamp(22px, 4vw, 68px);
+  margin: 0;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.mountInfo :is(dt, .mountPaths > span) {
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 6px;
+  display: block;
+}
+.mountInfo dd,
+.mountPaths {
+  margin: 0;
+  color: var(--secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.mountPaths {
+  padding-bottom: 15px;
+}
+.mountBreakdown {
+  display: grid;
+  grid-template-columns: 16px minmax(110px, 1fr) minmax(0, 2.4fr) auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  border-top: 1px solid var(--line);
+  padding: 14px 0 4px;
+}
+.mountBreakdown > div {
+  display: contents;
+}
+.mountBreakdown :is(small, svg) {
+  font-size: 12px;
+  color: var(--muted);
+}
+.mountBreakdown span:last-child {
+  color: var(--secondary);
+  text-align: right;
+}
+.mountActions,
+.mountDialogHead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mountActions {
+  margin-top: 14px;
+}
+.mountActions button {
+  padding: 8px 14px;
+  min-height: 36px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.mountChange {
+  color: var(--iris);
+  background: var(--iris-soft);
+}
+.mountEdit {
+  color: var(--secondary);
+  border: 1px solid var(--line);
+}
+.mountChange:hover,
+.mountEdit:hover {
+  color: var(--iris);
+  box-shadow: inset 0 0 0 1px var(--iris);
+}
+.mountActions .mountDetach {
+  margin-left: auto;
+  color: var(--muted);
+  padding-right: 0;
+}
+.mountDetach:hover {
+  color: var(--danger);
+}
+.mountDialog {
+  position: fixed;
+  margin: auto;
+  width: min(470px, calc(100vw - 32px));
+  padding: 24px;
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  box-shadow: 0 20px 64px #100d1426;
+}
+.mountDialog::backdrop {
+  background: #11131870;
+}
+.mountDialogHead {
+  justify-content: space-between;
+}
+.mountDialogHead h2 {
+  font: 600 24px/1.4 var(--serif);
+  margin: 0;
+}
+.mountDialogHead button {
+  width: 34px;
+  height: 34px;
+}
+.mountDialog p {
+  margin: 6px 0 20px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.mountDialog .mountOption {
+  width: 100%;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  gap: 14px;
+  padding: 17px 6px;
+}
+.mountDialog .mountOption strong {
+  font-size: 15px;
+}
+@media (max-width: 700px) {
+  .mountKind {
+    align-items: center;
+  }
+  .mountKind > span[data-kind] {
+    font-size: 12px;
+    padding: 4px 8px;
+    gap: 4px;
+  }
+  .mountKind > small {
+    margin-top: 0;
+  }
+  .mountInfo {
+    padding: 0 0 14px;
+  }
+  .mountInfo dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 14px;
+    padding: 12px 0;
+  }
+  .mountInfo dl div {
+    display: contents;
+  }
+  .mountInfo dt {
+    margin: 0;
+    align-self: center;
+  }
+  .mountBreakdown {
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+    gap: 3px 8px;
+  }
+  .mountBreakdown small {
+    grid-column: 2/4;
+    margin-bottom: 6px;
+  }
+  .mountBreakdown span:last-child {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .mountBreakdown > div {
+    display: grid;
+    grid-column: 1/-1;
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+    gap: 3px 8px;
+  }
+  .mountActions {
+    gap: 7px;
+  }
+  .mountActions button {
+    font-size: 12px;
+    padding: 8px 10px;
+    min-height: 40px;
+  }
+  .mountDialog {
+    padding: 18px;
+  }
+}
+@media (max-width: 355px) {
+  .mountChange svg,
+  .mountKind > span svg {
+    display: none;
+  }
+  .mountKind {
+    padding-left: 0;
   }
 }

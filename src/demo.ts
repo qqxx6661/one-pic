@@ -1,5 +1,16 @@
 // One short-lived library per public tab. No browser storage, real accounts, files or timers.
-import { blocked, exampleTrees, inside, leafName, parentPath, plan } from './demoTree.ts'
+import {
+  absolutePath,
+  blocked,
+  exampleTrees,
+  inside,
+  leafName,
+  parentPath,
+  plan,
+  requiresWrite,
+  lockedPending,
+  type Roles,
+} from './demoTree.ts'
 import { measured } from './demo-results.ts'
 import type { Insights } from './PluginDetails'
 import type { Media } from './library'
@@ -52,10 +63,10 @@ export function createDemo(samples: Media[], clock = Date.now) {
   const folders: FolderInfo[] = ['镰仓的夏天', '山间徒步', '分享备份'].map((name, i) => ({
     id: String(i),
     name,
-    mode: 'ro',
+    mode: i === 1 ? 'ro' : 'rw',
     allowWrite: true,
     revision: '0',
-    containerPath: ['/photos/coast', '/photos/hiking', '/photos/shared'][i],
+    containerPath: i === 0 ? '/photos/coast' : undefined,
     selection: [choice(String(i))],
   }))
   // An unbound source lets visitors try adding a directory without local files.
@@ -77,6 +88,14 @@ export function createDemo(samples: Media[], clock = Date.now) {
     revision: '0',
     selection: [],
   })
+  // Synthetic paths illustrate the three installation types. No browser file access.
+  const localExamples = new Map([
+    ['1', { platform: 'Windows', base: 'D:\\Pictures\\山间徒步' }],
+    ['2', { platform: 'macOS', base: '/Users/demo/Pictures/分享备份' }],
+  ])
+  const pathFor = (folder: FolderInfo, relative = '') =>
+    absolutePath(folder.containerPath ?? localExamples.get(folder.id)!.base, relative)
+  const platform = (folder: FolderInfo) => localExamples.get(folder.id)?.platform ?? 'Docker'
   const trees = exampleTrees()
   const mounts = new Map(
     trees.flatMap((tree, index) => Object.keys(tree.files).map((id) => [id, String(index)] as const)),
@@ -140,6 +159,12 @@ export function createDemo(samples: Media[], clock = Date.now) {
     const root = folders[Number(mount)]
     const tree = trees[Number(mount)]
     return plan(tree.roles, folderFiles(mount), root.selection?.map((c) => c.relative) ?? [])
+  }
+  function hasPending(mount: string, path: string) {
+    const root = folders[+mount]
+    const tree = trees[+mount]
+    return !!plan(tree.roles, tree.files, root.selection?.map((c) => c.relative) ?? []).rows.get(path)
+      ?.pending
   }
   function layout() {
     const groups: Record<string, string> = {}
@@ -287,9 +312,19 @@ export function createDemo(samples: Media[], clock = Date.now) {
   }
   let previous = new Set(items().map((m) => m.id))
   let stats = { added: 2, updated: 0, removed: 0 }
-  function bind(id: string, selection: Choice[], access: 'ro' | 'rw') {
+  function bind(id: string, selection: Choice[], access: 'ro' | 'rw', draft?: Roles) {
     const root = folders.find((f) => f.id === id)!
     if (access === 'rw' && !root.allowWrite) throw Error('此来源仅可读取')
+    const tree = trees[+id]
+    const view = plan(
+      draft ?? tree.roles,
+      tree.files,
+      selection.map((s) => s.relative),
+    )
+    if (access === 'ro' && requiresWrite(view)) throw Error('待整理影像需要读写权限')
+    if (lockedPending(tree, view)) throw Error('待整理影像位于只读子目录，请先解除只读保护')
+    // Apply only the final preview. Cancelled and out-of-scope edits must not leak.
+    if (draft) for (const row of view.rows.values()) tree.roles[row.path] = row.role
     root.selection = selection
     root.mode = selection.length ? access : null
     root.revision = String(Number(root.revision) + 1)
@@ -582,7 +617,11 @@ export function createDemo(samples: Media[], clock = Date.now) {
       libraryBytes: 2 * MiB,
       databaseBytes: 1.75 * MiB,
       journalBytes: 0.25 * MiB,
-      locations: folders.map((f) => ({ ...f, selected: f.selection?.map((s) => s.relative) ?? [] })),
+      locations: folders.map((f) => ({
+        ...f,
+        containerPath: pathFor(f),
+        selected: f.selection?.map((s) => s.relative) ?? [],
+      })),
       history,
       previews: preview(),
       vision,
@@ -776,6 +815,10 @@ export function createDemo(samples: Media[], clock = Date.now) {
     mountOf,
     trees,
     folderPlan,
+    pathFor,
+    platform,
+    hasPending,
+    lastScan: () => at,
     folderFiles,
     poster: (id: string) => media.find((m) => m.id === id)?.poster,
     layout,

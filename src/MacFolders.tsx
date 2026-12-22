@@ -94,7 +94,7 @@ export function MacFolders({
   return (
     <section className="tool folderPage macFolders">
       <div className="heading">
-        <h1>图库文件夹</h1>
+        <h1>文件夹管理</h1>
         {!empty && add}
       </div>
       {empty ? (

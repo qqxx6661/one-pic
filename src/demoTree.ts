@@ -46,7 +46,7 @@ export function exampleTrees(): Tree[] {
     ]),
     make([
       ['', 'inherit', []],
-      ['旅行照片', 'inherit', ['s7-copy']],
+      ['旅行照片', 'album', ['s7-copy']],
     ]),
     make([
       ['', 'inherit', []],
@@ -141,4 +141,18 @@ export function folderKind(view: ReturnType<typeof plan>): FolderKind {
   )
     return 'whole'
   return 'mixed'
+}
+
+export function absolutePath(base: string, relative = '') {
+  if (!relative) return base
+  const separator = /^(?:[a-z]:\\|\\\\)/i.test(base) ? '\\' : '/'
+  return base.replace(/[\\/]+$/, '') + separator + relative.split('/').join(separator)
+}
+
+export function requiresWrite(view: ReturnType<typeof plan>) {
+  return view.total > 0 ? view.inbox.length > 0 : view.roots.length > 0 && !view.albums.size
+}
+
+export function lockedPending(tree: Tree, view: ReturnType<typeof plan>) {
+  return view.inbox.some((id) => blocked(tree, tree.files[id]))
 }

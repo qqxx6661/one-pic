@@ -57,7 +57,7 @@ function FolderSettings({ store, done }: Props) {
   return (
     <section className="tool folderPage">
       <div className="heading">
-        <h1>图库文件夹</h1>
+        <h1>文件夹管理</h1>
         {!step ? (
           <button className="primary" onClick={add} disabled={store.saving}>
             <FolderPlus size={17} />

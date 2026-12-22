@@ -98,7 +98,7 @@ const nav = [
   ...primary,
   ['智能搜索', Sparkles],
   ['待整理', Inbox],
-  ['图库文件夹', Folder],
+  ['文件夹管理', Folder],
   ['插件中心', Puzzle],
   ['资源监控', Activity],
   ['账号管理', Users],
@@ -249,7 +249,7 @@ const links: Record<Page, string> = {
   收藏: '#favorites',
   待整理: '#inbox',
   相册: '#albums',
-  图库文件夹: '#folders',
+  文件夹管理: '#folders',
   智能搜索: '#search',
   资源监控: '#resources',
   插件中心: '#plugins',
@@ -269,7 +269,7 @@ function demoPanel(): TaskPanel | undefined {
 }
 function demoPage(): Page {
   if (!showcase) return '图库'
-  if (location.hash === '#folder-tree') return '图库文件夹'
+  if (location.hash === '#folder-tree') return '文件夹管理'
   if (demoPanel() || location.hash === '#tasks' || location.hash === '#colab') return '插件中心'
   return nav.find(([name]) => links[name] === location.hash)?.[0] ?? '图库'
 }
@@ -279,7 +279,7 @@ function MacApp() {
     return (
       <div className="login">
         <Brand />
-        <p role="status">正在读取图库文件夹…</p>
+        <p role="status">正在读取文件夹…</p>
       </div>
     )
   return <App device={device} />
@@ -300,7 +300,7 @@ function App({
   const reader = user?.role === 'reader'
   const [folderVisit, resetFolders] = useState(0)
   const [page, setPage] = useState<Page>(() =>
-    device && !device.sources.some((s) => s.items.length) ? '图库文件夹' : demoPage(),
+    device && !device.sources.some((s) => s.items.length) ? '文件夹管理' : demoPage(),
   )
   const [pluginTab, setPluginTab] = useState<PluginTab>('已安装')
   const [collapsed, setCollapsed] = useState(() =>
@@ -380,7 +380,7 @@ function App({
     toast,
   )
   useEffect(() => {
-    if (disk && (sheet === 'album' || page === '相册' || page === '图库文件夹')) void filing.load()
+    if (disk && (sheet === 'album' || page === '相册' || page === '文件夹管理')) void filing.load()
   }, [generation, page, sheet])
   const albums: Album[] = disk ? shared.albums : localAlbums
   function liked(item: Media) {
@@ -511,13 +511,13 @@ function App({
         }
         await store.refresh()
         setAuth('ready')
-        go('图库文件夹')
+        go('文件夹管理')
         toast('无法扫描图库，请检查所选文件夹及读取权限')
         return
       }
       if (!reader) {
         const storage = await store.refresh()
-        if (desktop && auth === 'waiting' && !storage?.folders.some((f) => f.mode)) go('图库文件夹')
+        if (desktop && auth === 'waiting' && !storage?.folders.some((f) => f.mode)) go('文件夹管理')
       }
       if (disk && auth === 'ready') shared.rescan()
       seenBackground.current = Number(res.headers.get('X-OnePic-Background'))
@@ -739,7 +739,7 @@ function App({
     setTaskFilter('全部')
   }
   function go(next: Page, discover = false, folderTree = false) {
-    if (showcase && next === '图库文件夹') resetFolders((v) => v + 1)
+    if (showcase && next === '文件夹管理') resetFolders((v) => v + 1)
     setDrawer(false)
     setJumped(undefined)
     if (disk && (next === '相册' || next === '收藏')) shared.sync()
@@ -883,7 +883,7 @@ function App({
       if (await store.remove(focus.item)) {
         setSheet(null)
         setFocus(null)
-        await changed('已移入回收站，可在「图库文件夹」恢复')
+        await changed('已移入回收站，可在「文件夹管理」恢复')
       }
       return
     }
@@ -1023,8 +1023,8 @@ function App({
               scan={() => void scan(true)}
             />
           ) : mac ? (
-            page !== '图库文件夹' && (
-              <button className="primary import" onClick={() => go('图库文件夹')} title="管理文件夹">
+            page !== '文件夹管理' && (
+              <button className="primary import" onClick={() => go('文件夹管理')} title="管理文件夹">
                 <Folder size={18} />
                 <span>文件夹</span>
               </button>
@@ -1067,7 +1067,7 @@ function App({
             .map(([name, Icon]) => (
               <div key={name}>
                 {name === '待整理' && <div className="inboxDivider" role="separator" />}
-                {name === '图库文件夹' && <div className="navLabel">管理</div>}
+                {name === '文件夹管理' && <div className="navLabel">管理</div>}
                 <button
                   aria-label={mac && name === '智能搜索' ? '搜索' : name}
                   aria-current={name === page ? 'page' : undefined}
@@ -1294,11 +1294,11 @@ function App({
                             ? '检查已选文件夹，或点击顶部的已同步。'
                             : '先选择一个目录，并设置原件的访问权限。'
                         : mac
-                          ? '请在图库文件夹里添加目录或检查磁盘连接。'
-                          : '在图库文件夹中连接本机目录，或导入本地媒体。'}
+                          ? '请在「文件夹管理」里添加目录或检查磁盘连接。'
+                          : '在「文件夹管理」中连接本机目录，或导入本地媒体。'}
                 </p>
                 {(!reader || page !== '图库') && (
-                  <button className="soft" onClick={() => (page !== '图库' ? go('图库') : go('图库文件夹'))}>
+                  <button className="soft" onClick={() => (page !== '图库' ? go('图库') : go('文件夹管理'))}>
                     {page !== '图库' ? '浏览图库' : '选择文件夹'}
                   </button>
                 )}
@@ -1578,11 +1578,11 @@ function App({
           </section>
         )}
         {managed && !reader && page === '账号管理' && <Accounts store={store} lock={lock} />}
-        {mac && page === '图库文件夹' && device && <MacFolders store={device} gallery={() => go('图库')} />}
-        {!showcase && page === '图库文件夹' && local && (
+        {mac && page === '文件夹管理' && device && <MacFolders store={device} gallery={() => go('图库')} />}
+        {!showcase && page === '文件夹管理' && local && (
           <LocalFolders local={local} gallery={() => go('图库')} importFiles={() => setSheet('import')} />
         )}
-        {page === '图库文件夹' && managed && !reader && (
+        {page === '文件夹管理' && managed && !reader && (
           <>
             <FolderPicker
               key={folderVisit}
@@ -1609,7 +1609,7 @@ function App({
               <h1>资源监控</h1>
               {showcase && <span className="chip">模拟数据</span>}
             </div>
-            <Resources ocr={ocr} folders={() => go('图库文件夹')} />
+            <Resources ocr={ocr} folders={() => go('文件夹管理')} />
           </section>
         )}
         {!reader && page === '插件中心' && (
@@ -1801,7 +1801,7 @@ function App({
                   <p>启动时自动读取已授权的文件夹。媒体按文件修改日期排列，收藏与相册仅保存在此 Mac 上。</p>
                 </div>
               </div>
-              <button className="soft" onClick={() => go('图库文件夹')}>
+              <button className="soft" onClick={() => go('文件夹管理')}>
                 管理文件夹
               </button>
             </>
@@ -1828,7 +1828,7 @@ function App({
             <>
               <StorageNote />
               {local?.supported && (
-                <button className="textBtn" onClick={() => go('图库文件夹')}>
+                <button className="textBtn" onClick={() => go('文件夹管理')}>
                   只读关联本机文件夹
                 </button>
               )}

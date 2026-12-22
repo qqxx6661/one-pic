@@ -133,7 +133,7 @@ export function LocalFolders({
   return (
     <section className="tool folderPage">
       <div className="heading">
-        <h1>图库文件夹</h1>
+        <h1>文件夹管理</h1>
         {supported && (
           <button className="primary" disabled={!ready || busy} onClick={() => void local.connect()}>
             <FolderPlus size={17} />

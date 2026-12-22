@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { arrange, exampleTrees, folderKind, plan } from '../src/demoTree.ts'
+import { absolutePath, arrange, exampleTrees, folderKind, plan } from '../src/demoTree.ts'
 import { createDemo } from '../src/demo.ts'
 import { samples } from '../src/library.ts'
 
@@ -56,11 +56,14 @@ test('selected branches exclude siblings and parents, changes do not escape thei
 
 test('read-only album assignments preserve paths and permissions, including nested locks', () => {
   const demo = createDemo(samples)
-  const before = demo.items()
   const tree = demo.trees[0]
   const data = demo.folderPlan('0')
-  tree.roles = arrange(tree.roles, data, data.roots, 'whole')
-  assert.deepEqual(demo.items(), before)
+  const before = demo.items().map((m) => m.relativeName)
+  demo.bind('0', demo.folders[0].selection, 'ro', arrange(tree.roles, data, data.roots, 'whole'))
+  assert.deepEqual(
+    demo.items().map((m) => m.relativeName),
+    before,
+  )
   assert.equal(demo.layout().groups.s0, '0/')
   assert.equal(demo.layout().albums.find((a) => a.id === '0/').writable, false)
   tree.locked.add('海边日记')
@@ -99,7 +102,8 @@ test('folder list describes the mapping, not present-day occupancy or write acce
   tree.roles['空目录'] = 'inherit'
   demo.bind('1', demo.folders[1].selection, 'rw')
   assert.equal(kind('1'), 'whole')
-  demo.bind('1', demo.browse('1', '').entries, 'ro')
+  assert.throws(() => demo.bind('1', demo.browse('1', '').entries, 'ro'), /待整理/)
+  demo.bind('1', demo.browse('1', '').entries, 'rw')
   assert.equal(kind('1'), 'inbox')
 })
 
@@ -140,4 +144,40 @@ test('mixed wizard preview leaves unmounted files private until confirmation', (
     assert.ok(samples.some((item) => item.poster === demo.poster(id)))
   }
   assert.equal(demo.layout().pending.length, 13)
+})
+
+test('all pending and partially filed folders stay writable, including nested and restored originals', () => {
+  const demo = createDemo(samples)
+  const root = demo.folders[0]
+  const tree = demo.trees[0]
+  const before = structuredClone(root)
+  const roles = { ...tree.roles }
+  assert.equal(demo.folders[2].mode, 'rw')
+  assert.equal(root.mode, 'rw')
+  assert.equal(demo.hasPending('0', '手机备份'), true)
+  assert.equal(demo.hasPending('0', '海边日记'), false)
+  assert.throws(() => demo.bind('2', demo.folders[2].selection, 'ro'), /待整理/)
+  assert.throws(() => demo.bind('0', root.selection, 'ro'), /待整理/)
+  assert.deepEqual(root, before)
+  const next = { ...roles, 海边日记: 'inbox' }
+  tree.locked.add('海边日记')
+  assert.throws(() => demo.bind('0', root.selection, 'rw', next), /只读子目录/)
+  assert.deepEqual(tree.roles, roles)
+  for (const id of demo.folderPlan('0').inbox) demo.trash(id, true)
+  assert.throws(() => demo.bind('0', root.selection, 'ro'), /待整理/)
+  const all = arrange(roles, demo.folderPlan('0'), [''], 'children')
+  demo.bind('0', root.selection, 'ro', all)
+  assert.equal(folderKind(demo.folderPlan('0')), 'mixed')
+  assert.equal(root.mode, 'ro')
+  demo.trash('s0', false)
+  assert.equal(demo.folderPlan('0').inbox.length, 0)
+})
+test('the platform of the folder determines absolute paths, independently of the browser', () => {
+  const demo = createDemo(samples)
+  assert.equal(demo.pathFor(demo.folders[0], '海边日记/街角散步'), '/photos/coast/海边日记/街角散步')
+  assert.equal(demo.pathFor(demo.folders[1], '意大利/多洛米蒂'), 'D:\\Pictures\\山间徒步\\意大利\\多洛米蒂')
+  assert.equal(demo.pathFor(demo.folders[2], '原片副本'), '/Users/demo/Pictures/分享备份/原片副本')
+  assert.equal(absolutePath('D:\\', 'a/b'), 'D:\\a\\b')
+  assert.equal(absolutePath('\\\\nas01\\Photos', 'a/b'), '\\\\nas01\\Photos\\a\\b')
+  assert.equal(absolutePath('/', 'x/y'), '/x/y')
 })

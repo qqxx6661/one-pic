@@ -579,7 +579,7 @@ function Storage({ data, folders }: { data: Report; folders: () => void }) {
     >
       <div className="storageTitle">
         <button className="textBtn" onClick={folders}>
-          管理图库文件夹
+          文件夹管理
         </button>
       </div>
       <section className="storageMap">

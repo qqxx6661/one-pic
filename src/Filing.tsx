@@ -189,6 +189,8 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
       const place = [...state.spaces, ...state.albums].find((p) => p.id === d.id)
       if (!place || (d.mode === 'rw' && !place.canEnable)) throw Error('上级目录只读')
       const tree = demo.trees[Number(place.mount)]
+      if (d.mode === 'ro' && demo.hasPending(place.mount!, place.relative!))
+        throw Error('这里还有待整理影像，需保留读写权限')
       if (d.mode === 'ro') tree.locked.add(place.relative!)
       else tree.locked.delete(place.relative!)
     }
@@ -318,6 +320,8 @@ function Choice({ options, id, choose }: { options: Place[]; id: string; choose:
 }
 function Mode({ p, s }: { p: Place; s: Store }) {
   const next = p.mode === 'rw' ? 'ro' : 'rw'
+  if (next === 'ro' && simulation?.hasPending(p.mount!, p.relative!))
+    return <span className="subtle">读写 · 含待整理影像</span>
   return (
     <button
       className="soft"
@@ -525,7 +529,7 @@ export function AlbumPanel({ s, item, done }: { s: Store; item?: Media; done: ()
             </button>
           </form>
         ) : (
-          <p>请先在「图库文件夹」添加读写目录，或由管理员分配个人图库。</p>
+          <p>请先在「文件夹管理」添加读写目录，或由管理员分配个人图库。</p>
         ))}
     </div>
   )
@@ -707,7 +711,7 @@ function Intake({ s }: { s: Store }) {
           </div>
         </>
       ) : (
-        <p>请先在「图库文件夹」中新建可写图库，或联系管理员分配。</p>
+        <p>请先在「文件夹管理」中新建可写图库，或联系管理员分配。</p>
       )}
       {current && !showcase && (
         <div className="fileRow">
