@@ -1,6 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { absolutePath, arrange, exampleTrees, folderKind, plan } from '../src/demoTree.ts'
+import {
+  absolutePath,
+  arrange,
+  directoryAssignments,
+  exampleTrees,
+  folderKind,
+  plan,
+} from '../src/demoTree.ts'
 import { createDemo } from '../src/demo.ts'
 import { samples } from '../src/library.ts'
 
@@ -180,4 +187,57 @@ test('the platform of the folder determines absolute paths, independently of the
   assert.equal(absolutePath('D:\\', 'a/b'), 'D:\\a\\b')
   assert.equal(absolutePath('\\\\nas01\\Photos', 'a/b'), '\\\\nas01\\Photos\\a\\b')
   assert.equal(absolutePath('/', 'x/y'), '/x/y')
+})
+
+test('directory summary and full paths account for the same originals without counting descendants twice', () => {
+  const demo = createDemo(samples)
+  const view = demo.folderPlan('0')
+  const summary = directoryAssignments(view, false)
+  assert.deepEqual(
+    summary.map(({ path, album, count }) => [path, album, count]),
+    [
+      ['海边日记', '海边日记', 2],
+      ['海边日记/街角散步', '海边日记/街角散步', 3],
+      ['手机备份', null, 4],
+    ],
+  )
+  const each = directoryAssignments(view, true)
+  assert.equal(each.length, 10)
+  assert.equal(
+    each.reduce((total, r) => total + r.count, 0),
+    view.total,
+  )
+  assert.deepEqual(
+    each.find((r) => r.path.endsWith('绣球小径')),
+    {
+      path: '海边日记/街角散步/六月/长谷寺/绣球小径',
+      album: '海边日记/街角散步',
+      count: 1,
+      inherited: true,
+    },
+  )
+  assert.equal(each.find((r) => r.path.endsWith('小满的 iPhone')).album, null)
+  assert.equal(each.find((r) => r.path.endsWith('六月')).count, 0)
+  const whole = directoryAssignments(demo.folderPlan('1'), false)
+  assert.deepEqual(whole, [{ path: '', album: '', count: 9, inherited: false }])
+})
+
+test('matching display names retain separate album identities, paths, permissions and membership', () => {
+  const demo = createDemo(samples)
+  const before = demo.items()
+  const groups = demo.layout().groups
+  demo.trees[0].labels.set('海边日记', '旅行')
+  demo.trees[1].labels.set('', '旅行')
+  const matches = demo.layout().albums.filter((a) => a.name === '旅行')
+  assert.deepEqual(
+    matches.map((a) => [a.id, a.context, a.writable]),
+    [
+      ['0/海边日记', '/photos/coast/海边日记', true],
+      ['1/', String.raw`D:\Pictures\山间徒步`, false],
+    ],
+  )
+  assert.deepEqual(demo.layout().groups, groups)
+  assert.deepEqual(demo.items(), before)
+  demo.trees[0].labels.set('海边日记', '假期')
+  assert.equal(demo.layout().albums.find((a) => a.name === '旅行').context, undefined)
 })

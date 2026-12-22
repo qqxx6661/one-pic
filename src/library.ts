@@ -50,7 +50,7 @@ export function toggleMedia(ids: string[], item: Media) {
     ? ids.filter((id) => id !== item.id && id !== item.live?.id)
     : [...ids, item.id]
 }
-export type Album = { id?: string; name: string; ids: string[] }
+export type Album = { id?: string; name: string; ids: string[]; context?: string }
 export type Mode = '全部' | '画面' | '文字' | '文件名'
 export type Feature = 'scenes' | 'vision' | 'ocr' | 'summary'
 export type Features = Record<Feature, boolean>

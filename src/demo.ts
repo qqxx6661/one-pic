@@ -97,6 +97,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
     absolutePath(folder.containerPath ?? localExamples.get(folder.id)!.base, relative)
   const platform = (folder: FolderInfo) => localExamples.get(folder.id)?.platform ?? 'Docker'
   const trees = exampleTrees()
+  trees[1].labels.set('', '多洛米蒂之夏')
   const mounts = new Map(
     trees.flatMap((tree, index) => Object.keys(tree.files).map((id) => [id, String(index)] as const)),
   )
@@ -182,6 +183,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
         albums.push({
           id,
           name: tree.labels.get(path) || leafName(path) || root.name,
+          context: undefined as string | undefined,
           relative: path,
           source: root.name,
           mount: root.id,
@@ -194,7 +196,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
     const names = albums.map((a) => a.name)
     for (const a of albums)
       if (names.indexOf(a.name) !== names.lastIndexOf(a.name))
-        a.name += ' · ' + [a.source, parentPath(a.relative)].filter(Boolean).join('/')
+        a.context = pathFor(folders[+a.mount], a.relative)
     return { albums, groups, pending }
   }
   const inScope = (m: Media, mount: string, relative: string) =>

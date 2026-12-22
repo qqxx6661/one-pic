@@ -593,11 +593,13 @@ function App({
   const hasFolders = store.folders.some((f) => f.mode)
   const books: Album[] = showcase
     ? filing.albums.map((a) => ({
+        id: a.id,
+        context: a.context,
         name: a.name,
         ids: Object.keys(filing.groups).filter((id) => filing.groups[id] === a.id),
       }))
     : [...albums, ...(showDemo ? demoAlbums : [])]
-  const current = books.find((x) => (disk ? x.id : x.name) === album)
+  const current = books.find((x) => (disk || showcase ? x.id : x.name) === album)
   useEffect(() => {
     if (disk && album && !current) {
       setAlbum('')
@@ -1394,11 +1396,12 @@ function App({
                   )
                 const contents = all.filter((m) => a.ids.includes(m.id))
                 return (
-                  <button className="album" key={a.name} onClick={() => enterAlbum(a.name)}>
+                  <button className="album" key={a.id ?? a.name} onClick={() => enterAlbum(a.id ?? a.name)}>
                     <span>
                       {contents[0]?.poster ? <Poster url={contents[0].poster} /> : <Folder size={42} />}
                     </span>
                     <h3>{a.name}</h3>
+                    {a.context && <small className="albumContext">{a.context}</small>}
                     <small>{contents.length} 项</small>
                   </button>
                 )

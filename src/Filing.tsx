@@ -20,6 +20,7 @@ import { simulation } from './operations'
 import './filing.css'
 
 type Place = {
+  context?: string
   id: string
   name: string
   writable: boolean
@@ -479,9 +480,7 @@ export function AlbumPanel({ s, item, done }: { s: Store; item?: Media; done: ()
             >
               <Folder size={17} />
               {a.name}
-              <small>
-                {a.source} {a.relative}
-              </small>
+              <small>{a.context ?? [a.source, a.relative].filter(Boolean).join(' / ')}</small>
               {!a.writable
                 ? '只读'
                 : (showcase ? s.groups[item.id] === a.id : item.collections?.includes(a.id))
@@ -535,7 +534,7 @@ export function AlbumPanel({ s, item, done }: { s: Store; item?: Media; done: ()
   )
 }
 export function AlbumMode({ s, id }: { s: Store; id: string }) {
-  const p = s.albums.find((a) => (showcase ? a.name : a.id) === id)
+  const p = s.albums.find((a) => a.id === id)
   return p ? <Mode s={s} p={p} /> : null
 }
 // Include samples to avoid resuming an unrelated same-size file with an
@@ -981,6 +980,7 @@ export function InboxView({
                     )}
                     <span>
                       {a.name}
+                      {a.context && <small title={a.context}>{a.context}</small>}
                       <small>
                         {showcase
                           ? contents.length + ' 项'

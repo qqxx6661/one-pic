@@ -597,25 +597,115 @@
 .mountPaths {
   padding-bottom: 15px;
 }
-.mountBreakdown {
-  display: grid;
-  grid-template-columns: 16px minmax(110px, 1fr) minmax(0, 2.4fr) auto;
+
+.mappedAlbum {
+  display: flex;
+  gap: 6px;
   align-items: center;
-  gap: 10px;
   font-size: 13px;
-  border-top: 1px solid var(--line);
-  padding: 14px 0 4px;
+  line-height: 1.5;
+  margin-top: 5px;
+  color: var(--secondary);
 }
-.mountBreakdown > div {
-  display: contents;
-}
-.mountBreakdown :is(small, svg) {
-  font-size: 12px;
+.mappedAlbum > span {
+  flex: none;
   color: var(--muted);
 }
-.mountBreakdown span:last-child {
+.mappedAlbum b {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.mappedAlbum svg {
+  color: var(--positive);
+}
+.albumContext {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.directoryMap {
+  border-top: 1px solid var(--line);
   color: var(--secondary);
+  padding-top: 12px;
+}
+.directoryHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  margin-bottom: 5px;
+}
+.directoryHead button {
+  color: var(--accent);
+  min-height: 32px;
+  font-size: 13px;
+}
+.directoryGrid {
+  max-height: 330px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.directoryGrid > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(110px, 1fr) 66px;
+  padding: 7px 0;
+  align-items: center;
+  column-gap: 14px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.directoryGrid .directoryLabels {
+  font-size: 12px;
+  color: var(--muted);
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+}
+.directoryGrid > div > span:last-child {
   text-align: right;
+}
+.mapTarget {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.mapTarget svg {
+  color: var(--muted);
+}
+.mapTarget small {
+  margin-left: 7px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.mapPath {
+  font-size: 12px;
+}
+.mountReview .reviewMapping {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr) 54px;
+  gap: 14px;
+}
+.reviewMapping > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow-wrap: anywhere;
+}
+.reviewMapping > span:last-child {
+  text-align: right;
+}
+.reviewMapping input {
+  min-width: 0;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  font-size: 14px;
+}
+.mountFlow input[aria-invalid='true'] {
+  border-color: var(--danger);
 }
 .mountActions,
 .mountDialogHead {
@@ -721,23 +811,47 @@
     margin: 0;
     align-self: center;
   }
-  .mountBreakdown {
-    grid-template-columns: 16px minmax(0, 1fr) auto;
-    gap: 3px 8px;
+
+  .mappedAlbum {
+    font-size: 12px;
+    flex-wrap: wrap;
+    gap: 4px;
   }
-  .mountBreakdown small {
-    grid-column: 2/4;
-    margin-bottom: 6px;
+  .mappedAlbum svg {
+    display: none;
   }
-  .mountBreakdown span:last-child {
-    grid-column: 3;
-    grid-row: 1;
+  .directoryGrid > div {
+    grid-template-columns: minmax(0, 1fr) 54px;
+    gap: 3px 9px;
   }
-  .mountBreakdown > div {
-    display: grid;
+  .directoryGrid .directoryLabels > span:nth-child(2) {
+    display: none;
+  }
+  .directoryGrid .directoryLabels > span:first-child:after {
+    content: ' → 相册';
+  }
+  .mapPath {
+    color: var(--muted);
+  }
+  .mapTarget {
+    grid-row: 2;
     grid-column: 1/-1;
-    grid-template-columns: 16px minmax(0, 1fr) auto;
-    gap: 3px 8px;
+  }
+  .directoryGrid > div:not(.directoryLabels) {
+    border-top: 1px solid var(--line);
+    padding-block: 10px;
+  }
+  .mountReview .reviewMapping {
+    grid-template-columns: minmax(0, 1fr) 54px;
+    gap: 7px;
+  }
+  .reviewMapping input {
+    grid-row: 2;
+    grid-column: 1/-1;
+    font-size: 16px;
+  }
+  .reviewMapping > span:first-child {
+    font-size: 12px;
   }
   .mountActions {
     gap: 7px;

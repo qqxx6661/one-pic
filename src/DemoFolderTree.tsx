@@ -8,6 +8,7 @@ type Report = ReturnType<typeof plan>
 type TreeProps = {
   root: FolderInfo
   roles: Roles
+  labels: Map<string, string>
   report: Report
   onChange: (next: Roles) => void
 }
@@ -131,8 +132,7 @@ export function FolderScope({
   )
 }
 
-export function DemoFolderTree({ root, report, roles, onChange }: TreeProps) {
-  const tree = simulation!.trees[+root.id]
+export function DemoFolderTree({ root, report, roles, labels, onChange }: TreeProps) {
   const presets = (
     <label className="mountSelect">
       <select
@@ -165,7 +165,7 @@ export function DemoFolderTree({ root, report, roles, onChange }: TreeProps) {
           const row = report.rows.get(path)!
           const base = report.roots.includes(path)
           const target =
-            row.album === null ? '待整理' : tree.labels.get(row.album) || leafName(row.album) || root.name
+            row.album === null ? '待整理' : labels.get(row.album)?.trim() || leafName(row.album) || root.name
           const Icon = row.role === 'album' ? Images : row.role === 'inbox' ? Inbox : Folder
           return (
             <>
@@ -175,7 +175,10 @@ export function DemoFolderTree({ root, report, roles, onChange }: TreeProps) {
                 <small>
                   {row.ids.length} 项
                   {row.role === 'album'
-                    ? ' · 收录 ' + report.albums.get(path)!.length + ' 项'
+                    ? (target === title ? '' : ' · 「' + target + '」') +
+                      ' · 收录 ' +
+                      report.albums.get(path)!.length +
+                      ' 项'
                     : !base && row.role === 'inherit'
                       ? ' · ' + target
                       : ''}

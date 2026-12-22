@@ -156,3 +156,23 @@ export function requiresWrite(view: ReturnType<typeof plan>) {
 export function lockedPending(tree: Tree, view: ReturnType<typeof plan>) {
   return view.inbox.some((id) => blocked(tree, tree.files[id]))
 }
+
+// Compact view groups inheriting paths at the nearest explicit rule. The
+// expanded view counts only files physically in each directory, never twice.
+export function directoryAssignments(view: ReturnType<typeof plan>, detailed: boolean) {
+  const entries: { path: string; album: string | null; count: number; inherited: boolean }[] = []
+  function visit(path: string, group?: (typeof entries)[number]) {
+    const row = view.rows.get(path)!
+    const inherited = !!group && row.role === 'inherit'
+    if (detailed || !group || row.role !== 'inherit') {
+      group = { path, album: row.album, count: 0, inherited }
+      entries.push(group)
+    }
+    group.count += row.direct.length
+    for (const child of row.children) visit(child, group)
+  }
+  for (const root of view.roots) visit(root)
+  return entries.filter(
+    (entry) => detailed || entry.count || entry.album !== null || view.rows.get(entry.path)!.role === 'inbox',
+  )
+}
