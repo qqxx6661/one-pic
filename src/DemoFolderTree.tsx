@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { ChevronDown, Folder, Search } from 'lucide-react'
-import { flatDirectories, inside, leafName, plan, type Roles } from './demoTree'
+import { leafName, plan, type Roles } from './demoTree'
 import type { FolderInfo } from './Folders'
 import { simulation } from './operations'
 
 type Report = ReturnType<typeof plan>
 
-function DirectorySearch({ query, search }: { query: string; search: (text: string) => void }) {
+export function DirectorySearch({ query, search }: { query: string; search: (text: string) => void }) {
   return (
     <label>
       <Search size={15} />
@@ -18,55 +18,6 @@ function DirectorySearch({ query, search }: { query: string; search: (text: stri
         onChange={(e) => search(e.target.value)}
       />
     </label>
-  )
-}
-
-export function FolderScope({
-  root,
-  range,
-  single,
-  select,
-}: {
-  root: FolderInfo
-  range: string[]
-  single: boolean
-  select: (next: string[]) => void
-}) {
-  const demo = simulation!
-  const [query, search] = useState('')
-  const report = plan(demo.trees[+root.id].roles, demo.folderFiles(root.id))
-  const rows = [...report.rows.values()].filter((row) =>
-    demo.pathFor(root, row.path).toLowerCase().includes(query.trim().toLowerCase()),
-  )
-  return (
-    <div className="branchList">
-      <div className="branchBar">
-        <DirectorySearch query={query} search={search} />
-      </div>
-      {rows.map(({ path, ids }) => {
-        const current = range.includes(path)
-        return (
-          <label key={path} className="branchScope branchLine">
-            <input
-              type={single ? 'radio' : 'checkbox'}
-              name="scope"
-              checked={current}
-              onChange={() => {
-                if (single) select([path])
-                else if (current) select(range.filter((p) => p !== path))
-                else select([...range.filter((p) => !inside(p, path) && !inside(path, p)), path])
-              }}
-            />
-            <span>{path || root.name + '（整个文件夹）'}</span>
-            <small>
-              {!current && range.some((p) => inside(path, p)) ? '已包含 · ' : ''}
-              {ids.length} 项
-            </small>
-          </label>
-        )
-      })}
-      {!rows.length && <p>没有符合条件的目录。</p>}
-    </div>
   )
 }
 
@@ -87,11 +38,11 @@ export function FlatFolders({
   const demo = simulation!
   const tree = demo.trees[+root.id]
   const filter = query.trim().toLowerCase()
-  const all = flatDirectories(report, tree.roles[''] === 'album')
+  const all = [...report.rows.values()]
   const rows = all.filter((row) => demo.pathFor(root, row.path).toLowerCase().includes(filter))
   return (
     <>
-      <p className="mountHint">每行只设置本层影像，子文件夹单独选择。相册名可在下一步修改。</p>
+      <p className="mountHint">已平铺为 {all.length} 个独立文件夹。每行只包含本层影像，可以逐行调整。</p>
       <div className="branchList">
         <div className="branchBar">
           <DirectorySearch query={query} search={search} />
@@ -115,7 +66,7 @@ export function FlatFolders({
               </option>
               <option value="album">分别设为相册</option>
               <option value="auto">仅将有影像的设为相册</option>
-              <option value="inbox">设为待整理</option>
+              {root.allowWrite && <option value="inbox">设为待整理</option>}
             </select>
             <ChevronDown size={14} />
           </label>
@@ -143,6 +94,7 @@ export function FlatFolders({
                 </div>
                 <div className="flatChoice" role="group" aria-label={(path || root.name) + '的归属'}>
                   <button
+                    disabled={!root.allowWrite}
                     aria-pressed={role === 'inbox'}
                     onClick={() => onChange({ ...roles, [path]: 'inbox' })}
                   >
@@ -152,7 +104,7 @@ export function FlatFolders({
                     aria-pressed={role === 'album'}
                     onClick={() => onChange({ ...roles, [path]: 'album' })}
                   >
-                    {existing ? '关联相册' : '新建相册'}
+                    完整相册
                   </button>
                 </div>
               </div>

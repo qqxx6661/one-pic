@@ -1,11 +1,10 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import {
   ArrowLeft,
   ArrowLeftRight,
   Check,
   ChevronRight,
   FolderOpen,
-  FolderTree,
   Images,
   Inbox,
   LockKeyhole,
@@ -16,67 +15,45 @@ import {
 } from 'lucide-react'
 import { simulation } from './operations'
 import {
-  arrange,
-  flatDirectories,
-  flatRoles,
-  mixedOverflow,
-  mixedLimit,
-  folderKind,
-  inside,
+  blocked,
+  directoryLimit,
   leafName,
   plan,
-  requiresWrite,
-  lockedPending,
-  type FolderKind,
+  overflow,
+  type Directory,
+  type Role,
   type Roles,
 } from './demoTree'
-import { FlatFolders, FolderScope } from './DemoFolderTree'
+import { FlatFolders, DirectorySearch } from './DemoFolderTree'
 import type { FolderInfo } from './Folders'
 import './demoTree.css'
 
 const choices = {
-  inbox: {
-    label: '待整理',
-    title: '全部待整理',
-    icon: Inbox,
-    note: '现有和新增影像都进入「待整理」，之后再逐张归档。',
-  },
-  whole: {
-    label: '完整相册',
-    title: '整个文件夹作为相册',
-    icon: Images,
-    note: '包含所有子目录，可以自己取一个相册名。',
-  },
-  mixed: {
-    label: '混合',
-    title: '按子文件夹分别设置',
-    icon: FolderTree,
-    note: '逐个或批量选择相册和待整理。最多 ' + mixedLimit + ' 个子文件夹。',
-  },
+  album: { label: '完整相册', icon: Images, note: '每个文件夹各自成为一个相册，名称可以修改。' },
+  inbox: { label: '待整理', icon: Inbox, note: '影像先进入待整理，之后再归档。需要读写权限。' },
 }
 type Props = { children: ReactNode; saved: () => void }
+type Edit = { root: FolderInfo; path: string; role: Role; remove?: boolean }
 type Draft = {
   root: FolderInfo
-  scope: string[]
-  access: 'ro' | 'rw'
+  paths: string[]
   roles: Roles
+  access: 'ro' | 'rw'
   labels: Map<string, string>
 }
-type Step = 'kind' | 'source' | 'scope' | 'split' | 'review' | 'remove'
-
-function startDraft(root: FolderInfo): Draft {
-  const tree = simulation!.trees[Number(root.id)]
+const titleFor = (root: FolderInfo, path: string) => leafName(path) || root.name
+const display = (d: Draft, path: string) => d.labels.get(path) ?? titleFor(d.root, path)
+function draftFor(root: FolderInfo, paths: string[], role: Role, editing = false): Draft {
+  const tree = simulation!.trees[+root.id]
+  const access = editing && root.mode === 'rw' && !blocked(tree, paths[0]) ? 'rw' : 'ro'
   return {
     root,
-    scope: root.mode ? root.selection!.map((c) => c.relative) : [''],
-    access: root.mode ?? 'ro',
-    roles: flatRoles(tree.roles),
+    paths,
+    roles: Object.fromEntries(paths.map((path) => [path, role])),
+    access,
     labels: new Map(tree.labels),
   }
 }
-const display = (d: Draft, path: string) => d.labels.get(path) ?? (leafName(path) || d.root.name)
-const kinds = Object.keys(choices) as FolderKind[]
-
 function Cover({ ids }: { ids: string[] }) {
   return (
     <span className="mountCover" aria-hidden="true">
@@ -92,78 +69,30 @@ function Cover({ ids }: { ids: string[] }) {
   )
 }
 
-type Edit = { root: FolderInfo; kind: FolderKind; remove?: boolean }
-
-function DirectoryMap({
-  folder,
-  data,
-  title,
-}: {
-  folder: FolderInfo
-  data: ReturnType<typeof plan>
-  title: (path: string) => string
-}) {
-  const entries = flatDirectories(data)
-  return (
-    <div className="directoryMap">
-      <div className="directoryHead">
-        <strong>目录归属</strong>
-        <span>{entries.length} 个目录</span>
-      </div>
-      <div className="directoryGrid" role="table" aria-label="文件夹与相册对应关系">
-        <div role="row" className="directoryLabels">
-          <span role="columnheader">目录路径</span>
-          <span role="columnheader">对应相册</span>
-          <span role="columnheader">本层项数</span>
-        </div>
-        {entries.map(({ path, album, direct }) => (
-          <div role="row" key={path}>
-            <span role="cell" className="mapPath">
-              {simulation!.pathFor(folder, path)}
-            </span>
-            <span role="cell" className="mapTarget">
-              {album === null ? <Inbox size={14} /> : <Images size={14} />}
-              <span>{album === null ? '待整理' : title(album)}</span>
-            </span>
-            <span role="cell">{direct.length} 项</span>
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
 function FolderRow({
   folder: f,
+  row,
   expanded,
   toggle,
   edit,
 }: {
   folder: FolderInfo
+  row: Directory
   expanded: boolean
   toggle: () => void
   edit: (target: Edit) => void
 }) {
+  const info = useId()
   const demo = simulation!
-  const dialog = useRef<HTMLDialogElement>(null)
-  const data = demo.folderPlan(f.id)
   const tree = demo.trees[+f.id]
-  const kind = folderKind(data)
-  const { icon: Icon, label } = choices[kind]
-  const title = (path: string) => tree.labels.get(path) || leafName(path) || f.name
-  const name = title(data.roots[0])
-  const detail =
-    kind === 'mixed'
-      ? data.albums.size +
-        ' 个相册' +
-        (data.inbox.length
-          ? ' · ' + data.inbox.length + ' 项待整理'
-          : data.total
-            ? ' · 已全部归档'
-            : ' · 暂无影像')
-      : data.total + ' 项'
-  const paths = data.roots.map((relative) => demo.pathFor(f, relative))
-  const videos = expanded ? demo.items().filter((m) => m.filingMount === f.id && m.video).length : 0
+  const { path, role } = row
+  const { label, icon: Icon } = choices[role]
+  const title = titleFor(f, path)
+  const name = tree.labels.get(path) || title
+  const writable = f.mode === 'rw' && !blocked(tree, path)
+  const absolute = demo.pathFor(f, path)
+  const other = role === 'album' ? 'inbox' : 'album'
+  const videos = expanded ? demo.items().filter((m) => m.video && row.direct.includes(m.id)).length : 0
   const stamp = new Date(demo.lastScan()).toLocaleString('zh-CN', {
     month: 'long',
     day: 'numeric',
@@ -173,16 +102,13 @@ function FolderRow({
   })
   return (
     <div className="mountEntry">
-      <button className="mountRow" aria-expanded={expanded} aria-controls={'info-' + f.id} onClick={toggle}>
+      <button className="mountRow" aria-expanded={expanded} aria-controls={info} onClick={toggle}>
         <span className="mountSource">
-          <Cover ids={data.roots.flatMap((p) => data.rows.get(p)!.ids)} />
+          <Cover ids={row.direct} />
           <span>
-            <strong>{f.name}</strong>
-            <small title={paths.join('\n')}>
-              {paths[0]}
-              {paths.length > 1 ? ' 等 ' + paths.length + ' 个目录' : ''}
-            </small>
-            {kind === 'whole' && (
+            <strong>{title}</strong>
+            <small>{absolute}</small>
+            {row.role === 'album' && (
               <span className="mappedAlbum">
                 <Images size={14} />
                 <span>对应相册</span>
@@ -192,24 +118,19 @@ function FolderRow({
           </span>
         </span>
         <span className="mountKind">
-          <span data-kind={kind}>
+          <span data-kind={row.role}>
             <Icon size={14} />
             {label}
           </span>
-          <small>{detail}</small>
+          <small>{row.direct.length} 项</small>
         </span>
         <span className="mountAccess">
-          {f.mode === 'rw' ? <PencilLine size={14} /> : <LockKeyhole size={14} />}
-          {f.mode === 'rw' ? '读写' : '只读'}
+          {writable ? <PencilLine size={14} /> : <LockKeyhole size={14} />}
+          {writable ? '读写' : '只读'}
         </span>
         <ChevronRight className="mountArrow" size={17} />
       </button>
-      <section
-        id={'info-' + f.id}
-        hidden={!expanded}
-        className="mountInfo"
-        aria-label={f.name + '的文件夹信息'}
-      >
+      <section id={info} hidden={!expanded} className="mountInfo" aria-label={title + '的文件夹信息'}>
         {expanded && (
           <>
             <dl>
@@ -222,7 +143,7 @@ function FolderRow({
               <div>
                 <dt>影像</dt>
                 <dd>
-                  {data.total - videos} 张照片 · {videos} 个视频
+                  {row.direct.length - videos} 张照片 · {videos} 个视频
                 </dd>
               </div>
               <div>
@@ -230,62 +151,24 @@ function FolderRow({
                 <dd>{stamp}</dd>
               </div>
             </dl>
-            {paths.length > 1 && (
-              <div className="mountPaths">
-                <span>扫描范围</span>
-                {paths.map((path) => (
-                  <div key={path}>{path}</div>
-                ))}
-              </div>
-            )}
-            {kind === 'mixed' && <DirectoryMap folder={f} data={data} title={title} />}
+
             <div className="mountActions">
-              <button className="mountChange" onClick={() => dialog.current?.showModal()}>
+              <button
+                className="mountChange"
+                disabled={other === 'inbox' && !f.allowWrite}
+                onClick={() => edit({ root: f, path, role: other })}
+              >
                 <ArrowLeftRight size={15} />
-                切换类别
+                切换为{choices[other].label}
               </button>
-              <button className="mountEdit" onClick={() => edit({ root: f, kind })}>
+              <button className="mountEdit" onClick={() => edit({ root: f, path, role })}>
                 编辑设置
               </button>
-              <button className="mountDetach" onClick={() => edit({ root: f, kind, remove: true })}>
+              <button className="mountDetach" onClick={() => edit({ root: f, path, role, remove: true })}>
                 移出图库
               </button>
             </div>
-            <dialog ref={dialog} className="mountDialog" aria-labelledby={'change-' + f.id}>
-              <div className="mountDialogHead">
-                <h2 id={'change-' + f.id}>切换类别</h2>
-                <button aria-label="关闭" onClick={() => dialog.current?.close()}>
-                  <X size={18} />
-                </button>
-              </div>
-              <p>
-                {f.name} · 当前为{label}
-              </p>
-              {kinds
-                .filter((k) => k !== kind)
-                .map((k) => {
-                  const { icon: KindIcon, title, note } = choices[k]
-                  const denied = k === 'inbox' && !f.allowWrite
-                  return (
-                    <button
-                      key={k}
-                      className="mountOption"
-                      disabled={denied}
-                      onClick={() => {
-                        dialog.current?.close()
-                        edit({ root: f, kind: k })
-                      }}
-                    >
-                      <KindIcon size={20} />
-                      <span>
-                        <strong>{title}</strong>
-                        <small>{denied ? '此来源只读，不能设为待整理。' : note}</small>
-                      </span>
-                      <ChevronRight size={16} />
-                    </button>
-                  )
-                })}
-            </dialog>
+            {!f.allowWrite && <p className="mountHint">此来源仅可读取，无法切换为待整理。</p>}
           </>
         )}
       </section>
@@ -295,15 +178,23 @@ function FolderRow({
 
 export function DemoFolders({ children, saved }: Props) {
   const demo = simulation!
-  const active = demo.folders.filter((f) => f.mode)
-  const first = active[0]
-  const allMounted = active.length === demo.folders.length
+  const [query, search] = useState('')
+  const active = demo.folders.flatMap((root) =>
+    [...demo.folderPlan(root.id).rows.values()].map((row) => ({ root, row })),
+  )
+  const term = query.trim().toLowerCase()
+  const shown = active.filter(({ root, row }) =>
+    [
+      demo.pathFor(root, row.path),
+      root.name,
+      row.role === 'album' ? demo.trees[+root.id].labels.get(row.path) : '',
+    ].some((v) => v?.toLowerCase().includes(term)),
+  )
+  const allMounted = demo.folders.every((f) => !demo.available(f.id).length)
   const [screen, setScreen] = useState<'list' | 'settings' | 'wizard'>(() =>
-    location.hash === '#folder-tree' && first ? 'wizard' : 'list',
+    location.hash === '#folder-tree' ? 'wizard' : 'list',
   )
-  const [editing, edit] = useState<Edit | undefined>(() =>
-    location.hash === '#folder-tree' && first ? { root: first, kind: 'mixed' } : undefined,
-  )
+  const [editing, edit] = useState<Edit>()
   const [expanded, expand] = useState<string>()
   const [status, notify] = useState('')
   function open(next: typeof screen, target?: Edit) {
@@ -332,6 +223,7 @@ export function DemoFolders({ children, saved }: Props) {
           open('list')
           if (message) {
             expand(undefined)
+            search('')
             saved()
             notify(message)
           }
@@ -366,78 +258,75 @@ export function DemoFolders({ children, saved }: Props) {
           </button>
         </div>
       )}
+      {active.length > 6 && (
+        <div className="branchBar">
+          <DirectorySearch query={query} search={search} />
+          {query && <button onClick={() => search('')}>清除筛选</button>}
+        </div>
+      )}
       <div className="mountColumns" aria-hidden="true">
-        <span>已挂载 · {active.length}</span>
+        <span>文件夹 · {shown.length}</span>
         <span>整理方式</span>
         <span>权限</span>
       </div>
-      {active.map((f) => (
-        <FolderRow
-          key={f.id}
-          folder={f}
-          expanded={expanded === f.id}
-          toggle={() => expand((old) => (old === f.id ? undefined : f.id))}
-          edit={(target) => open('wizard', target)}
-        />
-      ))}
-      {allMounted && (
-        <p className="mountHint">所有示例来源均已挂载。点击已有文件夹可修改设置，刷新页面可重置演示。</p>
+
+      {shown.map(({ root, row }) => {
+        const id = root.id + '/' + row.path
+        return (
+          <FolderRow
+            key={id}
+            folder={root}
+            row={row}
+            expanded={expanded === id}
+            toggle={() => expand((old) => (old === id ? undefined : id))}
+            edit={(target) => open('wizard', target)}
+          />
+        )
+      })}
+      {!shown.length && (
+        <p>{active.length ? '没有匹配的文件夹。' : '还没有文件夹。点击「添加文件夹」选择来源。'}</p>
       )}
-      {!active.length && <p>还没有挂载文件夹。点击「添加文件夹」选择来源。</p>}
+      {allMounted && <p className="mountHint">所有示例文件夹均已添加，刷新页面可重置演示。</p>}
     </section>
   )
 }
 
+type Step = 'kind' | 'source' | 'assign' | 'review' | 'remove'
 function Wizard({ target, close }: { target?: Edit; close: (message?: string) => void }) {
   const demo = simulation!
-  const editing = target?.root
-  const [kind, choose] = useState<FolderKind>(target?.kind ?? 'inbox')
-  const [draft, set] = useState<Draft | undefined>(() => editing && startDraft(editing))
-  const [step, setStep] = useState<Step>(() => {
-    if (!target) return 'kind'
-    if (target.remove) return 'remove'
-    if (kind === 'whole' && draft!.scope.length > 1) return 'scope'
-    return kind === 'mixed' ? 'split' : 'review'
-  })
-  const [range, selectRange] = useState<string[]>([])
-  const free = demo.folders.filter((f) => !f.mode).sort((a, b) => Number(b.allowWrite) - Number(a.allowWrite))
-  const previousPlan = editing && demo.folderPlan(editing.id)
-  function go(next: Step) {
-    setStep(next)
+  const [kind, choose] = useState<Role>(target?.role ?? 'album')
+  const [step, stepTo] = useState<Step>(target?.remove ? 'remove' : target ? 'review' : 'kind')
+  const [draft, set] = useState<Draft | undefined>(
+    () => target && draftFor(target.root, [target.path], target.role, true),
+  )
+  const [error, fail] = useState('')
+  const sources = demo.folders
+    .map((root) => ({ root, paths: demo.available(root.id) }))
+    .filter((s) => s.paths.length)
+    .sort((a, b) => Number(b.root.allowWrite) - Number(a.root.allowWrite))
+  const multi = (draft?.paths.length ?? 0) > 1
+  function go(step: Step) {
+    stepTo(step)
+    fail('')
     window.scrollTo(0, 0)
   }
-  function adjust(d: Draft) {
-    selectRange(kind === 'whole' && d.scope.length > 1 ? [] : d.scope)
-    go('scope')
-  }
-  function configure(d: Draft, k: FolderKind) {
-    if (k === 'whole' && d.scope.length > 1) {
-      selectRange([])
-      go('scope')
-    } else go(k === 'mixed' ? 'split' : 'review')
-  }
-  function previous() {
-    if (step === 'kind') close()
-    else if (step === 'scope' && kind === 'whole' && draft!.scope.length > 1) {
-      if (editing) close()
-      else go('source')
-    } else if (step === 'scope' || (step === 'review' && kind === 'mixed'))
-      go(kind === 'mixed' ? 'split' : 'review')
-    else if (editing) close()
-    else if (step === 'source') go('kind')
-    else go('source')
-  }
-  function heading(title: string, intro?: string, category = kind) {
-    const exits =
-      step === 'kind' || (!!editing && step !== 'scope' && !(step === 'review' && kind === 'mixed'))
+  function heading(title: string, subtitle?: string) {
+    const exit = !!target || step === 'kind'
     return (
       <>
         <div className="mountNav">
-          <button className="mountBack" onClick={previous}>
+          <button
+            className="mountBack"
+            onClick={() =>
+              exit
+                ? close()
+                : go(step === 'source' ? 'kind' : step === 'review' && multi ? 'assign' : 'source')
+            }
+          >
             <ArrowLeft size={16} />
-            {exits ? '文件夹管理' : '上一步'}
+            {exit ? '文件夹管理' : '上一步'}
           </button>
-          {!exits && (
+          {!exit && (
             <button className="mountCancel" onClick={() => close()}>
               取消
             </button>
@@ -445,11 +334,11 @@ function Wizard({ target, close }: { target?: Edit; close: (message?: string) =>
         </div>
         <div className="mountIntro">
           <small>
-            {editing ? '管理 · ' + editing.name : '添加文件夹'}
-            {step !== 'kind' && step !== 'remove' ? ' / ' + choices[category].label : ''}
+            {target ? titleFor(target.root, target.path) : '添加文件夹'}
+            {step === 'source' ? ' / ' + choices[kind].label : ''}
           </small>
           <h1>{title}</h1>
-          {intro && <p>{intro}</p>}
+          {subtitle && <p>{subtitle}</p>}
         </div>
       </>
     )
@@ -457,22 +346,23 @@ function Wizard({ target, close }: { target?: Edit; close: (message?: string) =>
   if (step === 'kind')
     return (
       <section className="mountFlow">
-        {heading('如何整理这个文件夹？')}
+        {heading('如何整理文件夹？', '如果有子文件夹，会自动逐个列出。先选默认方式，稍后可以逐行调整。')}
         <div className="mountOptions">
-          {kinds.map((k) => {
-            const { icon: Icon, title, note } = choices[k]
+          {(['album', 'inbox'] as const).map((role) => {
+            const { label, icon: Icon, note } = choices[role]
             return (
               <button
-                key={k}
+                key={role}
                 className="mountOption"
                 onClick={() => {
-                  choose(k)
+                  choose(role)
+                  set(undefined)
                   go('source')
                 }}
               >
                 <Icon size={23} />
                 <span>
-                  <strong>{title}</strong>
+                  <strong>{label}</strong>
                   <small>{note}</small>
                 </span>
                 <ChevronRight size={18} />
@@ -485,80 +375,66 @@ function Wizard({ target, close }: { target?: Edit; close: (message?: string) =>
   if (step === 'source')
     return (
       <section className="mountFlow">
-        {heading('选择文件夹', '这里仅展示示例来源，确认前不会加入图库。')}
+        {heading('选择文件夹', '只列出尚未添加的目录。一次最多导入 ' + directoryLimit + ' 个子文件夹。')}
         <div className="mountOptions">
-          {free.map((root) => (
-            <button
-              key={root.id}
-              disabled={kind === 'inbox' && !root.allowWrite}
-              className="mountOption"
-              onClick={() => {
-                const d = draft?.root === root ? draft : startDraft(root)
-                set(d)
-                configure(d, kind)
-              }}
-            >
-              <Cover ids={Object.keys(demo.folderFiles(root.id))} />
-              <span>
-                <strong>{root.name}</strong>
-                <small>
-                  {demo.pathFor(root)} · {Object.keys(demo.folderFiles(root.id)).length} 项 ·{' '}
-                  {root.allowWrite ? '可读写' : kind === 'inbox' ? '只读，不能加入待整理' : '只读'}
-                </small>
-              </span>
-              <ChevronRight size={18} />
-            </button>
-          ))}
+          {sources.map(({ root, paths }) => {
+            const warning =
+              overflow(paths) || (kind === 'inbox' && !root.allowWrite ? '仅可读取，无法加入待整理。' : '')
+            const report = plan(demo.trees[+root.id].roles, demo.folderFiles(root.id), paths)
+            return (
+              <button
+                key={root.id}
+                className="mountOption"
+                disabled={!!warning}
+                onClick={() => {
+                  set(draft?.root === root ? draft : draftFor(root, paths, kind))
+                  go(paths.length > 1 ? 'assign' : 'review')
+                }}
+              >
+                <Cover ids={[...report.rows.values()].flatMap((row) => row.direct)} />
+                <span>
+                  <strong>{root.name}</strong>
+                  <small>
+                    {demo.pathFor(root)} · {paths.length} 个文件夹 · {report.total} 项
+                  </small>
+                  {warning && <small className="mountWarning">{warning}</small>}
+                </span>
+                <ChevronRight size={16} />
+              </button>
+            )
+          })}
         </div>
       </section>
     )
   const d = draft!
-  const { root, scope, labels } = d
-  const source = demo.trees[+root.id]
-  const files = demo.folderFiles(root.id)
-  const report = plan(d.roles, files, scope)
-  const roles = kind === 'mixed' ? d.roles : arrange(source.roles, report, scope, kind)
-  const result = kind === 'mixed' ? report : plan(roles, files, scope)
-  // Account for originals in the trash too, since they can return to the same directory.
-  const permissions = plan(roles, source.files, scope)
-  const needsWrite = requiresWrite(permissions)
-  const access = needsWrite && root.allowWrite ? 'rw' : d.access
-  const overflow = kind === 'mixed' ? mixedOverflow(result) : ''
-  const conflict =
-    overflow ||
-    (needsWrite && !root.allowWrite
-      ? '此来源只读。请将所有影像归入相册，或选择可写的文件夹。'
-      : lockedPending(source, permissions)
-        ? '待整理影像位于只读子目录。请先解除该目录的只读保护，或保留它的相册归属。'
-        : '')
-  const effective = folderKind(result)
-  const rootPath = scope[0]
+  const { root, roles, paths, labels } = d
+  const tree = demo.trees[+root.id]
+  const report = plan(roles, demo.folderFiles(root.id), paths)
+  const albums = [...report.albums.keys()]
+  const pending = paths.length - albums.length
+  const single = paths[0]
   const summary = (
     <div className="mountLocation">
-      <Cover ids={result.roots.flatMap((p) => result.rows.get(p)!.ids)} />
+      <Cover ids={[...report.rows.values()].flatMap((row) => row.direct)} />
       <span>
-        <strong>{root.name}</strong>
+        <strong>{multi ? root.name : titleFor(root, single)}</strong>
         <small>
-          {demo.pathFor(root, rootPath)}
-          {scope.length > 1 ? ' 等 ' + scope.length + ' 个目录' : ''} · {result.total} 项
+          {demo.pathFor(root, multi ? '' : single)} · {report.total} 项
         </small>
       </span>
-      <button onClick={() => adjust(d)}>修改范围</button>
     </div>
   )
   if (step === 'remove')
     return (
       <section className="mountFlow">
-        {heading(
-          '移出「' + root.name + '」？',
-          '该目录下的影像将不再出现在图库、相册和待整理中。原件保留在磁盘上。',
-        )}
+        {heading('移出这个文件夹？', '仅移出本层影像，原件和其他文件夹保持不变。')}
+        {summary}
         <div className="mountNext">
           <button
             className="primary"
             onClick={() => {
-              demo.bind(root.id, [], 'ro')
-              close('已移出「' + root.name + '」，原件已保留')
+              demo.configure(root.id, [], [single])
+              close('已移出「' + titleFor(root, single) + '」，原件已保留')
             }}
           >
             确认移出
@@ -566,78 +442,39 @@ function Wizard({ target, close }: { target?: Edit; close: (message?: string) =>
         </div>
       </section>
     )
-  if (step === 'scope')
-    return (
-      <section className="mountFlow">
-        {heading(
-          '选择扫描范围',
-          kind === 'whole'
-            ? '一个完整相册对应一个目录，包含它的所有子目录。'
-            : '可选多个目录。选中上级时会包含所有下级。',
-        )}
-        <FolderScope root={root} range={range} single={kind === 'whole'} select={selectRange} />
-        <div className="mountNext">
-          <small>已选 {range.length} 个目录</small>
-          <button
-            className="primary"
-            disabled={!range.length}
-            onClick={() => {
-              set({ ...d, scope: range })
-              go(kind === 'mixed' ? 'split' : 'review')
-            }}
-          >
-            使用所选范围
-          </button>
-        </div>
-      </section>
-    )
-  if (step === 'split')
+  if (step === 'assign')
     return (
       <section className="mountFlow">
         {heading('为文件夹选择归属')}
         {summary}
-        {!overflow && (
-          <FlatFolders
-            key={JSON.stringify(scope)}
-            root={root}
-            roles={d.roles}
-            labels={labels}
-            report={report}
-            onChange={(roles) => set({ ...d, roles })}
-          />
-        )}
-        {conflict && (
-          <p role="alert" className="mountWarning">
-            {conflict}
-          </p>
-        )}
+        <FlatFolders
+          root={root}
+          roles={roles}
+          labels={labels}
+          report={report}
+          onChange={(roles) => set({ ...d, roles })}
+        />
+        {!root.allowWrite && <p className="mountHint">只读来源仅支持完整相册。</p>}
         <div className="mountNext">
           <small aria-live="polite">
-            {report.albums.size} 个相册 · {report.inbox.length} 项待整理
+            完整相册 {albums.length} · 待整理 {pending}
           </small>
-          <button className="primary" disabled={!!conflict} onClick={() => go('review')}>
+          <button className="primary" onClick={() => go('review')}>
             下一步
           </button>
         </div>
-        {!conflict && effective !== 'mixed' && (
-          <p className="mountHint" role="status">
-            当前设置对应「{choices[effective].label}」。可继续调整子目录，或在下一步确认。
-          </p>
-        )}
       </section>
     )
-  const changed = [...result.rows.values()].reduce((count, row) => {
-    const before = previousPlan?.rows.get(row.path)
-    return before && before.album !== row.album ? count + row.direct.length : count
-  }, 0)
-  const valid = !conflict && [...result.albums.keys()].every((path) => !!display(d, path).trim())
+  const access = albums.length ? d.access : 'rw'
+  const changed = target && tree.roles[single] !== target.role
+  const valid = albums.every((path) => display(d, path).trim()) && !(pending && !root.allowWrite)
   function nameField(path: string) {
     return (
       <input
         type="text"
         maxLength={60}
         placeholder="输入相册名称"
-        aria-label={effective === 'whole' ? '相册名称' : (path || root.name) + ' 的相册名称'}
+        aria-label={multi ? (path || root.name) + ' 的相册名称' : '相册名称'}
         value={display(d, path)}
         aria-invalid={!display(d, path).trim()}
         onChange={(e) => set({ ...d, labels: new Map(labels).set(path, e.target.value) })}
@@ -645,62 +482,60 @@ function Wizard({ target, close }: { target?: Edit; close: (message?: string) =>
     )
   }
   function apply() {
-    if (!valid || !scope.length || (access === 'rw' && !root.allowWrite)) return
-    const names = new Map(source.labels)
-    for (const path of result.albums.keys()) names.set(path, display(d, path).trim())
-    demo.bind(
-      root.id,
-      scope.map((relative) => demo.browse(root.id, relative).current),
-      access,
-      roles,
-    )
-    source.labels = names
-    close((editing ? '已更新' : '已添加') + '「' + root.name + '」')
+    if (!valid) return
+    try {
+      demo.configure(
+        root.id,
+        paths.map((path) => ({
+          path,
+          role: roles[path],
+          name: display(d, path),
+          access: roles[path] === 'inbox' ? 'rw' : access,
+        })),
+      )
+      close(
+        target
+          ? '已更新「' + titleFor(root, single) + '」'
+          : '已添加 ' + paths.length + ' 个文件夹 · 完整相册 ' + albums.length + ' · 待整理 ' + pending,
+      )
+    } catch (e) {
+      fail(e instanceof Error ? e.message : '请检查文件夹设置')
+    }
   }
   return (
     <section className="mountFlow">
-      {heading(editing ? '确认更改' : '确认添加', undefined, effective)}
+      {heading(changed ? '切换为' + choices[target.role].label : target ? '编辑设置' : '确认添加')}
       {summary}
-      {effective === 'whole' ? (
-        <label className="mountName">
-          相册名称
-          {nameField(rootPath)}
-          <small>默认使用文件夹名。改名只影响相册显示，磁盘路径和原件保持不变。</small>
-        </label>
-      ) : effective === 'mixed' ? (
+      {multi ? (
         <div className="mountReview">
-          <p className="mountHint">可以为每个相册单独命名，磁盘目录名保持不变。</p>
-          {[...result.albums].map(([path, ids]) => (
-            <div key={'album/' + path} className="reviewMapping">
+          <p className="mountHint">
+            完整相册 {albums.length} · 待整理 {pending}。名称只在图库内显示，磁盘目录名保持不变。
+          </p>
+          {paths.map((path) => (
+            <div key={path} className="reviewMapping">
               <span>
-                <Images size={15} />
+                {roles[path] === 'album' ? <Images size={15} /> : <Inbox size={15} />}
                 {demo.pathFor(root, path)}
               </span>
-              {nameField(path)}
-              <span>{ids.length} 项</span>
+              {roles[path] === 'album' ? nameField(path) : <small>待整理 · 读写</small>}
+              <span>{report.rows.get(path)!.direct.length} 项</span>
             </div>
           ))}
-          {result.inbox.length > 0 && (
-            <div>
-              <Inbox size={16} />
-              <span>待整理</span>
-              {result.inbox.length} 项
-            </div>
-          )}
         </div>
+      ) : albums.length ? (
+        <label className="mountName">
+          相册名称{nameField(single)}
+          <small>修改相册名不会更改磁盘上的文件夹名。</small>
+        </label>
       ) : (
-        <p className="mountHint">所选范围内的 {result.total} 项影像和之后新增的影像都会进入「待整理」。</p>
+        <p className="mountHint">本层现有和新增的影像都将进入待整理。</p>
       )}
-      {!conflict && !valid && (
-        <p className="mountWarning" role="alert">
-          请填写相册名称。
-        </p>
-      )}
+      {pending > 0 && <p className="mountHint">待整理文件夹保持读写，归档时需要移动原件。</p>}
       <div className="mountMode">
-        <strong>文件夹权限</strong>
+        <strong>{multi && albums.length ? '完整相册权限' : '文件夹权限'}</strong>
         <div role="group" aria-label="文件夹权限">
           <button
-            disabled={needsWrite}
+            disabled={!albums.length}
             aria-pressed={access === 'ro'}
             onClick={() => set({ ...d, access: 'ro' })}
           >
@@ -708,8 +543,8 @@ function Wizard({ target, close }: { target?: Edit; close: (message?: string) =>
             只读
           </button>
           <button
-            aria-pressed={access === 'rw'}
             disabled={!root.allowWrite}
+            aria-pressed={access === 'rw'}
             onClick={() => set({ ...d, access: 'rw' })}
           >
             <PencilLine size={15} />
@@ -717,31 +552,31 @@ function Wizard({ target, close }: { target?: Edit; close: (message?: string) =>
           </button>
         </div>
       </div>
-      <p className="mountHint">
-        {needsWrite
-          ? '待整理影像需要读写权限，归档时会移动原件。'
-          : access === 'rw'
-            ? '允许移动和删除原件，当前设置不会移动文件。'
-            : (root.allowWrite ? '' : '此来源仅允许读取。') +
-              '可按目录设为相册、浏览和收藏，不能移动或删除原件。'}
-      </p>
-      {conflict && (
-        <p className="mountWarning" role="alert">
-          {conflict}
+      {albums.length > 0 && (
+        <p className="mountHint">
+          {access === 'rw'
+            ? '允许在这些相册中移动和删除原件。'
+            : '只读相册可浏览和收藏，无法移动或删除原件。'}
         </p>
       )}
-      {changed > 0 && <p className="mountWarning">保存后将改变 {changed} 项影像的归属。原件保持原位。</p>}
-      {editing?.selection?.some((c) => !scope.some((p) => inside(c.relative, p))) && (
-        <p className="mountWarning">未选中的目录将从图库中移出，原件保留在磁盘上。</p>
+      {changed && (
+        <p className="mountWarning">
+          将改变本层 {report.total} 项影像的归属。原件保持原位，子文件夹不受影响。
+        </p>
+      )}
+      {(!valid || error) && (
+        <p className="mountWarning" role="alert">
+          {error || '请填写相册名称。'}
+        </p>
       )}
       <div className="mountNext">
         <button className="primary" disabled={!valid} onClick={apply}>
-          {access === 'rw' && root.mode !== 'rw'
-            ? editing
+          {target
+            ? access === 'rw' && blocked(tree, single)
               ? '启用读写并保存'
-              : '以读写方式添加'
-            : editing
-              ? '保存更改'
+              : '保存更改'
+            : pending > 0 && albums.length === 0
+              ? '以读写方式添加'
               : '确认添加'}
         </button>
       </div>

@@ -15,7 +15,7 @@ import {
   Smartphone,
 } from 'lucide-react'
 import { showcase, type Media } from './library'
-import { blocked, inside } from './demoTree'
+import { blocked } from './demoTree'
 import { simulation } from './operations'
 import './filing.css'
 
@@ -78,7 +78,7 @@ function demoLocations(spaces: Place[], albums: Place[]): State {
     albums,
     count: 0,
     spaces: spaces.flatMap((p) => {
-      const f = folders.find((f) => p.mount === f.mount && inside(p.relative!, f.relative))
+      const f = folders.find((f) => p.mount === f.mount && p.relative === f.relative)
       if (!f) return []
       const writable = f.writable && !blocked(demo.trees[+f.mount], p.relative!)
       return [{ ...p, writable, mode: writable ? ('rw' as const) : ('ro' as const), canEnable: f.writable }]
@@ -192,8 +192,9 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
       const tree = demo.trees[Number(place.mount)]
       if (d.mode === 'ro' && demo.hasPending(place.mount!, place.relative!))
         throw Error('这里还有待整理影像，需保留读写权限')
-      if (d.mode === 'ro') tree.locked.add(place.relative!)
-      else tree.locked.delete(place.relative!)
+      demo.configure(place.mount!, [
+        { path: place.relative!, role: tree.roles[place.relative!], access: d.mode === 'rw' ? 'rw' : 'ro' },
+      ])
     }
     if (d.action === 'space' || d.action === 'album') {
       const base = [...state.spaces, ...state.folders].find((p) => p.id === d.base)
@@ -204,6 +205,7 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
       const path = [base.relative, name].filter(Boolean).join('/')
       if (Object.hasOwn(tree.roles, path)) throw Error('已有同名目录，可直接修改它的相册归属')
       tree.roles[path] = d.action === 'space' ? 'inbox' : 'album'
+      demo.configure(base.mount!, [{ path, role: tree.roles[path], access: 'rw', name }])
       const key = base.mount + '/' + path
       if (d.action === 'space')
         set({

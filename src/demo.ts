@@ -5,13 +5,11 @@ import {
   exampleTrees,
   inside,
   leafName,
-  folderKind,
-  mixedOverflow,
+  directories,
+  overflow,
   parentPath,
   plan,
-  requiresWrite,
-  lockedPending,
-  type Roles,
+  type Assignment,
 } from './demoTree.ts'
 import { measured } from './demo-results.ts'
 import type { Insights } from './PluginDetails'
@@ -102,6 +100,12 @@ export function createDemo(samples: Media[], clock = Date.now) {
   trees[1].labels.set('', '多洛米蒂之夏')
   // A previously linked directory can recover its album when re-imported.
   trees[4].labels.set('海边', '周末看海')
+  for (const root of folders) {
+    if (!root.mode) continue
+    const tree = trees[+root.id]
+    root.selection = directories(tree).map((path) => choice(root.id, path))
+    if (root.mode === 'ro') tree.locked = new Set(root.selection.map((c) => c.relative))
+  }
   const mounts = new Map(
     trees.flatMap((tree, index) => Object.keys(tree.files).map((id) => [id, String(index)] as const)),
   )
@@ -165,11 +169,12 @@ export function createDemo(samples: Media[], clock = Date.now) {
     const tree = trees[Number(mount)]
     return plan(tree.roles, folderFiles(mount), root.selection?.map((c) => c.relative) ?? [])
   }
+  function available(mount: string) {
+    const active = new Set(folders[+mount].selection?.map((c) => c.relative))
+    return directories(trees[+mount]).filter((path) => !active.has(path))
+  }
   function hasPending(mount: string, path: string) {
-    const root = folders[+mount]
-    const tree = trees[+mount]
-    return !!plan(tree.roles, tree.files, root.selection?.map((c) => c.relative) ?? []).rows.get(path)
-      ?.pending
+    return trees[+mount].roles[path] === 'inbox'
   }
   function layout() {
     const groups: Record<string, string> = {}
@@ -193,7 +198,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
           mount: root.id,
           writable: enabled,
           mode: enabled ? ('rw' as const) : ('ro' as const),
-          canEnable: root.mode === 'rw' && ![...tree.locked].some((p) => p !== path && inside(path, p)),
+          canEnable: root.allowWrite,
         })
       }
     }
@@ -208,7 +213,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
   function items() {
     return media.flatMap((m) => {
       const root = folders[Number(mountOf(m.id))]
-      if (hidden.has(m.id) || !root.mode || !root.selection?.some((c) => inScope(m, root.id, c.relative)))
+      if (hidden.has(m.id) || !root.mode || !root.selection?.some((c) => directory(m) === c.relative))
         return []
       return [
         {
@@ -318,25 +323,44 @@ export function createDemo(samples: Media[], clock = Date.now) {
   }
   let previous = new Set(items().map((m) => m.id))
   let stats = { added: 2, updated: 0, removed: 0 }
-  function bind(id: string, selection: Choice[], access: 'ro' | 'rw', draft?: Roles) {
-    const root = folders.find((f) => f.id === id)!
-    if (access === 'rw' && !root.allowWrite) throw Error('此来源仅可读取')
+  function configure(id: string, changes: Assignment[], remove: string[] = []) {
+    const root = folders[+id]
     const tree = trees[+id]
-    const view = plan(
-      draft ?? tree.roles,
-      tree.files,
-      selection.map((s) => s.relative),
-    )
-    const overflow = mixedOverflow(view)
-    if (overflow && folderKind(view) === 'mixed') throw Error(overflow)
-    if (access === 'ro' && requiresWrite(view)) throw Error('待整理影像需要读写权限')
-    if (lockedPending(tree, view)) throw Error('待整理影像位于只读子目录，请先解除只读保护')
-    // Apply only the final preview. Cancelled and out-of-scope edits must not leak.
-    if (draft) for (const row of view.rows.values()) tree.roles[row.path] = row.role
-    root.selection = selection
-    root.mode = selection.length ? access : null
+    const paths = changes.map((c) => c.path)
+    const error = overflow(paths)
+    if (error) throw Error(error)
+    if (new Set(paths).size !== paths.length) throw Error('文件夹重复')
+    const active = new Set(root.selection?.map((c) => c.relative))
+    for (const path of remove) active.delete(path)
+    // Validate the complete batch before changing names, access, membership or indexes.
+    for (const c of changes) {
+      if (!Object.hasOwn(tree.roles, c.path)) throw Error('找不到该文件夹')
+      if (c.access === 'rw' && !root.allowWrite) throw Error('此来源仅可读取')
+      if (c.role === 'inbox' && c.access !== 'rw') throw Error('待整理文件夹需要读写权限')
+      if (c.role === 'album' && c.name !== undefined && (!c.name.trim() || c.name.trim().length > 60))
+        throw Error('请填写相册名称')
+    }
+    for (const c of changes) {
+      active.add(c.path)
+      tree.roles[c.path] = c.role
+      if (c.role === 'album' && c.name !== undefined) tree.labels.set(c.path, c.name.trim())
+      if (c.access === 'ro') tree.locked.add(c.path)
+      else tree.locked.delete(c.path)
+    }
+    root.selection = [...active].map((p) => choice(id, p))
+    root.mode = !active.size ? null : root.selection.some((c) => !blocked(tree, c.relative)) ? 'rw' : 'ro'
     root.revision = String(Number(root.revision) + 1)
     scan()
+  }
+  // The shared picker passes source scopes. Expand them just once on import.
+  function bind(id: string, selection: Choice[], access: 'ro' | 'rw') {
+    const tree = trees[+id]
+    const paths = directories(tree).filter((path) => selection.some((c) => inside(path, c.relative)))
+    configure(
+      id,
+      paths.map((path) => ({ path, role: tree.roles[path], access })),
+      folders[+id].selection?.map((c) => c.relative),
+    )
   }
   function trash(id: string, remove: boolean) {
     if (remove) hidden.add(id)
@@ -823,6 +847,8 @@ export function createDemo(samples: Media[], clock = Date.now) {
     mountOf,
     trees,
     folderPlan,
+    available,
+    configure,
     pathFor,
     platform,
     hasPending,
