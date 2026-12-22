@@ -43,8 +43,6 @@ type Account = {
 const sceneImage = (id: string, sec: number) => './thumbs/' + id + '-' + sec + '.webp'
 const MiB = 1024 ** 2
 const choice = (mount: string, relative = '') => ({ relative, token: mount + '-' + relative })
-const mountOf = (id: string) =>
-  id === 's7-copy' ? '3' : id.includes('-') ? '2' : Number(id.slice(1)) < 9 ? '0' : '1'
 export function createDemo(samples: Media[], clock = Date.now) {
   const start = clock()
   let last = start,
@@ -70,6 +68,20 @@ export function createDemo(samples: Media[], clock = Date.now) {
     containerPath: '/photos/camera',
     selection: [],
   })
+  folders.push({
+    id: '4',
+    name: '周末旅行',
+    containerPath: '/photos/weekend',
+    mode: null,
+    allowWrite: true,
+    revision: '0',
+    selection: [],
+  })
+  const trees = exampleTrees()
+  const mounts = new Map(
+    trees.flatMap((tree, index) => Object.keys(tree.files).map((id) => [id, String(index)] as const)),
+  )
+  const mountOf = (id: string) => mounts.get(id)!
   const media = samples.map((m) => ({ ...m, date: mountOf(m.id) === '1' ? '2025-09-08' : m.date }))
   const pairs = [
     { kind: 'exact', ids: ['s7', 's7-copy'] },
@@ -92,9 +104,15 @@ export function createDemo(samples: Media[], clock = Date.now) {
       date: '2025-03-10',
     })
   }
+  // Only reuse pictures from the reviewed public set for the optional new mount.
+  for (const id of Object.keys(trees[4].files)) {
+    const source = media.find((m) => m.id === id.split('-')[0])!
+    media.push({ ...source, id })
+  }
   // Keep the showcase search in sync with the inspector. OCR and visual
   // labels sample at different times within the same four-second scene.
-  const captureFor = (id: string) => measured[id === 's7-copy' ? 's7' : id]
+  const captureFor = (id: string) =>
+    measured[id.endsWith('-weekend') || id === 's7-copy' ? id.split('-')[0] : id]
   for (const m of media) {
     const capture = captureFor(m.id)
     if (!m.video) {
@@ -114,13 +132,14 @@ export function createDemo(samples: Media[], clock = Date.now) {
     }
   }
   const hidden = new Set<string>()
-  const trees = exampleTrees()
   const directory = (m: Media) => trees[Number(mountOf(m.id))].files[m.id]
+  function folderFiles(mount: string) {
+    return Object.fromEntries(Object.entries(trees[Number(mount)].files).filter(([id]) => !hidden.has(id)))
+  }
   function folderPlan(mount: string) {
     const root = folders[Number(mount)]
     const tree = trees[Number(mount)]
-    const files = Object.fromEntries(Object.entries(tree.files).filter(([id]) => !hidden.has(id)))
-    return plan(tree.roles, files, root.selection?.map((c) => c.relative) ?? [])
+    return plan(tree.roles, folderFiles(mount), root.selection?.map((c) => c.relative) ?? [])
   }
   function layout() {
     const groups: Record<string, string> = {}
@@ -137,7 +156,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
         const enabled = root.mode === 'rw' && !blocked(tree, path)
         albums.push({
           id,
-          name: leafName(path) || root.name,
+          name: tree.labels.get(path) || leafName(path) || root.name,
           relative: path,
           source: root.name,
           mount: root.id,
@@ -270,6 +289,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
   let stats = { added: 2, updated: 0, removed: 0 }
   function bind(id: string, selection: Choice[], access: 'ro' | 'rw') {
     const root = folders.find((f) => f.id === id)!
+    if (access === 'rw' && !root.allowWrite) throw Error('此来源仅可读取')
     root.selection = selection
     root.mode = selection.length ? access : null
     root.revision = String(Number(root.revision) + 1)
@@ -756,6 +776,8 @@ export function createDemo(samples: Media[], clock = Date.now) {
     mountOf,
     trees,
     folderPlan,
+    folderFiles,
+    poster: (id: string) => media.find((m) => m.id === id)?.poster,
     layout,
     indexed: (plugin: Plugin, id: string) =>
       queues[plugin].installed && queues[plugin].jobs.get(id)?.state === 'complete',

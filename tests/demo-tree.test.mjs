@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { arrange, exampleTrees, plan } from '../src/demoTree.ts'
+import { arrange, exampleTrees, folderKind, plan } from '../src/demoTree.ts'
 import { createDemo } from '../src/demo.ts'
 import { samples } from '../src/library.ts'
 
@@ -72,7 +72,7 @@ test('read-only album assignments preserve paths and permissions, including nest
   assert.equal(demo.layout().groups.s0, undefined)
   demo.trash('s0', false)
   assert.equal(demo.layout().groups.s0, '0/')
-  assert.equal(createDemo(samples).layout().pending.length, 4)
+  assert.equal(createDemo(samples).folderPlan('0').inbox.length, 4)
 })
 
 test('bulk changes in a focused subtree leave its ancestors and all siblings alone', () => {
@@ -85,4 +85,59 @@ test('bulk changes in a focused subtree leave its ancestors and all siblings alo
   assert.equal(report.rows.get('手机备份').pending, 4)
   assert.equal(next['手机备份'], roles['手机备份'])
   check(report, Object.keys(files))
+})
+
+test('folder list describes the mapping, not present-day occupancy or write access', () => {
+  const demo = createDemo(samples)
+  const kind = (id) => folderKind(demo.folderPlan(id))
+  assert.deepEqual(['0', '1', '2'].map(kind), ['mixed', 'whole', 'inbox'])
+  assert.equal(demo.layout().pending.length, 8)
+  const tree = demo.trees[1]
+  tree.roles['空目录'] = 'inbox'
+  assert.equal(kind('1'), 'mixed')
+  assert.equal(demo.folderPlan('1').inbox.length, 0)
+  tree.roles['空目录'] = 'inherit'
+  demo.bind('1', demo.folders[1].selection, 'rw')
+  assert.equal(kind('1'), 'whole')
+  demo.bind('1', demo.browse('1', '').entries, 'ro')
+  assert.equal(kind('1'), 'inbox')
+})
+
+test('sample album names are independent from paths and read-only media stay protected', () => {
+  const demo = createDemo(samples)
+  const card = demo.folders.find((f) => f.id === '3')
+  assert.throws(() => demo.bind('3', [demo.browse('3', '').current], 'rw'), /仅可读取/)
+  assert.equal(card.mode, null)
+  demo.bind('3', [demo.browse('3', '').current], 'ro')
+  const before = demo.items()
+  const tree = demo.trees[3]
+  tree.roles = arrange(tree.roles, demo.folderPlan('3'), [''], 'whole')
+  tree.labels.set('', '沿海旅行')
+  const album = demo.layout().albums.find((a) => a.mount === '3')
+  assert.equal(album.name, '沿海旅行')
+  assert.equal(album.writable, false)
+  assert.equal(demo.layout().groups['s7-copy'], album.id)
+  assert.deepEqual(demo.items(), before)
+  assert.equal(card.name, '相机存储卡')
+  assert.equal(card.containerPath, '/photos/camera')
+})
+
+test('mixed wizard preview leaves unmounted files private until confirmation', () => {
+  const demo = createDemo(samples)
+  const files = demo.folderFiles('4')
+  const roles = { ...demo.trees[4].roles, 海边: 'album', '海边/花园': 'inbox' }
+  const preview = plan(roles, files)
+  assert.equal(preview.albums.get('海边').length, 2)
+  assert.equal(preview.inbox.length, 5)
+  assert.equal(demo.folderPlan('4').total, 0)
+  assert.equal(demo.items().length, 22)
+  demo.trees[4].roles = roles
+  demo.bind('4', [demo.browse('4', '').current], 'rw')
+  check(demo.folderPlan('4'), Object.keys(files))
+  assert.equal(demo.items().length, 29)
+  for (const id of Object.keys(files)) {
+    assert.ok(demo.run('media/insights', { id }).text)
+    assert.ok(samples.some((item) => item.poster === demo.poster(id)))
+  }
+  assert.equal(demo.layout().pending.length, 13)
 })

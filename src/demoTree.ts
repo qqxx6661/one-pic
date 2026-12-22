@@ -5,6 +5,7 @@ export type Roles = Record<string, Role>
 export type Tree = {
   roles: Roles
   files: Record<string, string>
+  labels: Map<string, string>
   locked: Set<string>
 }
 export const inside = (path: string, base: string) => !base || path === base || path.startsWith(base + '/')
@@ -13,6 +14,7 @@ export const leafName = (path: string) => path.split('/').at(-1)!
 const make = (rows: [string, Role, string[]][]): Tree => ({
   roles: Object.fromEntries(rows.map(([path, role]) => [path, role])),
   files: Object.fromEntries(rows.flatMap(([path, , ids]) => ids.map((id) => [id, path]))),
+  labels: new Map(),
   locked: new Set(),
 })
 export function exampleTrees(): Tree[] {
@@ -38,13 +40,20 @@ export function exampleTrees(): Tree[] {
       ['营地', 'inherit', ['s15', 's17']],
     ]),
     make([
-      ['', 'album', []],
+      ['', 'inbox', []],
       ['小图', 'inherit', ['s0-small', 's1-small']],
       ['原片副本', 'inherit', ['s6-copy', 's10-copy']],
     ]),
     make([
       ['', 'inherit', []],
       ['旅行照片', 'inherit', ['s7-copy']],
+    ]),
+    make([
+      ['', 'inherit', []],
+      ['海边', 'inherit', ['s0-weekend', 's4-weekend']],
+      ['海边/花园', 'inherit', ['s3-weekend']],
+      ['山里', 'inherit', ['s9-weekend', 's14-weekend']],
+      ['随手拍', 'inherit', ['s1-weekend', 's6-weekend']],
     ]),
   ]
 }
@@ -117,4 +126,19 @@ export function arrange(roles: Roles, report: ReturnType<typeof plan>, bases: st
         : 'inherit'
   }
   return next
+}
+
+export type FolderKind = 'inbox' | 'whole' | 'mixed'
+
+// Describe the mapping itself, even if a directory happens to be empty today.
+export function folderKind(view: ReturnType<typeof plan>): FolderKind {
+  if (!view.albums.size) return 'inbox'
+  if (
+    view.roots.length === 1 &&
+    view.albums.size === 1 &&
+    view.albums.has(view.roots[0]) &&
+    [...view.rows.values()].every((row) => row.album === view.roots[0])
+  )
+    return 'whole'
+  return 'mixed'
 }

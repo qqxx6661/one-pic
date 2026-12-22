@@ -298,6 +298,7 @@ function App({
   device?: ReturnType<typeof useMacFolders>
 }) {
   const reader = user?.role === 'reader'
+  const [folderVisit, resetFolders] = useState(0)
   const [page, setPage] = useState<Page>(() =>
     device && !device.sources.some((s) => s.items.length) ? '图库文件夹' : demoPage(),
   )
@@ -738,6 +739,7 @@ function App({
     setTaskFilter('全部')
   }
   function go(next: Page, discover = false, folderTree = false) {
+    if (showcase && next === '图库文件夹') resetFolders((v) => v + 1)
     setDrawer(false)
     setJumped(undefined)
     if (disk && (next === '相册' || next === '收藏')) shared.sync()
@@ -1583,6 +1585,7 @@ function App({
         {page === '图库文件夹' && managed && !reader && (
           <>
             <FolderPicker
+              key={folderVisit}
               onTreeSave={filing.rulesChanged}
               store={store}
               done={async (text) => {
