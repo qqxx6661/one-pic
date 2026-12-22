@@ -1,4 +1,4 @@
-import { operation } from './operations'
+import { operation, simulation } from './operations'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUpToLine, ChevronDown, CircleAlert, CircleCheck, ListOrdered, RefreshCw } from 'lucide-react'
 import { queueRows, type Plugin } from './queueSummary'
@@ -30,6 +30,7 @@ export function SyncStatus({
   photos,
   videos,
   scan,
+  folders,
   ocr,
   ai,
 }: {
@@ -40,6 +41,7 @@ export function SyncStatus({
   photos: number
   videos: number
   scan: () => void
+  folders: () => void
 }) {
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -85,6 +87,7 @@ export function SyncStatus({
   const failed = !scanning && state?.failed
   const label = scanning ? '扫描中' : failed ? '同步异常' : state?.at ? '已同步' : '待同步'
   const totals = photos.toLocaleString() + ' 张照片 · ' + videos.toLocaleString() + ' 个视频'
+  const notices = open ? (simulation?.notices() ?? []) : []
   const rows = open ? queueRows(ocr, ai, photos, videos) : []
   const Icon = scanning || (!state?.at && !failed) ? RefreshCw : failed ? CircleAlert : CircleCheck
   return (
@@ -117,6 +120,17 @@ export function SyncStatus({
             )
           )}
           <p>{state?.next ? '下次检查 ' + stamp(state.next) : '未安排下次检查'}</p>
+          {notices.length > 0 && (
+            <button
+              className="textBtn"
+              onClick={() => {
+                toggle(false)
+                folders()
+              }}
+            >
+              查看新发现的文件夹 · {notices.length}
+            </button>
+          )}
           {rows.length > 0 && (
             <div className="syncQueues">
               {rows.map(({ title, plugin, total, complete, pending, failed }) => (

@@ -103,3 +103,27 @@ export function plan(roles: Roles, files: Record<string, string>, paths: string[
   }
   return { rows, albums, inbox, total }
 }
+
+// A scan compares the observed paths with the previous directory snapshot,
+// never with the number of photos. An excluded path stays excluded even if
+// the directory is recreated. An explicitly managed child has its own scope.
+export function discover(
+  observed: string[],
+  active: Set<string>,
+  known: Set<string>,
+  excluded: Set<string>,
+  writable: (path: string) => boolean,
+) {
+  const added: string[] = [],
+    prompt: string[] = []
+  for (const path of observed) {
+    if (active.has(path) || known.has(path)) continue
+    let current = path
+    while (current && !active.has(current) && !excluded.has(current)) current = parentPath(current)
+    if (excluded.has(current)) continue
+    if (writable(path)) added.push(path)
+    else prompt.push(path)
+  }
+  const warning = overflow([...added, ...prompt])
+  return warning ? { added: [], prompt: [], warning } : { added, prompt, warning }
+}

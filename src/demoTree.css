@@ -802,3 +802,107 @@
     margin-top: 0;
   }
 }
+
+.scanIntro,
+.folderNotices {
+  margin: 0 0 27px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+.scanIntro,
+.scanIntro button,
+.folderNotice,
+.noticeActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.scanIntro {
+  justify-content: space-between;
+  line-height: 1.5;
+}
+.scanIntro button {
+  flex: none;
+  gap: 6px;
+  color: var(--accent);
+  min-height: 38px;
+}
+.folderNotices {
+  border-top: 1px solid var(--line);
+}
+.folderNotice {
+  padding: 14px 4px;
+  gap: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.folderNotice > svg,
+.folderNotice span {
+  color: var(--positive);
+}
+.folderNotice[data-locked='true'] > svg,
+.folderNotice[data-locked='true'] span {
+  color: var(--warn);
+}
+.folderNotice strong {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 550;
+  margin-right: 14px;
+}
+.folderNotice small {
+  display: block;
+  color: var(--muted);
+  margin-top: 5px;
+  font-size: 12px;
+}
+.noticeActions {
+  flex: none;
+  margin-left: auto;
+  gap: 14px;
+}
+.folderNotice > div:first-of-type {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mountActions .textBtn,
+.noticeActions .textBtn {
+  margin-top: 0;
+}
+.noticeActions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  min-width: 36px;
+  font-size: 13px;
+}
+.mountInfo .mountHint {
+  font-size: 13px;
+  color: var(--muted);
+}
+@media (max-width: 700px) {
+  .folderNotice {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 3px 10px;
+    padding: 12px 0 4px;
+  }
+  .folderNotice > svg {
+    margin-top: 3px;
+  }
+  .folderNotice > div:first-of-type {
+    width: calc(100% - 28px);
+  }
+  .folderNotice span {
+    display: block;
+    margin-top: 4px;
+  }
+  .noticeActions {
+    margin-left: 27px;
+    gap: 23px;
+  }
+  .folderNotices,
+  .scanIntro {
+    margin-bottom: 14px;
+  }
+}

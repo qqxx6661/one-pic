@@ -6,6 +6,7 @@ import {
   inside,
   leafName,
   directories,
+  discover,
   overflow,
   parentPath,
   plan,
@@ -106,6 +107,19 @@ export function createDemo(samples: Media[], clock = Date.now) {
     root.selection = directories(tree).map((path) => choice(root.id, path))
     if (root.mode === 'ro') tree.locked = new Set(root.selection.map((c) => c.relative))
   }
+  // The synthetic filesystem and the user's choices are separate. A manual
+  // removal must outlive both a scan and a change to the on-disk listing.
+  const watches = trees.map((tree) => ({
+    known: new Set(directories(tree)),
+    excluded: new Set<string>(),
+    readOnly: new Set<string>(),
+    prompts: new Set<string>(),
+    arrivals: new Set<string>(),
+    warning: '',
+  }))
+  function canWrite(id: string, path: string) {
+    return folders[+id].allowWrite && ![...watches[+id].readOnly].some((base) => inside(path, base))
+  }
   const mounts = new Map(
     trees.flatMap((tree, index) => Object.keys(tree.files).map((id) => [id, String(index)] as const)),
   )
@@ -140,7 +154,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
   // Keep the showcase search in sync with the inspector. OCR and visual
   // labels sample at different times within the same four-second scene.
   const captureFor = (id: string) =>
-    measured[id.endsWith('-weekend') || id === 's7-copy' ? id.split('-')[0] : id]
+    measured[id.endsWith('-weekend') || id.endsWith('-scan') || id === 's7-copy' ? id.split('-')[0] : id]
   for (const m of media) {
     const capture = captureFor(m.id)
     if (!m.video) {
@@ -171,10 +185,14 @@ export function createDemo(samples: Media[], clock = Date.now) {
   }
   function available(mount: string) {
     const active = new Set(folders[+mount].selection?.map((c) => c.relative))
-    return directories(trees[+mount]).filter((path) => !active.has(path))
+    return directories(trees[+mount]).filter(
+      (path) => !active.has(path) && !watches[+mount].prompts.has(path),
+    )
   }
   function hasPending(mount: string, path: string) {
-    return trees[+mount].roles[path] === 'inbox'
+    return (
+      trees[+mount].roles[path] === 'inbox' && !!folders[+mount].selection?.some((c) => c.relative === path)
+    )
   }
   function layout() {
     const groups: Record<string, string> = {}
@@ -198,7 +216,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
           mount: root.id,
           writable: enabled,
           mode: enabled ? ('rw' as const) : ('ro' as const),
-          canEnable: root.allowWrite,
+          canEnable: canWrite(root.id, path),
         })
       }
     }
@@ -301,7 +319,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
   video.jobs.set('s16', { state: 'queued' })
   queues['onepic.vision'].jobs.delete('s6-copy')
 
-  function scan() {
+  function refreshMedia() {
     const active = items()
     for (const p of policy.order) {
       const q = queues[p]
@@ -323,9 +341,10 @@ export function createDemo(samples: Media[], clock = Date.now) {
   }
   let previous = new Set(items().map((m) => m.id))
   let stats = { added: 2, updated: 0, removed: 0 }
-  function configure(id: string, changes: Assignment[], remove: string[] = []) {
+  function applyFolders(id: string, changes: Assignment[], remove: string[] = []) {
     const root = folders[+id]
     const tree = trees[+id]
+    const watch = watches[+id]
     const paths = changes.map((c) => c.path)
     const error = overflow(paths)
     if (error) throw Error(error)
@@ -335,12 +354,22 @@ export function createDemo(samples: Media[], clock = Date.now) {
     // Validate the complete batch before changing names, access, membership or indexes.
     for (const c of changes) {
       if (!Object.hasOwn(tree.roles, c.path)) throw Error('找不到该文件夹')
-      if (c.access === 'rw' && !root.allowWrite) throw Error('此来源仅可读取')
+      if (c.access === 'rw' && (!canWrite(id, c.path) || watch.prompts.has(c.path)))
+        throw Error('此来源仅可读取')
       if (c.role === 'inbox' && c.access !== 'rw') throw Error('待整理文件夹需要读写权限')
       if (c.role === 'album' && c.name !== undefined && (!c.name.trim() || c.name.trim().length > 60))
         throw Error('请填写相册名称')
     }
+    for (const path of remove) {
+      watch.excluded.add(path)
+      watch.prompts.delete(path)
+      watch.arrivals.delete(path)
+    }
     for (const c of changes) {
+      watch.known.add(c.path)
+      watch.excluded.delete(c.path)
+      watch.prompts.delete(c.path)
+      watch.arrivals.delete(c.path)
       active.add(c.path)
       tree.roles[c.path] = c.role
       if (c.role === 'album' && c.name !== undefined) tree.labels.set(c.path, c.name.trim())
@@ -350,7 +379,80 @@ export function createDemo(samples: Media[], clock = Date.now) {
     root.selection = [...active].map((p) => choice(id, p))
     root.mode = !active.size ? null : root.selection.some((c) => !blocked(tree, c.relative)) ? 'rw' : 'ro'
     root.revision = String(Number(root.revision) + 1)
-    scan()
+    if (!root.mode) watch.prompts.clear()
+  }
+  function configure(id: string, changes: Assignment[], remove: string[] = []) {
+    applyFolders(id, changes, remove)
+    refreshMedia()
+  }
+
+  // Introduce two folders once, without mounting new sources or accessing
+  // the browser's files. Only use stills and captions from the reviewed set.
+  let examplesPending = true
+  function stageExamples() {
+    if (!examplesPending) return
+    examplesPending = false
+    for (const [id, path, source, readonly] of [
+      ['0', '手机备份/周末随拍', 's7', false],
+      ['1', '意大利/雪山旧照', 's10', true],
+    ] as const) {
+      const tree = trees[+id]
+      if (!folders[+id].mode || Object.hasOwn(tree.roles, path)) continue
+      const original = media.find((m) => m.id === source)!
+      const copy = source + '-scan'
+      tree.roles[path] = 'inbox'
+      tree.files[copy] = path
+      if (readonly) watches[+id].readOnly.add(path)
+      mounts.set(copy, id)
+      media.push({ ...original, id: copy, title: leafName(path) + ' · ' + original.title })
+    }
+  }
+  function notices() {
+    return folders.flatMap((root) => {
+      const watch = watches[+root.id]
+      if (!watch.arrivals.size && !watch.prompts.size) return []
+      const data = folderPlan(root.id)
+      const prompts = [...watch.prompts].map((path) => ({ root, path, readonly: true, count: 0 }))
+      const added = [...watch.arrivals]
+        .filter((path) => data.rows.get(path)?.role === 'inbox')
+        .map((path) => ({ root, path, readonly: false, count: data.rows.get(path)!.direct.length }))
+      return [...prompts, ...added]
+    })
+  }
+  function scan() {
+    let addedFolders = 0,
+      readOnlyFolders = 0
+    for (const root of folders) {
+      if (!root.mode) continue
+      const watch = watches[+root.id],
+        tree = trees[+root.id]
+      const observed = directories(tree)
+      const active = new Set(root.selection?.map((c) => c.relative))
+      const result = discover(observed, active, watch.known, watch.excluded, (path) => {
+        if (root.mode !== 'rw' || blocked(tree, path) || !canWrite(root.id, path)) return false
+        let parent = parentPath(path)
+        while (parent && !active.has(parent)) parent = parentPath(parent)
+        return !active.has(parent) || !blocked(tree, parent)
+      })
+      watch.warning = result.warning
+      if (result.warning) continue
+      if (result.added.length)
+        applyFolders(
+          root.id,
+          result.added.map((path) => ({ path, role: 'inbox', access: 'rw' })),
+        )
+      watch.known = new Set(observed)
+      for (const path of watch.prompts) if (!watch.known.has(path)) watch.prompts.delete(path)
+      for (const path of result.prompt) watch.prompts.add(path)
+      for (const path of result.added) watch.arrivals.add(path)
+      addedFolders += result.added.length
+      readOnlyFolders += result.prompt.length
+    }
+    return { ...refreshMedia(), addedFolders, readOnlyFolders }
+  }
+  function rescan() {
+    stageExamples()
+    return scan()
   }
   // The shared picker passes source scopes. Expand them just once on import.
   function bind(id: string, selection: Choice[], access: 'ro' | 'rw') {
@@ -365,7 +467,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
   function trash(id: string, remove: boolean) {
     if (remove) hidden.add(id)
     else hidden.delete(id)
-    scan()
+    refreshMedia()
   }
 
   const interval = () => ({ eco: 17000, auto: 10000, full: 3000 })[mode]
@@ -843,6 +945,12 @@ export function createDemo(samples: Media[], clock = Date.now) {
     bind,
     trash,
     scan,
+    rescan,
+    notices,
+    scanWarnings: () => watches.flatMap((w, i) => (w.warning ? [folders[i].name + ' · ' + w.warning] : [])),
+    dismiss: (id: string, path: string) => watches[+id].arrivals.delete(path),
+    examplesPending: () => examplesPending,
+    canWrite,
     users,
     mountOf,
     trees,

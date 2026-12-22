@@ -10,6 +10,7 @@ import {
   LockKeyhole,
   PencilLine,
   Plus,
+  RefreshCw,
   SlidersHorizontal,
   X,
 } from 'lucide-react'
@@ -32,8 +33,9 @@ const choices = {
   album: { label: '完整相册', icon: Images, note: '每个文件夹各自成为一个相册，名称可以修改。' },
   inbox: { label: '待整理', icon: Inbox, note: '影像先进入待整理，之后再归档。需要读写权限。' },
 }
-type Props = { children: ReactNode; saved: () => void }
-type Edit = { root: FolderInfo; path: string; role: Role; remove?: boolean }
+export type DemoActions = { scanning: boolean; scan: () => void; organize: (source: string) => void }
+type Props = { children: ReactNode; saved: () => void; actions: DemoActions }
+type Edit = { root: FolderInfo; path: string; role: Role; remove?: boolean; associate?: boolean }
 type Draft = {
   root: FolderInfo
   paths: string[]
@@ -49,7 +51,9 @@ function draftFor(root: FolderInfo, paths: string[], role: Role, editing = false
   return {
     root,
     paths,
-    roles: Object.fromEntries(paths.map((path) => [path, role])),
+    roles: Object.fromEntries(
+      paths.map((path) => [path, simulation!.canWrite(root.id, path) ? role : 'album']),
+    ),
     access,
     labels: new Map(tree.labels),
   }
@@ -74,12 +78,14 @@ function FolderRow({
   row,
   expanded,
   toggle,
+  organize,
   edit,
 }: {
   folder: FolderInfo
   row: Directory
   expanded: boolean
   toggle: () => void
+  organize: () => void
   edit: (target: Edit) => void
 }) {
   const info = useId()
@@ -91,6 +97,7 @@ function FolderRow({
   const name = tree.labels.get(path) || title
   const writable = f.mode === 'rw' && !blocked(tree, path)
   const absolute = demo.pathFor(f, path)
+  const canWrite = demo.canWrite(f.id, path)
   const other = role === 'album' ? 'inbox' : 'album'
   const videos = expanded ? demo.items().filter((m) => m.video && row.direct.includes(m.id)).length : 0
   const stamp = new Date(demo.lastScan()).toLocaleString('zh-CN', {
@@ -152,10 +159,18 @@ function FolderRow({
               </div>
             </dl>
 
+            {role === 'inbox' && !row.direct.length && (
+              <p className="mountHint">已保留空文件夹。再次扫描发现新影像后会自动加入待整理。</p>
+            )}
             <div className="mountActions">
+              {role === 'inbox' && row.direct.length > 0 && (
+                <button className="textBtn" onClick={organize}>
+                  去整理
+                </button>
+              )}
               <button
                 className="mountChange"
-                disabled={other === 'inbox' && !f.allowWrite}
+                disabled={other === 'inbox' && !canWrite}
                 onClick={() => edit({ root: f, path, role: other })}
               >
                 <ArrowLeftRight size={15} />
@@ -168,7 +183,7 @@ function FolderRow({
                 移出图库
               </button>
             </div>
-            {!f.allowWrite && <p className="mountHint">此来源仅可读取，无法切换为待整理。</p>}
+            {!canWrite && <p className="mountHint">此来源仅可读取，无法切换为待整理。</p>}
           </>
         )}
       </section>
@@ -176,7 +191,7 @@ function FolderRow({
   )
 }
 
-export function DemoFolders({ children, saved }: Props) {
+export function DemoFolders({ children, saved, actions }: Props) {
   const demo = simulation!
   const [query, search] = useState('')
   const active = demo.folders.flatMap((root) =>
@@ -190,6 +205,7 @@ export function DemoFolders({ children, saved }: Props) {
       row.role === 'album' ? demo.trees[+root.id].labels.get(row.path) : '',
     ].some((v) => v?.toLowerCase().includes(term)),
   )
+  const notices = demo.notices()
   const allMounted = demo.folders.every((f) => !demo.available(f.id).length)
   const [screen, setScreen] = useState<'list' | 'settings' | 'wizard'>(() =>
     location.hash === '#folder-tree' ? 'wizard' : 'list',
@@ -249,6 +265,84 @@ export function DemoFolders({ children, saved }: Props) {
           </button>
         </div>
       </div>
+      {demo.examplesPending() && (
+        <div className="scanIntro">
+          <span>演示 · 重新扫描可发现读写和只读文件夹各一个。</span>
+          <button disabled={actions.scanning} onClick={actions.scan}>
+            <RefreshCw size={15} />
+            {actions.scanning ? '扫描中…' : '重新扫描'}
+          </button>
+        </div>
+      )}
+      {demo.scanWarnings().map((warning) => (
+        <p key={warning} role="alert">
+          {warning}
+        </p>
+      ))}
+      {notices.length > 0 && (
+        <section className="folderNotices" aria-label="新发现的文件夹">
+          {notices.map(({ root, path, readonly, count }) => {
+            const id = root.id + '/' + path
+            const Icon = readonly ? LockKeyhole : Inbox
+            return (
+              <div className="folderNotice" key={id} data-locked={readonly}>
+                <Icon size={17} />
+                <div>
+                  <strong>{leafName(path) || root.name}</strong>
+                  <span>
+                    {readonly ? '只读 · 关联完整相册后才会加入图库' : '已加入待整理 · ' + count + ' 项'}
+                  </span>
+                  <small>{demo.pathFor(root, path)}</small>
+                </div>
+                <div className="noticeActions">
+                  {readonly ? (
+                    <>
+                      <button
+                        className="textBtn"
+                        onClick={() => open('wizard', { root, path, role: 'album', associate: true })}
+                      >
+                        关联完整相册
+                      </button>
+                      <button
+                        onClick={() => {
+                          demo.configure(root.id, [], [path])
+                          saved()
+                          notify('已忽略「' + titleFor(root, path) + '」，可通过「添加文件夹」重新加入')
+                        }}
+                      >
+                        忽略
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      {count > 0 && (
+                        <button
+                          className="textBtn"
+                          onClick={() => {
+                            demo.dismiss(root.id, path)
+                            actions.organize(id)
+                          }}
+                        >
+                          去整理
+                        </button>
+                      )}
+                      <button
+                        aria-label="关闭新文件夹提示"
+                        onClick={() => {
+                          demo.dismiss(root.id, path)
+                          notify('已保留「' + titleFor(root, path) + '」')
+                        }}
+                      >
+                        <X size={15} />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </section>
+      )}
       {status && (
         <div className="mountStatus" role="status">
           <Check size={16} />
@@ -277,6 +371,10 @@ export function DemoFolders({ children, saved }: Props) {
             key={id}
             folder={root}
             row={row}
+            organize={() => {
+              demo.dismiss(root.id, row.path)
+              actions.organize(id)
+            }}
             expanded={expanded === id}
             toggle={() => expand((old) => (old === id ? undefined : id))}
             edit={(target) => open('wizard', target)}
@@ -379,7 +477,10 @@ function Wizard({ target, close }: { target?: Edit; close: (message?: string) =>
         <div className="mountOptions">
           {sources.map(({ root, paths }) => {
             const warning =
-              overflow(paths) || (kind === 'inbox' && !root.allowWrite ? '仅可读取，无法加入待整理。' : '')
+              overflow(paths) ||
+              (kind === 'inbox' && paths.every((path) => !demo.canWrite(root.id, path))
+                ? '仅可读取，无法加入待整理。'
+                : '')
             const report = plan(demo.trees[+root.id].roles, demo.folderFiles(root.id), paths)
             return (
               <button
@@ -427,7 +528,10 @@ function Wizard({ target, close }: { target?: Edit; close: (message?: string) =>
   if (step === 'remove')
     return (
       <section className="mountFlow">
-        {heading('移出这个文件夹？', '仅移出本层影像，原件和其他文件夹保持不变。')}
+        {heading(
+          '移出这个文件夹？',
+          '移出后，重新扫描不会自动加回。原件与已添加的子文件夹保持不变，可通过「添加文件夹」恢复。',
+        )}
         {summary}
         <div className="mountNext">
           <button
@@ -465,8 +569,9 @@ function Wizard({ target, close }: { target?: Edit; close: (message?: string) =>
         </div>
       </section>
     )
-  const access = albums.length ? d.access : 'rw'
-  const changed = target && tree.roles[single] !== target.role
+  const canEditAccess = !target?.associate && albums.some((path) => demo.canWrite(root.id, path))
+  const access = albums.length ? (canEditAccess ? d.access : 'ro') : 'rw'
+  const changed = target && !target.associate && tree.roles[single] !== target.role
   const valid = albums.every((path) => display(d, path).trim()) && !(pending && !root.allowWrite)
   function nameField(path: string) {
     return (
@@ -490,13 +595,15 @@ function Wizard({ target, close }: { target?: Edit; close: (message?: string) =>
           path,
           role: roles[path],
           name: display(d, path),
-          access: roles[path] === 'inbox' ? 'rw' : access,
+          access: !demo.canWrite(root.id, path) ? 'ro' : roles[path] === 'inbox' ? 'rw' : access,
         })),
       )
       close(
-        target
-          ? '已更新「' + titleFor(root, single) + '」'
-          : '已添加 ' + paths.length + ' 个文件夹 · 完整相册 ' + albums.length + ' · 待整理 ' + pending,
+        target?.associate
+          ? '已关联完整相册「' + display(d, single).trim() + '」'
+          : target
+            ? '已更新「' + titleFor(root, single) + '」'
+            : '已添加 ' + paths.length + ' 个文件夹 · 完整相册 ' + albums.length + ' · 待整理 ' + pending,
       )
     } catch (e) {
       fail(e instanceof Error ? e.message : '请检查文件夹设置')
@@ -504,7 +611,15 @@ function Wizard({ target, close }: { target?: Edit; close: (message?: string) =>
   }
   return (
     <section className="mountFlow">
-      {heading(changed ? '切换为' + choices[target.role].label : target ? '编辑设置' : '确认添加')}
+      {heading(
+        target?.associate
+          ? '关联完整相册'
+          : changed
+            ? '切换为' + choices[target.role].label
+            : target
+              ? '编辑设置'
+              : '确认添加',
+      )}
       {summary}
       {multi ? (
         <div className="mountReview">
@@ -516,6 +631,7 @@ function Wizard({ target, close }: { target?: Edit; close: (message?: string) =>
               <span>
                 {roles[path] === 'album' ? <Images size={15} /> : <Inbox size={15} />}
                 {demo.pathFor(root, path)}
+                {!demo.canWrite(root.id, path) && ' · 只读'}
               </span>
               {roles[path] === 'album' ? nameField(path) : <small>待整理 · 读写</small>}
               <span>{report.rows.get(path)!.direct.length} 项</span>
@@ -543,7 +659,7 @@ function Wizard({ target, close }: { target?: Edit; close: (message?: string) =>
             只读
           </button>
           <button
-            disabled={!root.allowWrite}
+            disabled={!canEditAccess}
             aria-pressed={access === 'rw'}
             onClick={() => set({ ...d, access: 'rw' })}
           >
@@ -571,13 +687,15 @@ function Wizard({ target, close }: { target?: Edit; close: (message?: string) =>
       )}
       <div className="mountNext">
         <button className="primary" disabled={!valid} onClick={apply}>
-          {target
-            ? access === 'rw' && blocked(tree, single)
-              ? '启用读写并保存'
-              : '保存更改'
-            : pending > 0 && albums.length === 0
-              ? '以读写方式添加'
-              : '确认添加'}
+          {target?.associate
+            ? '确认关联'
+            : target
+              ? access === 'rw' && blocked(tree, single)
+                ? '启用读写并保存'
+                : '保存更改'
+              : pending > 0 && albums.length === 0
+                ? '以读写方式添加'
+                : '确认添加'}
         </button>
       </div>
     </section>

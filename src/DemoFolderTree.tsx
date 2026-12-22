@@ -55,6 +55,7 @@ export function FlatFolders({
                 const action = e.target.value
                 const next = { ...roles }
                 for (const row of rows) {
+                  if (action === 'inbox' && !demo.canWrite(root.id, row.path)) continue
                   if (action === 'auto' && !row.direct.length) continue
                   next[row.path] = action === 'inbox' ? 'inbox' : 'album'
                 }
@@ -85,7 +86,10 @@ export function FlatFolders({
                     {!path ? '（根目录）' : ''}
                   </strong>
                   <span>{direct.length} 项</span>
-                  <small>{demo.pathFor(root, path)}</small>
+                  <small>
+                    {demo.pathFor(root, path)}
+                    {!demo.canWrite(root.id, path) && ' · 只读'}
+                  </small>
                   {(existing || role === 'album') && (
                     <small className="flatTitle">
                       {role === 'album' ? '对应相册' : '可关联'} · {label}
@@ -94,7 +98,7 @@ export function FlatFolders({
                 </div>
                 <div className="flatChoice" role="group" aria-label={(path || root.name) + '的归属'}>
                   <button
-                    disabled={!root.allowWrite}
+                    disabled={!demo.canWrite(root.id, path)}
                     aria-pressed={role === 'inbox'}
                     onClick={() => onChange({ ...roles, [path]: 'inbox' })}
                   >

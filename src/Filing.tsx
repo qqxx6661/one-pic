@@ -15,7 +15,7 @@ import {
   Smartphone,
 } from 'lucide-react'
 import { showcase, type Media } from './library'
-import { blocked } from './demoTree'
+import { blocked, leafName } from './demoTree'
 import { simulation } from './operations'
 import './filing.css'
 
@@ -51,14 +51,17 @@ type Command = {
   confirm?: string
 }
 const empty: State = { folders: [], spaces: [], albums: [], count: 0 }
-// The public tab simulates two uploads into one inbox. A server page can
-// contain only part of its queue, so it must never be filtered client-side.
-const demoSources = [
-  { id: 'ios', name: '小满的 iPhone', ids: ['s0', 's5'] },
-  { id: 'android', name: '小林的安卓手机', ids: ['s2', 's4'] },
-]
+// Group the demo inbox by the actual source directory. The server inbox
+// is paginated and must not be filtered client-side.
 function sourceOf(id: string) {
-  return demoSources.find((d) => d.ids.includes(id))
+  const demo = simulation!
+  const mount = demo.mountOf(id)
+  const path = demo.trees[+mount].files[id]
+  return mount + '/' + path
+}
+function sourceName(key: string) {
+  const i = key.indexOf('/')
+  return leafName(key.slice(i + 1)) || simulation!.folders[Number(key.slice(0, i))].name
 }
 function demoLocations(spaces: Place[], albums: Place[]): State {
   const demo = simulation!
@@ -137,24 +140,34 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
   const ordered = [...new Set([...queue, ...pending])].filter((id) => pending.has(id))
   const sample = simulation?.items() ?? []
   const visible = ordered.flatMap((id) => sample.filter((m) => m.id === id))
-  const matches = (id: string) => !source || source === (sourceOf(id)?.id ?? 'folders')
+  const matches = (id: string) => !source || source === sourceOf(id)
   const filtered = source ? visible.filter((m) => matches(m.id)) : visible
+  const counts = new Map<string, number>()
+  for (const m of visible) {
+    const id = sourceOf(m.id)
+    counts.set(id, (counts.get(id) ?? 0) + 1)
+  }
   const sources = showcase
     ? [
         { id: '', name: '全部来源', count: visible.length },
-        ...demoSources.map((d) => ({
-          id: d.id,
-          name: d.name,
-          count: visible.filter((m) => d.ids.includes(m.id)).length,
-        })),
+        ...[...counts].map(([id, count]) => ({ id, count, name: sourceName(id) })),
       ]
     : []
-  const other = visible.filter((m) => !sourceOf(m.id)).length
-  if (other || source === 'folders') sources.push({ id: 'folders', name: '其他目录', count: other })
-  // An undo must not move a different person's item outside the active view.
-  const lastMove = undo.find(
-    (token) => !simulation || (history.current.has(token) && matches(history.current.get(token)!.id)),
-  )
+  const names = new Map<string, number>()
+  for (const opt of sources) {
+    if (opt.id) names.set(opt.name, (names.get(opt.name) ?? 0) + 1)
+  }
+  for (const opt of sources) {
+    if (!opt.id || names.get(opt.name) === 1) continue
+    const i = opt.id.indexOf('/')
+    opt.name = simulation!.pathFor(simulation!.folders[+opt.id.slice(0, i)], opt.id.slice(i + 1))
+  }
+  // Filter by the original directory. The file has already moved to the destination.
+  const lastMove = undo.find((token) => {
+    if (!simulation) return true
+    const move = history.current.get(token)
+    return move && (!source || source === simulation.mountOf(move.id) + '/' + move.from)
+  })
   function rulesChanged() {
     history.current.clear()
     remember([])
@@ -743,8 +756,10 @@ export function InboxView({
   create: () => void
 }) {
   const [item, next] = s.items
-  const selected = s.sources.find((opt) => opt.id === s.source)
-  const origin = item && (showcase ? (sourceOf(item.id)?.name ?? item.folder) : item.folder)
+  const selected =
+    s.sources.find((opt) => opt.id === s.source) ??
+    (showcase && s.source ? { id: s.source, name: sourceName(s.source), count: 0 } : undefined)
+  const origin = item && (showcase ? sourceName(sourceOf(item.id)) : item.folder)
   const trashLabel = item?.live
     ? '实况照片受保护'
     : item && (!item.writable || item.canFile === false)
@@ -858,6 +873,7 @@ export function InboxView({
           <div className="sortDone">
             <BookmarkCheck size={38} strokeWidth={1.25} />
             <h2>{s.source ? selected?.name + ' 已整理完' : '没有待整理的内容'}</h2>
+            {showcase && s.source && <p>文件夹仍保留。下次扫描发现新影像后，会再次出现在这里。</p>}
             <p>
               {s.remaining
                 ? '其他来源还有 ' + s.remaining + ' 项待整理，可切换来源继续。'
@@ -871,7 +887,7 @@ export function InboxView({
       <section className="sortTools" aria-label="整理操作">
         {selected && (
           <div className="sourcePicker">
-            {selected.id === 'folders' ? (
+            {selected.id && !/iPhone|安卓/.test(selected.name) ? (
               <Folder size={17} />
             ) : selected.id ? (
               <Smartphone size={17} />
@@ -889,6 +905,11 @@ export function InboxView({
               }}
               disabled={s.waiting}
             >
+              {s.source && !selected.count && (
+                <option value={s.source} hidden disabled>
+                  {selected.name} · 已整理完
+                </option>
+              )}
               {s.sources.map((opt) => (
                 <option key={opt.id} value={opt.id}>
                   {opt.name} · {opt.count} 项

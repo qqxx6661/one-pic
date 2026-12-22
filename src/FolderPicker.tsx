@@ -1,6 +1,6 @@
 import { desktop } from './library'
 import { showcase } from './library'
-import { DemoFolders } from './DemoFolders'
+import { DemoFolders, type DemoActions } from './DemoFolders'
 import { useEffect, useState, type ReactNode } from 'react'
 import {
   ArrowUp,
@@ -26,9 +26,15 @@ const full = (f: FolderInfo) => !!f.selection?.some((c) => c.relative === '')
 export function FolderPicker({
   children,
   onTreeSave,
+  demoActions,
   ...props
-}: Props & { children: ReactNode; onTreeSave: () => void }) {
-  if (showcase) return <DemoFolders saved={onTreeSave}>{children}</DemoFolders>
+}: Props & { children: ReactNode; onTreeSave: () => void; demoActions: DemoActions }) {
+  if (showcase)
+    return (
+      <DemoFolders saved={onTreeSave} actions={demoActions}>
+        {children}
+      </DemoFolders>
+    )
   return (
     <>
       <FolderSettings {...props} />

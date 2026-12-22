@@ -482,11 +482,19 @@ function App({
     if (showcase) {
       setBusy(true)
       await new Promise((resolve) => setTimeout(resolve, 600))
-      const diff = simulation!.scan()
+      const diff = simulation!.rescan()
       ocr.refresh()
       ai.refresh()
       setBusy(false)
-      toast('演示扫描完成 · 新增 ' + diff.added + ' · 更新 ' + diff.updated + ' · 移出索引 ' + diff.removed)
+      toast(
+        diff.addedFolders || diff.readOnlyFolders
+          ? '扫描完成 · 新增待整理文件夹 ' +
+              diff.addedFolders +
+              ' 个 · 只读待关联 ' +
+              diff.readOnlyFolders +
+              ' 个'
+          : '演示扫描完成 · 新增 ' + diff.added + ' · 更新 ' + diff.updated + ' · 移出索引 ' + diff.removed,
+      )
       return true
     }
     setBusy(true)
@@ -741,6 +749,7 @@ function App({
     setTaskFilter('全部')
   }
   function go(next: Page, discover = false, folderTree = false) {
+    if (showcase && page === '待整理' && next !== '待整理') filing.selectSource('')
     if (showcase && next === '文件夹管理') resetFolders((v) => v + 1)
     setDrawer(false)
     setJumped(undefined)
@@ -1023,6 +1032,7 @@ function App({
               photos={total - videos}
               videos={videos}
               scan={() => void scan(true)}
+              folders={() => go('文件夹管理')}
             />
           ) : mac ? (
             page !== '文件夹管理' && (
@@ -1590,6 +1600,14 @@ function App({
             <FolderPicker
               key={folderVisit}
               onTreeSave={filing.rulesChanged}
+              demoActions={{
+                scanning: busy,
+                scan: () => void scan(true),
+                organize: (source) => {
+                  filing.selectSource(source)
+                  go('待整理')
+                },
+              }}
               store={store}
               done={async (text) => {
                 setSheet(null)
