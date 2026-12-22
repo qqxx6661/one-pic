@@ -18,15 +18,15 @@ const make = (rows: [string, Role, string[]][]): Tree => ({
   locked: new Set(),
 })
 export function exampleTrees(): Tree[] {
-  return [
+  const trees = [
     make([
       ['', 'inherit', []],
       ['海边日记', 'album', ['s7']],
-      ['海边日记/江之岛', 'inherit', ['s8']],
+      ['海边日记/江之岛', 'album', ['s8']],
       ['海边日记/街角散步', 'album', ['s1']],
       ['海边日记/街角散步/六月', 'inherit', []],
-      ['海边日记/街角散步/六月/长谷寺', 'inherit', ['s6']],
-      ['海边日记/街角散步/六月/长谷寺/绣球小径', 'inherit', ['s3']],
+      ['海边日记/街角散步/六月/长谷寺', 'album', ['s6']],
+      ['海边日记/街角散步/六月/长谷寺/绣球小径', 'album', ['s3']],
       ['手机备份', 'inbox', []],
       ['手机备份/小满的 iPhone', 'inherit', ['s0', 's5']],
       ['手机备份/小林的安卓手机', 'inherit', ['s2', 's4']],
@@ -56,6 +56,8 @@ export function exampleTrees(): Tree[] {
       ['随手拍', 'inherit', ['s1-weekend', 's6-weekend']],
     ]),
   ]
+  trees[0].roles = flatRoles(trees[0].roles)
+  return trees
 }
 
 export const blocked = (tree: Tree, path: string) => [...tree.locked].some((p) => inside(path, p))
@@ -157,22 +159,30 @@ export function lockedPending(tree: Tree, view: ReturnType<typeof plan>) {
   return view.inbox.some((id) => blocked(tree, tree.files[id]))
 }
 
-// Compact view groups inheriting paths at the nearest explicit rule. The
-// expanded view counts only files physically in each directory, never twice.
-export function directoryAssignments(view: ReturnType<typeof plan>, detailed: boolean) {
-  const entries: { path: string; album: string | null; count: number; inherited: boolean }[] = []
-  function visit(path: string, group?: (typeof entries)[number]) {
-    const row = view.rows.get(path)!
-    const inherited = !!group && row.role === 'inherit'
-    if (detailed || !group || row.role !== 'inherit') {
-      group = { path, album: row.album, count: 0, inherited }
-      entries.push(group)
-    }
-    group.count += row.direct.length
-    for (const child of row.children) visit(child, group)
-  }
-  for (const root of view.roots) visit(root)
-  return entries.filter(
-    (entry) => detailed || entry.count || entry.album !== null || view.rows.get(entry.path)!.role === 'inbox',
-  )
+// A mixed import counts every subdirectory, even if it contains no media.
+// The source itself is not a subdirectory. Narrowing the scope can reduce the count.
+export const mixedLimit = 1000
+export function mixedOverflow(view: ReturnType<typeof plan>) {
+  const n = view.rows.size - Number(view.rows.has(''))
+  return n > mixedLimit
+    ? '已选 ' + n + ' 个子文件夹，混合导入最多支持 ' + mixedLimit + ' 个。请缩小范围或拆分文件夹后再导入。'
+    : ''
+}
+
+// Only the whole-folder option inherits. In the flat editor a choice always
+// applies to the originals directly in a single directory, including loose files.
+export function flatRoles(roles: Roles) {
+  const next = { ...roles }
+  for (const path of Object.keys(next)) if (next[path] === 'inherit') next[path] = 'inbox'
+  return next
+}
+
+const byPath = new Intl.Collator('zh-CN', { numeric: true })
+
+export function flatDirectories(view: ReturnType<typeof plan>, showRoot = false) {
+  return [...view.rows.values()]
+    .filter(
+      (row) => row.path || showRoot || row.direct.length || row.role === 'album' || !row.children.length,
+    )
+    .sort((a, b) => byPath.compare(a.path, b.path))
 }

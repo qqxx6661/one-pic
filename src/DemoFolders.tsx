@@ -17,7 +17,10 @@ import {
 import { simulation } from './operations'
 import {
   arrange,
-  directoryAssignments,
+  flatDirectories,
+  flatRoles,
+  mixedOverflow,
+  mixedLimit,
   folderKind,
   inside,
   leafName,
@@ -27,7 +30,7 @@ import {
   type FolderKind,
   type Roles,
 } from './demoTree'
-import { DemoFolderTree, FolderScope } from './DemoFolderTree'
+import { FlatFolders, FolderScope } from './DemoFolderTree'
 import type { FolderInfo } from './Folders'
 import './demoTree.css'
 
@@ -46,9 +49,9 @@ const choices = {
   },
   mixed: {
     label: '混合',
-    title: '按子目录分别设置',
+    title: '按子文件夹分别设置',
     icon: FolderTree,
-    note: '可分成多个相册，也可以把部分目录留在待整理。',
+    note: '逐个或批量选择相册和待整理。最多 ' + mixedLimit + ' 个子文件夹。',
   },
 }
 type Props = { children: ReactNode; saved: () => void }
@@ -67,7 +70,7 @@ function startDraft(root: FolderInfo): Draft {
     root,
     scope: root.mode ? root.selection!.map((c) => c.relative) : [''],
     access: root.mode ?? 'ro',
-    roles: { ...tree.roles },
+    roles: flatRoles(tree.roles),
     labels: new Map(tree.labels),
   }
 }
@@ -100,35 +103,29 @@ function DirectoryMap({
   data: ReturnType<typeof plan>
   title: (path: string) => string
 }) {
-  const [detailed, showAll] = useState(false)
-  const entries = directoryAssignments(data, detailed)
+  const entries = flatDirectories(data)
   return (
     <div className="directoryMap">
       <div className="directoryHead">
         <strong>目录归属</strong>
-        <button type="button" aria-pressed={detailed} onClick={() => showAll(!detailed)}>
-          {detailed ? '按归属汇总' : '查看全部目录'}
-        </button>
+        <span>{entries.length} 个目录</span>
       </div>
       <div className="directoryGrid" role="table" aria-label="文件夹与相册对应关系">
         <div role="row" className="directoryLabels">
-          <span role="columnheader">{detailed ? '目录路径' : '目录路径（含跟随目录）'}</span>
+          <span role="columnheader">目录路径</span>
           <span role="columnheader">对应相册</span>
-          <span role="columnheader">{detailed ? '本层项数' : '合计'}</span>
+          <span role="columnheader">本层项数</span>
         </div>
-        {entries.map(({ path, album, count, inherited }) => (
+        {entries.map(({ path, album, direct }) => (
           <div role="row" key={path}>
             <span role="cell" className="mapPath">
               {simulation!.pathFor(folder, path)}
             </span>
             <span role="cell" className="mapTarget">
               {album === null ? <Inbox size={14} /> : <Images size={14} />}
-              <span>
-                {album === null ? '待整理' : title(album)}
-                {inherited && <small>跟随上级</small>}
-              </span>
+              <span>{album === null ? '待整理' : title(album)}</span>
             </span>
-            <span role="cell">{count} 项</span>
+            <span role="cell">{direct.length} 项</span>
           </div>
         ))}
       </div>
@@ -526,12 +523,14 @@ function Wizard({ target, close }: { target?: Edit; close: (message?: string) =>
   const permissions = plan(roles, source.files, scope)
   const needsWrite = requiresWrite(permissions)
   const access = needsWrite && root.allowWrite ? 'rw' : d.access
+  const overflow = kind === 'mixed' ? mixedOverflow(result) : ''
   const conflict =
-    needsWrite && !root.allowWrite
+    overflow ||
+    (needsWrite && !root.allowWrite
       ? '此来源只读。请将所有影像归入相册，或选择可写的文件夹。'
       : lockedPending(source, permissions)
         ? '待整理影像位于只读子目录。请先解除该目录的只读保护，或保留它的相册归属。'
-        : ''
+        : '')
   const effective = folderKind(result)
   const rootPath = scope[0]
   const summary = (
@@ -595,16 +594,23 @@ function Wizard({ target, close }: { target?: Edit; close: (message?: string) =>
   if (step === 'split')
     return (
       <section className="mountFlow">
-        {heading('哪些子目录要成为相册？')}
+        {heading('为文件夹选择归属')}
         {summary}
-        <DemoFolderTree
-          key={JSON.stringify(scope)}
-          root={root}
-          roles={d.roles}
-          labels={labels}
-          report={report}
-          onChange={(roles) => set({ ...d, roles })}
-        />
+        {!overflow && (
+          <FlatFolders
+            key={JSON.stringify(scope)}
+            root={root}
+            roles={d.roles}
+            labels={labels}
+            report={report}
+            onChange={(roles) => set({ ...d, roles })}
+          />
+        )}
+        {conflict && (
+          <p role="alert" className="mountWarning">
+            {conflict}
+          </p>
+        )}
         <div className="mountNext">
           <small aria-live="polite">
             {report.albums.size} 个相册 · {report.inbox.length} 项待整理
@@ -613,11 +619,6 @@ function Wizard({ target, close }: { target?: Edit; close: (message?: string) =>
             下一步
           </button>
         </div>
-        {conflict && (
-          <p role="alert" className="mountWarning">
-            {conflict}
-          </p>
-        )}
         {!conflict && effective !== 'mixed' && (
           <p className="mountHint" role="status">
             当前设置对应「{choices[effective].label}」。可继续调整子目录，或在下一步确认。

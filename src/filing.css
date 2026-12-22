@@ -56,12 +56,12 @@
   cursor: pointer;
   font-size: 14px;
 }
-.inboxDivider {
+.navDivider {
   margin: clamp(8px, 2vh, 22px) 14px;
   border-top: 1px solid var(--line);
 }
 @media (min-width: 861px) {
-  header[data-collapsed='true'] ~ .rail .inboxDivider {
+  header[data-collapsed='true'] ~ .rail .navDivider {
     margin: 14px 7px;
   }
 }

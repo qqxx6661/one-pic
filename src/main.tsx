@@ -95,8 +95,8 @@ const primary = [
   ['收藏', Heart],
 ] as const
 const nav = [
+  ['超级搜索', Sparkles],
   ...primary,
-  ['智能搜索', Sparkles],
   ['待整理', Inbox],
   ['文件夹管理', Folder],
   ['插件中心', Puzzle],
@@ -250,7 +250,7 @@ const links: Record<Page, string> = {
   待整理: '#inbox',
   相册: '#albums',
   文件夹管理: '#folders',
-  智能搜索: '#search',
+  超级搜索: '#search',
   资源监控: '#resources',
   插件中心: '#plugins',
   账号管理: '#accounts',
@@ -403,7 +403,7 @@ function App({
   }[mode]
   const photoIndex = ai.status?.installed ? (ai.status.counts.complete ?? 0) : 0
   const videoIndex = ai.clips.status?.installed ? (ai.clips.status.counts.complete ?? 0) : 0
-  const visual = disk && page === '智能搜索' && mode === '画面' && hasVision
+  const visual = disk && page === '超级搜索' && mode === '画面' && hasVision
   const [broad, setBroad] = useState(false)
   const searchable = !!(
     ai.status?.online &&
@@ -416,7 +416,7 @@ function App({
     broad,
     [ai.status?.installed, ai.clips.status?.installed].join(),
   )
-  const lookup = disk && page === '智能搜索' && flags.ocr && (mode === '全部' || mode === '文字')
+  const lookup = disk && page === '超级搜索' && flags.ocr && (mode === '全部' || mode === '文字')
   const matches = useTextHits(lookup ? ocr : undefined, q)
   useEffect(() => {
     if (!showcase) return
@@ -559,7 +559,7 @@ function App({
         else if (focus) closeViewer()
         else if (drawer) setDrawer(false)
         else if (sortOpen) setSortOpen(false)
-        else if (page === '智能搜索') go('图库')
+        else if (page === '超级搜索') go('图库')
       } else if (!sheet && focus && !(e.target instanceof HTMLVideoElement)) {
         if (e.key === 'ArrowLeft') {
           setSlideshow(false)
@@ -571,7 +571,7 @@ function App({
         }
       } else if (!sheet && !focus && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        if (!input.current?.getClientRects().length) go('智能搜索')
+        if (!input.current?.getClientRects().length) go('超级搜索')
         requestAnimationFrame(() => input.current?.focus())
       }
     }
@@ -614,7 +614,7 @@ function App({
   const tasks =
     page === '插件中心' &&
     (!managed || (pluginTab === '已安装' && taskPanel === 'text' && !!ocr.status?.engine))
-  const names = page === '智能搜索' && !!q.trim() && (mode === '文件名' || mode === '全部')
+  const names = page === '超级搜索' && !!q.trim() && (mode === '文件名' || mode === '全部')
   const list = page === '图库' || page === '视频' || page === '收藏' || !!current
   const filter =
     disk && auth === 'ready' && !busy && (list || names || tasks)
@@ -688,7 +688,7 @@ function App({
         )
   // Disk results already match both the photo and its companion filename.
   const hits: Hit[] =
-    page === '智能搜索'
+    page === '超级搜索'
       ? disk
         ? visual
           ? pictures.media.map((item: Media) => ({
@@ -758,7 +758,7 @@ function App({
     setAlbum('')
     setSortOpen(false)
     setSheet(null)
-    if (next !== '智能搜索') {
+    if (next !== '超级搜索') {
       setQ('')
       setMode('全部')
     }
@@ -937,7 +937,7 @@ function App({
   ))
   return (
     <>
-      <header data-collapsed={collapsed} className={page === '智能搜索' ? 'searching' : undefined}>
+      <header data-collapsed={collapsed} className={page === '超级搜索' ? 'searching' : undefined}>
         <div className="brandArea">
           <button
             aria-label="展开导航"
@@ -968,19 +968,19 @@ function App({
           role="search"
           onSubmit={(e) => {
             e.preventDefault()
-            go('智能搜索')
+            go('超级搜索')
           }}
         >
           <Sparkles className="searchMark" size={17} aria-hidden="true" />
           <input
             ref={input}
-            aria-label={mac ? '搜索文件名' : '智能搜索'}
+            aria-label="超级搜索"
             value={q}
             maxLength={disk ? 256 : undefined}
-            placeholder={mac ? '搜索文件名' : '智能搜索 · ' + searchHint}
+            placeholder={'超级搜索 · ' + (mac ? '文件名' : searchHint)}
             onChange={(e) => {
               setQ(e.target.value)
-              if (page !== '智能搜索') go('智能搜索')
+              if (page !== '超级搜索') go('超级搜索')
             }}
           />
           {q ? (
@@ -1001,9 +1001,9 @@ function App({
         <div className="headerActions">
           <button
             className="quickSearch icon"
-            title="智能搜索"
+            title="超级搜索"
             onClick={() => {
-              go('智能搜索')
+              go('超级搜索')
               requestAnimationFrame(() => input.current?.focus())
             }}
           >
@@ -1062,22 +1062,22 @@ function App({
           {nav
             .filter(([name]) =>
               reader
-                ? ['图库', '视频', '收藏', '相册', '待整理', '智能搜索'].includes(name)
+                ? ['图库', '视频', '收藏', '相册', '待整理', '超级搜索'].includes(name)
                 : managed ||
                   ((!mac || name !== '插件中心') && !['资源监控', '账号管理', '待整理'].includes(name)),
             )
             .map(([name, Icon]) => (
               <div key={name}>
-                {name === '待整理' && <div className="inboxDivider" role="separator" />}
+                {(name === '图库' || name === '待整理') && <div className="navDivider" role="separator" />}
                 {name === '文件夹管理' && <div className="navLabel">管理</div>}
                 <button
-                  aria-label={mac && name === '智能搜索' ? '搜索' : name}
+                  aria-label={name}
                   aria-current={name === page ? 'page' : undefined}
                   className={name === page ? 'selected' : ''}
                   onClick={() => go(name)}
                 >
                   <Icon size={20} strokeWidth={name === page ? 2.15 : 1.8} />
-                  <span>{mac && name === '智能搜索' ? '搜索' : name}</span>
+                  <span>{name}</span>
                 </button>
               </div>
             ))}
@@ -1412,10 +1412,10 @@ function App({
             )}
           </>
         )}
-        {page === '智能搜索' && (
+        {page === '超级搜索' && (
           <section className="tool">
             <div className="heading">
-              <h1>{mac ? '搜索' : '智能搜索'}</h1>
+              <h1>超级搜索</h1>
               {q && !reading && <span className="subtle">{totalHits} 个结果</span>}
             </div>
             {!mac && (
@@ -1637,7 +1637,7 @@ function App({
                     clearTarget: () => setCompareTarget(undefined),
                     select: selectPanel,
                     search: () => {
-                      go('智能搜索')
+                      go('超级搜索')
                       setMode('画面')
                     },
                   }

@@ -1,6 +1,5 @@
 .mountFlow,
 .mountPage {
-  --indent: clamp(12px, 1.6vw, 22px);
   --row-pad: clamp(8px, 1.5vw, 20px);
   --row-gap: clamp(12px, 2.5vw, 40px);
   font-variant-numeric: tabular-nums;
@@ -330,15 +329,6 @@
 .branchLine:hover {
   background: var(--pale);
 }
-.branchToggle {
-  flex: none;
-  width: 30px;
-  height: 40px;
-  color: var(--muted);
-}
-.branchToggle[aria-expanded='true'] svg {
-  transform: rotate(90deg);
-}
 .branchIcon {
   color: var(--muted);
 }
@@ -358,6 +348,7 @@
   align-items: center;
 }
 .mountSelect select {
+  field-sizing: content;
   appearance: none;
   outline-offset: 2px;
   padding: 6px 24px 6px 8px;
@@ -377,15 +368,59 @@
   right: 6px;
   pointer-events: none;
 }
-.branchLine .mountSelect select {
-  width: 96px;
-  text-align: right;
+.flatList {
+  max-height: clamp(290px, 51dvh, 650px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-right: 4px;
 }
-.branchLine .mountSelect {
+.flatList .branchLine {
+  border-bottom: 1px solid var(--line);
+  padding: 5px 0;
+  gap: 14px;
+}
+.branchName strong {
+  font-size: 15px;
+  font-weight: 550;
+}
+.branchName > span {
+  display: inline-block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-left: 10px;
+}
+.branchName .flatTitle {
   color: var(--secondary);
 }
-.branchLine .mountSelect:hover {
-  color: var(--accent);
+.flatChoice {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  background: var(--pale);
+  padding: 3px;
+  border-radius: 8px;
+}
+.flatChoice button {
+  min-height: 34px;
+  font-size: 13px;
+  padding: 0 12px;
+  color: var(--muted);
+  border-radius: 6px;
+}
+.flatChoice button:hover {
+  color: var(--ink);
+}
+.flatChoice button[aria-pressed='true'] {
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-weight: 550;
+}
+.flatChoice button:last-child[aria-pressed='true'] {
+  background: var(--positive-soft);
+  color: var(--positive);
+}
+.branchScope small {
+  flex: none;
 }
 .branchScope {
   width: 100%;
@@ -405,7 +440,6 @@
 @media (max-width: 700px) {
   .mountPage,
   .mountFlow {
-    --indent: clamp(9px, 3vw, 14px);
     --row-pad: 0px;
   }
   .mountTop {
@@ -505,12 +539,33 @@
   .branchLine {
     gap: 3px;
   }
-  .branchToggle {
-    width: 25px;
-  }
   .branchIcon {
     display: none;
   }
+  .flatList .branchLine {
+    gap: 7px;
+  }
+  .flatChoice button {
+    padding: 0 7px;
+    min-height: 38px;
+  }
+  .flatList {
+    padding: 0;
+  }
+  .branchName strong {
+    font-size: 14px;
+  }
+  .branchName > span {
+    margin-left: 5px;
+  }
+  .branchBar .mountSelect select {
+    max-width: 42vw;
+    padding-left: 2px;
+  }
+  .branchBar {
+    gap: 4px;
+  }
+
   .branchScope {
     gap: 7px;
   }
@@ -524,6 +579,13 @@
   }
   .mountTop h1 {
     font-size: 21px;
+  }
+  .flatList .branchLine {
+    display: block;
+    padding: 4px 0 10px;
+  }
+  .flatChoice button {
+    flex: 1;
   }
   .mountMode svg {
     display: none;
@@ -636,10 +698,9 @@
   font-size: 13px;
   margin-bottom: 5px;
 }
-.directoryHead button {
-  color: var(--accent);
-  min-height: 32px;
-  font-size: 13px;
+.directoryHead span {
+  color: var(--muted);
+  font-size: 12px;
 }
 .directoryGrid {
   max-height: 330px;
@@ -672,12 +733,6 @@
 }
 .mapTarget svg {
   color: var(--muted);
-}
-.mapTarget small {
-  margin-left: 7px;
-  font-size: 11px;
-  color: var(--muted);
-  white-space: nowrap;
 }
 .mapPath {
   font-size: 12px;

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import {
   absolutePath,
   arrange,
-  directoryAssignments,
+  flatDirectories,
+  flatRoles,
+  mixedOverflow,
   exampleTrees,
   folderKind,
   plan,
@@ -18,19 +20,17 @@ function check(report, expected) {
   assert.equal(new Set(ids).size, ids.length)
 }
 
-test('nested album boundaries override inheritance, pending can be overridden again', () => {
+test('flat choices assign just the current directory, including below other albums', () => {
   const { roles, files } = exampleTrees()[0]
   const nested = '海边日记/街角散步'
   const initial = plan(roles, files)
-  assert.deepEqual(initial.albums.get('海边日记'), ['s7', 's8'])
+  assert.deepEqual(initial.albums.get('海边日记'), ['s7'])
   assert.equal(initial.rows.get('海边日记').ids.length, 5)
-  assert.equal(initial.albums.get(nested).length, 3)
-  const merged = plan({ ...roles, [nested]: 'inherit' }, files)
-  assert.equal(merged.albums.get('海边日记').length, 5)
-  const result = plan({ ...roles, [nested]: 'inbox', [files.s3]: 'album' }, files)
+  assert.deepEqual(initial.albums.get(nested), ['s1'])
+  const result = plan({ ...roles, [nested]: 'inbox' }, files)
   assert.deepEqual(result.albums.get(files.s3), ['s3'])
-  assert.equal(result.rows.get(nested).pending, 2)
-  assert.equal(result.inbox.length, 6)
+  assert.deepEqual(result.albums.get(files.s6), ['s6'])
+  assert.equal(result.inbox.length, 5)
   check(result, Object.keys(files))
 })
 
@@ -52,11 +52,11 @@ test('selected branches exclude siblings and parents, changes do not escape thei
   const { roles, files } = exampleTrees()[0]
   const scope = ['海边日记/江之岛', '手机备份/小满的 iPhone']
   const view = plan(roles, files, scope)
-  assert.deepEqual(view.albums.size, 0)
+  assert.deepEqual([...view.albums.keys()], ['海边日记/江之岛'])
   check(view, ['s0', 's5', 's8'])
   const next = arrange(roles, view, scope, 'whole')
   assert.equal(plan(next, files, scope).albums.size, 2)
-  assert.equal(next['手机备份/小林的安卓手机'], 'inherit')
+  assert.equal(next['手机备份/小林的安卓手机'], 'inbox')
   assert.equal(next['海边日记'], 'album')
   assert.equal(next['手机备份'], 'inbox')
 })
@@ -90,7 +90,8 @@ test('bulk changes in a focused subtree leave its ancestors and all siblings alo
   const nested = '海边日记/街角散步'
   const next = arrange(roles, plan(roles, files), [nested], 'inbox')
   const report = plan(next, files)
-  assert.deepEqual(report.albums.get('海边日记'), ['s7', 's8'])
+  assert.deepEqual(report.albums.get('海边日记'), ['s7'])
+  assert.deepEqual(report.albums.get('海边日记/江之岛'), ['s8'])
   assert.equal(report.rows.get(nested).pending, 3)
   assert.equal(report.rows.get('手机备份').pending, 4)
   assert.equal(next['手机备份'], roles['手机备份'])
@@ -189,37 +190,63 @@ test('the platform of the folder determines absolute paths, independently of the
   assert.equal(absolutePath('/', 'x/y'), '/x/y')
 })
 
-test('directory summary and full paths account for the same originals without counting descendants twice', () => {
+test('flat list includes empty subdirectories and loose files but never counts an original twice', () => {
   const demo = createDemo(samples)
   const view = demo.folderPlan('0')
-  const summary = directoryAssignments(view, false)
-  assert.deepEqual(
-    summary.map(({ path, album, count }) => [path, album, count]),
-    [
-      ['海边日记', '海边日记', 2],
-      ['海边日记/街角散步', '海边日记/街角散步', 3],
-      ['手机备份', null, 4],
-    ],
-  )
-  const each = directoryAssignments(view, true)
-  assert.equal(each.length, 10)
+  const each = flatDirectories(view)
+  assert.equal(each.length, 9)
   assert.equal(
-    each.reduce((total, r) => total + r.count, 0),
+    each.reduce((total, r) => total + r.direct.length, 0),
     view.total,
   )
-  assert.deepEqual(
-    each.find((r) => r.path.endsWith('绣球小径')),
-    {
-      path: '海边日记/街角散步/六月/长谷寺/绣球小径',
-      album: '海边日记/街角散步',
-      count: 1,
-      inherited: true,
-    },
-  )
+  assert.equal(each.find((r) => r.path.endsWith('绣球小径')).album, '海边日记/街角散步/六月/长谷寺/绣球小径')
   assert.equal(each.find((r) => r.path.endsWith('小满的 iPhone')).album, null)
-  assert.equal(each.find((r) => r.path.endsWith('六月')).count, 0)
-  const whole = directoryAssignments(demo.folderPlan('1'), false)
-  assert.deepEqual(whole, [{ path: '', album: '', count: 9, inherited: false }])
+  assert.equal(each.find((r) => r.path.endsWith('六月')).direct.length, 0)
+  const { roles, files } = demo.trees[1]
+  const split = plan(flatRoles(roles), files)
+  assert.deepEqual(flatDirectories(split).find((r) => !r.path).direct, ['s16'])
+  assert.equal(split.inbox.length, 8)
+  assert.equal(demo.folderPlan('1').albums.get('').length, 9)
+})
+
+test('mixed import counts empty and nested directories, accepts 1000 and refuses 1001 atomically', () => {
+  const demo = createDemo(samples)
+  const tree = demo.trees[4]
+  const root = demo.folders[4]
+  const selected = [demo.browse('4', '').current]
+  for (let i = 0; i < 996; i++) tree.roles['海边/空' + i] = 'inbox'
+  const roles = { ...flatRoles(tree.roles), 海边: 'album' }
+  const before = plan(roles, tree.files)
+  assert.equal(flatDirectories(before).length, 1000)
+  assert.equal(mixedOverflow(before), '')
+  demo.bind('4', selected, 'rw', roles)
+  assert.equal(demo.folderPlan('4').inbox.length, 5)
+  tree.roles['空目录'] = 'inbox'
+  const saved = structuredClone(root)
+  const prior = { ...tree.roles }
+  const next = { ...prior, 山里: 'album' }
+  assert.match(mixedOverflow(plan(next, tree.files)), /1001.*1000/)
+  assert.throws(() => demo.bind('4', selected, 'rw', next), /1001.*1000/)
+  assert.deepEqual(root, saved)
+  assert.deepEqual(tree.roles, prior)
+  assert.equal(mixedOverflow(plan(next, tree.files, ['海边'])), '')
+  demo.bind('4', [demo.browse('4', '海边').current], 'rw', next)
+  assert.equal(demo.folderPlan('4').total, 3)
+  assert.equal(tree.roles.山里, prior.山里)
+})
+
+test('remembered album at this path is linked without moving or merging its child', () => {
+  const demo = createDemo(samples)
+  const tree = demo.trees[4]
+  const roles = flatRoles(tree.roles)
+  roles.海边 = 'album'
+  const before = { ...tree.files }
+  demo.bind('4', [demo.browse('4', '').current], 'rw', roles)
+  const album = demo.layout().albums.find((a) => a.id === '4/海边')
+  assert.equal(album.name, '周末看海')
+  assert.equal(demo.layout().groups['s3-weekend'], undefined)
+  assert.equal(demo.layout().groups['s0-weekend'], album.id)
+  assert.deepEqual(tree.files, before)
 })
 
 test('matching display names retain separate album identities, paths, permissions and membership', () => {

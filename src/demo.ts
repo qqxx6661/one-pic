@@ -5,6 +5,8 @@ import {
   exampleTrees,
   inside,
   leafName,
+  folderKind,
+  mixedOverflow,
   parentPath,
   plan,
   requiresWrite,
@@ -98,6 +100,8 @@ export function createDemo(samples: Media[], clock = Date.now) {
   const platform = (folder: FolderInfo) => localExamples.get(folder.id)?.platform ?? 'Docker'
   const trees = exampleTrees()
   trees[1].labels.set('', '多洛米蒂之夏')
+  // A previously linked directory can recover its album when re-imported.
+  trees[4].labels.set('海边', '周末看海')
   const mounts = new Map(
     trees.flatMap((tree, index) => Object.keys(tree.files).map((id) => [id, String(index)] as const)),
   )
@@ -323,6 +327,8 @@ export function createDemo(samples: Media[], clock = Date.now) {
       tree.files,
       selection.map((s) => s.relative),
     )
+    const overflow = mixedOverflow(view)
+    if (overflow && folderKind(view) === 'mixed') throw Error(overflow)
     if (access === 'ro' && requiresWrite(view)) throw Error('待整理影像需要读写权限')
     if (lockedPending(tree, view)) throw Error('待整理影像位于只读子目录，请先解除只读保护')
     // Apply only the final preview. Cancelled and out-of-scope edits must not leak.
