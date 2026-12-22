@@ -11,6 +11,8 @@ import {
   Upload,
   Lock,
   ChevronDown,
+  Layers,
+  Smartphone,
 } from 'lucide-react'
 import { showcase, type Media } from './library'
 import { simulation } from './operations'
@@ -48,6 +50,15 @@ type Command = {
 }
 const empty: State = { folders: [], spaces: [], albums: [], count: 0 }
 const demoRoot = { id: 'coast', name: '镰仓的夏天', mode: 'rw', writable: true, canEnable: true } as const
+// The public tab simulates two uploads into one inbox. A server page can
+// contain only part of its queue, so it must never be filtered client-side.
+const demoSources = [
+  { id: 'ios', name: '小满的 iPhone', ids: ['s0', 's5'] },
+  { id: 'android', name: '小林的安卓手机', ids: ['s2', 's4'] },
+]
+function sourceOf(id: string) {
+  return demoSources.find((d) => d.ids.includes(id))
+}
 const example: State = {
   folders: [demoRoot],
   spaces: [{ ...demoRoot, id: 'phone', name: '随身相机' }],
@@ -88,6 +99,7 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
   const [waiting, wait] = useState(false)
   const lock = useRef(false),
     ticket = useRef(0)
+  const [source, selectSource] = useState('')
   const [queue, order] = useState(['s0', 's2', 's4', 's5'])
   const [groups, assign] = useState<Record<string, string>>({
     s1: '街角散步',
@@ -110,6 +122,22 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
           state.albums.find((a) => a.id === groups[m.id])?.writable !== false,
       })),
   )
+  const matches = (id: string) => !source || source === (sourceOf(id)?.id ?? 'folders')
+  const filtered = source ? visible.filter((m) => matches(m.id)) : visible
+  const sources = showcase
+    ? [
+        { id: '', name: '全部来源', count: visible.length },
+        ...demoSources.map((d) => ({
+          id: d.id,
+          name: d.name,
+          count: visible.filter((m) => d.ids.includes(m.id)).length,
+        })),
+      ]
+    : []
+  const other = visible.filter((m) => !sourceOf(m.id)).length
+  if (other || source === 'folders') sources.push({ id: 'folders', name: '其他目录', count: other })
+  // An undo must not move a different person's item outside the active view.
+  const lastMove = undo.find((token) => matches(history.current.get(token)?.id ?? ''))
   async function load() {
     if (showcase || !active) return
     const id = ++ticket.current
@@ -178,7 +206,7 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
     try {
       const result = showcase ? simulate(data) : await post(data)
       if (result.undo) remember((prev) => [result.undo, ...prev.slice(0, 19)])
-      if (data.action === 'undo') remember((prev) => prev.slice(1))
+      if (data.action === 'undo') remember((prev) => prev.filter((token) => token !== data.token))
       if (data.action === 'queue') toast('已加入待整理 · ' + result.added + ' 项')
       if (!['skip', 'queue'].includes(data.action)) refresh()
       await load()
@@ -202,14 +230,19 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
     !(showcase ? groups[item.id] === a.id : item.collections?.includes(a.id))
   return {
     ...state,
-    items: showcase ? visible : items,
-    count: showcase ? visible.length : state.count,
+    items: showcase ? filtered : items,
+    count: showcase ? filtered.length : state.count,
+    sample,
+    sources,
+    source,
+    selectSource,
+    remaining: showcase ? visible.length : state.count,
     groups,
     run,
     move,
     allowed,
     waiting,
-    undo: undo.length ? () => run({ action: 'undo', token: undo[0] }) : undefined,
+    undo: lastMove ? () => run({ action: 'undo', token: lastMove }) : undefined,
     load,
     refresh,
     toast,
@@ -548,14 +581,14 @@ function Intake({ s }: { s: Store }) {
     }
   }
   return (
-    <details className="intake" open={!s.count || undefined}>
+    <details className="intake" open={(!s.remaining && !showcase) || undefined}>
       <summary>
         <Upload size={16} />
         上传与导入
         <ChevronDown size={15} />
       </summary>
       {showcase ? (
-        <p>公开演示仅供整理示例照片，刷新可重置。实际部署后可上传照片、视频或文件夹。</p>
+        <p>演示只使用示例影像。部署后可上传照片、视频或文件夹。</p>
       ) : base ? (
         <>
           <p>
@@ -624,7 +657,7 @@ function Intake({ s }: { s: Store }) {
             disabled={s.waiting || busy || !current.writable}
             onClick={() => void s.run({ action: 'queue', base: current.id })}
           >
-            加入此目录中未归档的内容
+            加入未归档的影像
           </button>
         </div>
       )}
@@ -645,10 +678,17 @@ export function InboxView({
   create: () => void
 }) {
   const [item, next] = s.items
+  const selected = s.sources.find((opt) => opt.id === s.source)
+  const origin = item && (showcase ? (sourceOf(item.id)?.name ?? item.folder) : item.folder)
+  const trashLabel = item?.live
+    ? '实况照片受保护'
+    : item && (!item.writable || item.canFile === false)
+      ? '来源只读，无法删除'
+      : '移入回收站 · Delete'
   const [filter, search] = useState('')
   const touch = useRef<number[]>([])
   const albums = s.albums.filter((a) => a.name.toLowerCase().includes(filter.toLowerCase()))
-  const skip = () => s.run({ action: 'skip', media: item.id })
+  const skip = () => s.count > 1 && s.run({ action: 'skip', media: item.id })
   const trash = () => {
     if (!item.writable || item.canFile === false) {
       s.toast(item.live ? '实况照片受保护' : '来源只读，无法删除')
@@ -665,15 +705,14 @@ export function InboxView({
   }
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (
-        paused ||
-        s.waiting ||
-        e.defaultPrevented ||
-        e.altKey ||
-        e.isComposing ||
-        (e.target instanceof HTMLElement && e.target.matches('input,select,textarea,video,[contenteditable]'))
-      )
-        return
+      if (e.target instanceof HTMLElement) {
+        if (e.target.matches('input,textarea,video,summary,[contenteditable]')) return
+        if (e.target instanceof HTMLSelectElement) {
+          const undoKey = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z'
+          if (!e.target.closest('.sourcePicker') || !(undoKey || /^[1-9]$/.test(e.key))) return
+        }
+      }
+      if (paused || s.waiting || e.defaultPrevented || e.repeat || e.altKey || e.isComposing) return
       if (e.metaKey || e.ctrlKey) {
         if (e.key.toLowerCase() === 'z' && s.undo) {
           e.preventDefault()
@@ -702,16 +741,11 @@ export function InboxView({
     <section className="filing inboxPage">
       <div className="heading">
         <h1>待整理</h1>
-        <span>{s.count} 项</span>
-        <button className="soft right" onClick={s.undo} disabled={!s.undo || s.waiting}>
-          <Undo2 size={16} />
-          撤销移动
-        </button>
+        <span role="status">剩余 {s.count} 项</span>
       </div>
-      <Intake s={s} />
-      {item ? (
-        <div className="sortDesk">
-          <div className="sortStage">
+      <div className="sortStage">
+        {item ? (
+          <>
             <div
               className="sortPhoto"
               onTouchStart={(e) => {
@@ -744,73 +778,160 @@ export function InboxView({
               )}
               {next?.poster && <img hidden src={next.poster} alt="" />}
             </div>
-            <div className="fileRow sortCaption">
-              <span>
-                {item.title} · {item.date}
-              </span>
-              <button className="icon" title="收藏 · F" disabled={s.waiting} onClick={() => like(item)}>
-                <Heart size={20} fill={liked(item) ? 'var(--accent)' : 'none'} />
-              </button>
-              <button className="icon" title="移入回收站 · Delete" disabled={s.waiting} onClick={trash}>
-                <Trash2 size={19} />
-              </button>
-              <button className="soft" disabled={s.waiting || s.count < 2} onClick={skip}>
-                跳过
-                <ArrowRight size={16} />
-              </button>
+            <div className="sortCaption" aria-live="polite">
+              <span title={item.title}>{item.title}</span>
+              <time>{item.date}</time>
+              {origin && (
+                <span className="sortOrigin" title={origin}>
+                  {origin}
+                </span>
+              )}
             </div>
             {item.previousAlbums && <p>原相册 · {item.previousAlbums.join(' / ')}</p>}
-            <p className="keyHints">空格跳过　F 收藏　数字键移动　Ctrl / ⌘ Z 撤销</p>
-            <p className="swipeHints">左右跳过　下滑收藏　上滑移入回收站</p>
+          </>
+        ) : (
+          <div className="sortDone">
+            <BookmarkCheck size={38} strokeWidth={1.25} />
+            <h2>{s.source ? selected?.name + ' 已整理完' : '没有待整理的内容'}</h2>
+            <p>
+              {s.remaining
+                ? '其他来源还有 ' + s.remaining + ' 项待整理，可切换来源继续。'
+                : showcase
+                  ? '刷新页面可重新体验。'
+                  : '可以上传新照片，也可以从已挂载的图库中选入。'}
+            </p>
           </div>
-          <div className="destinations">
+        )}
+      </div>
+      <section className="sortTools" aria-label="整理操作">
+        {selected && (
+          <div className="sourcePicker">
+            {selected.id === 'folders' ? (
+              <Folder size={17} />
+            ) : selected.id ? (
+              <Smartphone size={17} />
+            ) : (
+              <Layers size={17} />
+            )}
+            <span>{selected.name}</span>
+            <ChevronDown size={16} />
+            <select
+              aria-label="筛选待整理来源"
+              value={s.source}
+              onChange={(e) => {
+                s.selectSource(e.target.value)
+                search('')
+              }}
+              disabled={s.waiting}
+            >
+              {s.sources.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.name} · {opt.count} 项
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        <div className="sortActions" role="group" aria-label="当前影像">
+          <button
+            disabled={s.waiting || s.count < 2 || !item}
+            onClick={skip}
+            title="跳过 · 空格"
+            aria-keyshortcuts="Space"
+          >
+            <ArrowRight size={20} />
+            跳过
+          </button>
+          <button
+            title="收藏 · F"
+            aria-pressed={!!item && liked(item)}
+            aria-keyshortcuts="F"
+            disabled={s.waiting || !item}
+            onClick={() => like(item)}
+          >
+            <Heart size={20} fill={item && liked(item) ? 'currentColor' : 'none'} />
+            收藏
+          </button>
+          <button
+            className="sortTrash"
+            title={trashLabel}
+            aria-label="移入回收站"
+            aria-keyshortcuts="Delete"
+            disabled={s.waiting || !item?.writable || item.canFile === false}
+            onClick={trash}
+          >
+            <Trash2 size={20} />
+            删除
+          </button>
+          <button
+            title="撤销移动 · Ctrl / ⌘ Z"
+            aria-keyshortcuts="Control+z Meta+z"
+            onClick={s.undo}
+            disabled={!s.undo || s.waiting}
+          >
+            <Undo2 size={20} />
+            撤销
+          </button>
+        </div>
+        {item && <p className="swipeHints">左右跳过　下滑收藏　上滑移入回收站</p>}
+        {item && (
+          <section className="destinations">
             <div className="fileRow">
               <h2>移入相册</h2>
-              <button className="soft" onClick={create}>
+              <button className="createDestination" onClick={create} disabled={s.waiting}>
                 <Plus size={16} />
                 新建
               </button>
             </div>
             <p>
-              {item.canFile === false
-                ? '来源只读，无法移动或删除原件。'
-                : '选中相册将移动原件，收藏保持不变。'}
+              {item.canFile === false ? '来源只读，无法移动或删除原件。' : '选中相册会移动原件，保留收藏。'}
             </p>
             {s.albums.length > 6 && (
               <input
                 type="search"
                 placeholder="查找相册"
+                aria-label="查找相册"
                 value={filter}
                 onChange={(e) => search(e.target.value)}
               />
             )}
             <div className="albumStrip">
-              {albums.map((a, i) => (
-                <button
-                  key={a.id}
-                  disabled={s.waiting || !s.allowed(item, a)}
-                  onClick={() => s.move(item, a.id)}
-                >
-                  <Folder size={19} />
-                  <span>
-                    {a.name}
-                    <small>
-                      {a.source} {a.relative}
-                    </small>
-                  </span>
-                  {!a.writable ? <Lock size={15} /> : i < 9 ? <kbd>{i + 1}</kbd> : null}
-                </button>
-              ))}
+              {albums.map((a, i) => {
+                const contents = s.sample.filter((m) => s.groups[m.id] === a.id)
+                const cover = contents[0]?.poster
+                const locked = !a.writable || s.spaces.some((p) => p.id === a.base && !p.writable)
+                return (
+                  <button
+                    key={a.id}
+                    disabled={s.waiting || !s.allowed(item, a)}
+                    onClick={() => s.move(item, a.id)}
+                  >
+                    {cover ? (
+                      <img src={cover} alt="" loading="lazy" />
+                    ) : (
+                      <span className="albumGlyph">
+                        <Folder size={19} />
+                      </span>
+                    )}
+                    <span>
+                      {a.name}
+                      <small>
+                        {showcase
+                          ? contents.length + ' 项'
+                          : [a.source, a.relative].filter(Boolean).join(' / ')}
+                        {locked && ' · 只读'}
+                      </small>
+                    </span>
+                    {locked ? <Lock size={15} /> : i < 9 ? <kbd>{i + 1}</kbd> : null}
+                  </button>
+                )
+              })}
+              {!albums.length && <p>{filter ? '没有匹配的相册' : '新建相册后即可归档。'}</p>}
             </div>
-          </div>
-        </div>
-      ) : (
-        <div className="sortDone">
-          <BookmarkCheck size={40} strokeWidth={1.25} />
-          <h2>没有待整理的内容</h2>
-          <p>可以上传新照片，也可以从已挂载的图库中选入。</p>
-        </div>
-      )}
+          </section>
+        )}
+        <Intake s={s} />
+      </section>
     </section>
   )
 }

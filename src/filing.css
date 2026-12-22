@@ -56,63 +56,179 @@
   cursor: pointer;
   font-size: 14px;
 }
-.intake {
-  border-block: 1px solid var(--line);
-  padding: 6px 0;
-  margin-bottom: 20px;
+.inboxDivider {
+  margin: clamp(8px, 2vh, 22px) 14px;
+  border-top: 1px solid var(--line);
 }
-.intake summary {
-  list-style: none;
-  width: fit-content;
+@media (min-width: 861px) {
+  header[data-collapsed='true'] ~ .rail .inboxDivider {
+    margin: 14px 7px;
+  }
 }
-.intake summary::-webkit-details-marker {
-  display: none;
+main.filingPage:not(.galleryPage, .booksPage) {
+  max-width: calc(1640px + 2 * var(--pad));
+  padding-bottom: calc(24px + var(--bar-bottom));
 }
-.sortDesk {
+.inboxPage {
+  --preview-h: clamp(300px, calc(100dvh - var(--header) - 168px), 1120px);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(240px, 25%);
-  gap: clamp(18px, 3vw, 52px);
+  grid-template-columns: minmax(0, 1fr) clamp(266px, 24.5vw, 370px);
+  grid-template-rows: auto 1fr;
+  --gutter: clamp(24px, 2.5vw, 48px);
+  gap: 20px var(--gutter);
+  align-items: start;
+}
+.inboxPage .heading > span {
+  font-variant-numeric: tabular-nums;
+  margin: 7px 0 0;
 }
 .sortStage,
-.destinations {
+.sortTools {
   min-width: 0;
 }
-.sortPhoto {
-  height: clamp(280px, calc(100dvh - 346px), 950px);
+.sortPhoto,
+.sortDone {
+  height: var(--preview-h);
   background: var(--pale);
-  border-radius: 12px;
+  border-radius: 8px;
   overflow: hidden;
+}
+.sortPhoto img[hidden] {
+  display: none;
+}
+.sortPhoto {
   touch-action: pinch-zoom;
 }
 .sortPhoto img:not([hidden]),
 .sortPhoto video {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
   user-select: none;
 }
+.sortCaption {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 13px 1px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
 .sortCaption span {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.sortCaption span:first-child {
+  color: var(--secondary);
+  font-size: 14px;
+  flex: 1;
+}
+.sortCaption time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sortOrigin {
+  max-width: 35%;
+  border-left: 1px solid var(--line);
+  padding-left: 12px;
+}
+.sortTools {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  padding-top: 3px;
+}
+.sourcePicker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  gap: 11px;
+  height: 44px;
+  color: var(--secondary);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+}
+.sourcePicker > span {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.sourcePicker:focus-within,
+.sourcePicker:hover {
+  border-color: var(--accent);
+}
+.sourcePicker select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.sortActions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line);
+}
+.sortActions button {
+  flex-direction: column;
+  border-radius: 6px;
+  padding: 9px 0 7px;
+  gap: 6px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+.sortActions button:hover:enabled,
+.sortActions button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--tint);
+}
+.sortActions .sortTrash:hover:enabled {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.destinations {
+  padding: 18px 0;
+}
 .destinations > .fileRow {
   justify-content: space-between;
+  padding: 0;
+}
+.destinations h2 {
+  font: 700 19px/1.5 var(--serif);
+}
+.createDestination {
+  min-height: 34px;
+  font-size: 13px;
+  gap: 3px;
+  color: var(--accent);
+}
+.createDestination:hover {
+  color: var(--accent-strong);
+}
+.destinations > p {
+  margin: 4px 0 12px;
 }
 .destinations > input {
   width: 100%;
   margin-bottom: 10px;
 }
 .albumStrip {
-  max-height: calc(100dvh - 395px);
+  max-height: max(170px, calc(var(--preview-h) - 260px));
   overflow: auto;
+  scrollbar-width: thin;
 }
 .albumStrip button {
   width: 100%;
   justify-content: flex-start;
   gap: 13px;
-  padding: 16px 6px;
-  border-bottom: 1px solid var(--line);
+  padding: 9px 5px 9px 0;
+  border-radius: 6px;
   font-size: 15px;
   text-align: left;
 }
@@ -120,81 +236,201 @@
   color: var(--accent);
   background: var(--tint);
 }
-.albumStrip span {
+.albumStrip button:disabled {
+  opacity: 0.68;
+}
+.albumStrip img,
+.albumGlyph {
+  width: 48px;
+  height: 44px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 5px;
+}
+.albumGlyph {
+  background: var(--pale);
+  display: grid;
+  place-items: center;
+}
+.albumStrip span:not(.albumGlyph) {
   flex: 1;
   min-width: 0;
 }
 .albumStrip small {
   display: block;
   font-size: 12px;
-  margin: 3px 0 0;
+  margin: 2px 0 0;
 }
 .albumStrip kbd {
   font: 12px system-ui;
   color: var(--muted);
   border: 1px solid var(--line);
   padding: 3px 7px;
-  border-radius: 6px;
+  border-radius: 5px;
 }
 .swipeHints {
   display: none;
 }
+.intake {
+  border-top: 1px solid var(--line);
+  padding-top: 9px;
+}
+.intake summary {
+  list-style: none;
+  color: var(--secondary);
+  padding: 10px 0;
+}
+.intake summary::-webkit-details-marker {
+  display: none;
+}
+.intake summary svg:last-child {
+  margin-left: auto;
+}
+.intake[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.intake .fileRow {
+  min-width: 0;
+}
+.intake .fileRow > * {
+  flex: 1 1 100%;
+}
+.intake label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
 .sortDone {
+  display: grid;
+  align-content: center;
+  gap: 8px;
+  justify-items: center;
+  padding: 24px;
   text-align: center;
-  padding: 9vh 0;
 }
 .sortDone svg {
   color: var(--accent);
-  margin-bottom: 16px;
+  margin-bottom: 12px;
 }
-@media (max-width: 860px) {
-  .sortDesk {
-    display: block;
+@media (min-width: 861px) {
+  .sortTools {
+    padding-left: var(--gutter);
+    border-left: 1px solid var(--line);
   }
   .sortPhoto {
-    height: clamp(165px, calc(100dvh - 462px), 600px);
+    display: grid;
+    align-items: center;
+    height: auto;
+    min-height: min(400px, var(--preview-h));
+  }
+  .sortPhoto img:not([hidden]),
+  .sortPhoto video {
+    min-width: 0;
+    height: auto;
+    max-height: var(--preview-h);
+  }
+}
+@media (max-width: 860px) {
+  main.filingPage:not(.galleryPage, .booksPage) {
+    padding-bottom: calc(9px + var(--bar-bottom));
+  }
+  .inboxPage {
+    --preview-h: clamp(156px, calc(100svh - var(--header) - var(--bar-bottom) - 417px), 660px);
+    display: block;
   }
   .inboxPage .heading {
     gap: 10px;
-    flex-wrap: wrap;
+    margin-bottom: 12px;
   }
-  .inboxPage .intake {
-    margin: 0 0 12px;
-    padding: 1px 0;
+  .sortCaption {
+    padding-top: 8px;
+    font-size: 12px;
+    gap: 7px;
   }
-  .inboxPage .keyHints,
-  .albumStrip kbd {
-    display: none;
+  .sortCaption span:first-child {
+    font-size: 13px;
+  }
+  .sortOrigin {
+    padding-left: 7px;
+  }
+  .sortTools {
+    margin: 10px 0 0;
+    padding: 0;
+  }
+  .sourcePicker {
+    height: 40px;
+    font-size: 13px;
+  }
+  .sourcePicker select {
+    font-size: 16px;
+  }
+  .sortActions {
+    padding: 6px 0 2px;
+    border: none;
+  }
+  .sortActions button {
+    font-size: 12px;
+    gap: 3px;
   }
   .inboxPage .swipeHints {
     display: block;
     text-align: center;
     margin: 0;
+    font-size: 12px;
+  }
+  .destinations {
+    padding: 10px 0 8px;
+  }
+  .destinations h2 {
+    font-size: 17px;
   }
   .destinations > p {
-    margin: 0 0 8px;
+    font-size: 12px;
+    margin: 0 0 7px;
   }
   .albumStrip {
     display: flex;
-    gap: 9px;
+    gap: 8px;
     max-height: none;
     overflow: auto;
     scroll-snap-type: x proximity;
+    scrollbar-width: thin;
   }
   .albumStrip button {
     width: auto;
-    min-width: 122px;
-    max-width: 185px;
+    min-width: max(100px, calc((100% - 16px) / 3));
+    max-width: 180px;
     flex-shrink: 0;
-    border: 1px solid var(--line);
-    border-radius: 9px;
-    padding: 12px;
+    font-size: 13px;
+    gap: 6px;
+    padding: 4px 0;
     scroll-snap-align: start;
   }
+  .albumStrip img,
+  .albumGlyph {
+    width: 35px;
+    height: 35px;
+  }
+  .albumStrip button span:not(.albumGlyph),
   .albumStrip small {
-    max-width: 92px;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .albumStrip small {
+    font-size: 11px;
+  }
+  .albumStrip button > svg,
+  .albumStrip kbd {
+    display: none;
+  }
+  .intake {
+    padding-top: 2px;
+  }
+  .intake summary {
+    padding: 8px 0;
+  }
+  .intake .fileRow > * {
+    flex: 1 1 155px;
   }
 }

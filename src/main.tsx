@@ -93,11 +93,11 @@ const primary = [
   ['相册', Albums],
   ['视频', Video],
   ['收藏', Heart],
-  ['待整理', Inbox],
 ] as const
 const nav = [
   ...primary,
   ['智能搜索', Sparkles],
+  ['待整理', Inbox],
   ['图库文件夹', Folder],
   ['插件中心', Puzzle],
   ['资源监控', Activity],
@@ -919,14 +919,12 @@ function App({
     setAlbum(id)
     window.scrollTo(0, 0)
   }
-  const tabs = primary
-    .filter(([name]) => managed || name !== '待整理')
-    .map(([name, Icon]) => (
-      <button key={name} aria-current={page === name ? 'page' : undefined} onClick={() => go(name)}>
-        <Icon size={20} />
-        {name}
-      </button>
-    ))
+  const tabs = [...primary, ...(managed ? [['待整理', Inbox] as const] : [])].map(([name, Icon]) => (
+    <button key={name} aria-current={page === name ? 'page' : undefined} onClick={() => go(name)}>
+      <Icon size={20} />
+      {name}
+    </button>
+  ))
   return (
     <>
       <header data-collapsed={collapsed} className={page === '智能搜索' ? 'searching' : undefined}>
@@ -1060,6 +1058,7 @@ function App({
             )
             .map(([name, Icon]) => (
               <div key={name}>
+                {name === '待整理' && <div className="inboxDivider" role="separator" />}
                 {name === '图库文件夹' && <div className="navLabel">管理</div>}
                 <button
                   aria-label={mac && name === '智能搜索' ? '搜索' : name}
@@ -1120,7 +1119,9 @@ function App({
             ? 'galleryPage' + (months && months.length > 1 ? ' withTimeline' : '')
             : bookList
               ? 'booksPage'
-              : ''
+              : page === '待整理'
+                ? 'filingPage'
+                : ''
         }
       >
         {managed && page === '待整理' && (
