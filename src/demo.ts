@@ -1,4 +1,5 @@
 // One short-lived library per public tab. No browser storage, real accounts, files or timers.
+import { blocked, exampleTrees, inside, leafName, parentPath, plan } from './demoTree.ts'
 import { measured } from './demo-results.ts'
 import type { Insights } from './PluginDetails'
 import type { Media } from './library'
@@ -44,17 +45,6 @@ const MiB = 1024 ** 2
 const choice = (mount: string, relative = '') => ({ relative, token: mount + '-' + relative })
 const mountOf = (id: string) =>
   id === 's7-copy' ? '3' : id.includes('-') ? '2' : Number(id.slice(1)) < 9 ? '0' : '1'
-const directory = (m: Media) =>
-  m.id === 's7-copy'
-    ? '旅行照片'
-    : m.id.includes('-')
-      ? m.id.endsWith('-copy')
-        ? '原片副本'
-        : '小图'
-      : m.video
-        ? '视频'
-        : '照片'
-
 export function createDemo(samples: Media[], clock = Date.now) {
   const start = clock()
   let last = start,
@@ -124,8 +114,47 @@ export function createDemo(samples: Media[], clock = Date.now) {
     }
   }
   const hidden = new Set<string>()
+  const trees = exampleTrees()
+  const directory = (m: Media) => trees[Number(mountOf(m.id))].files[m.id]
+  function folderPlan(mount: string) {
+    const root = folders[Number(mount)]
+    const tree = trees[Number(mount)]
+    const files = Object.fromEntries(Object.entries(tree.files).filter(([id]) => !hidden.has(id)))
+    return plan(tree.roles, files, root.selection?.map((c) => c.relative) ?? [])
+  }
+  function layout() {
+    const groups: Record<string, string> = {}
+    const albums = []
+    const pending: string[] = []
+    for (const root of folders) {
+      if (!root.mode) continue
+      const data = folderPlan(root.id)
+      const tree = trees[Number(root.id)]
+      pending.push(...data.inbox)
+      for (const [path, ids] of data.albums) {
+        const id = root.id + '/' + path
+        for (const file of ids) groups[file] = id
+        const enabled = root.mode === 'rw' && !blocked(tree, path)
+        albums.push({
+          id,
+          name: leafName(path) || root.name,
+          relative: path,
+          source: root.name,
+          mount: root.id,
+          writable: enabled,
+          mode: enabled ? ('rw' as const) : ('ro' as const),
+          canEnable: root.mode === 'rw' && ![...tree.locked].some((p) => p !== path && inside(path, p)),
+        })
+      }
+    }
+    const names = albums.map((a) => a.name)
+    for (const a of albums)
+      if (names.indexOf(a.name) !== names.lastIndexOf(a.name))
+        a.name += ' · ' + [a.source, parentPath(a.relative)].filter(Boolean).join('/')
+    return { albums, groups, pending }
+  }
   const inScope = (m: Media, mount: string, relative: string) =>
-    mount === mountOf(m.id) && (!relative || directory(m) === relative)
+    mount === mountOf(m.id) && inside(directory(m), relative)
   function items() {
     return media.flatMap((m) => {
       const root = folders[Number(mountOf(m.id))]
@@ -135,17 +164,20 @@ export function createDemo(samples: Media[], clock = Date.now) {
         {
           ...m,
           folder: root.name,
-          writable: root.mode === 'rw',
-          relativeName: directory(m) + '/' + m.title + (m.video ? '.mp4' : '.webp'),
+          writable: root.mode === 'rw' && !blocked(trees[Number(root.id)], directory(m)),
+          filingMount: root.id,
+          relativeName: (directory(m) ? directory(m) + '/' : '') + m.title + (m.video ? '.mp4' : '.webp'),
         },
       ]
     })
   }
   function browse(mount: string, relative: string) {
-    const names = media.filter((m) => mountOf(m.id) === mount).map(directory)
+    const names = Object.keys(trees[Number(mount)].roles).filter(
+      (path) => path && parentPath(path) === relative,
+    )
     return {
       current: choice(mount, relative),
-      entries: relative ? [] : [...new Set(names)].map((s) => choice(mount, s)),
+      entries: names.map((s) => choice(mount, s)),
       after: null,
     }
   }
@@ -722,6 +754,9 @@ export function createDemo(samples: Media[], clock = Date.now) {
     scan,
     users,
     mountOf,
+    trees,
+    folderPlan,
+    layout,
     indexed: (plugin: Plugin, id: string) =>
       queues[plugin].installed && queues[plugin].jobs.get(id)?.state === 'complete',
   }

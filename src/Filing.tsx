@@ -15,6 +15,7 @@ import {
   Smartphone,
 } from 'lucide-react'
 import { showcase, type Media } from './library'
+import { blocked, inside } from './demoTree'
 import { simulation } from './operations'
 import './filing.css'
 
@@ -49,7 +50,6 @@ type Command = {
   confirm?: string
 }
 const empty: State = { folders: [], spaces: [], albums: [], count: 0 }
-const demoRoot = { id: 'coast', name: '镰仓的夏天', mode: 'rw', writable: true, canEnable: true } as const
 // The public tab simulates two uploads into one inbox. A server page can
 // contain only part of its queue, so it must never be filtered client-side.
 const demoSources = [
@@ -59,19 +59,30 @@ const demoSources = [
 function sourceOf(id: string) {
   return demoSources.find((d) => d.ids.includes(id))
 }
-const example: State = {
-  folders: [demoRoot],
-  spaces: [{ ...demoRoot, id: 'phone', name: '随身相机' }],
-  albums: ['海边日记', '街角散步', '山间徒步'].map((name, i) => ({
-    ...demoRoot,
-    name,
-    id: name,
-    base: 'phone',
-    mode: i === 2 ? 'ro' : 'rw',
-    writable: i !== 2,
-    canEnable: i !== 2,
-  })),
-  count: 4,
+function demoLocations(spaces: Place[], albums: Place[]): State {
+  const demo = simulation!
+  const folders = demo.folders.flatMap((f) =>
+    f.mode
+      ? (f.selection ?? []).map((c) => ({
+          id: 'root:' + f.id + '/' + c.relative,
+          mount: f.id,
+          relative: c.relative,
+          name: [f.name, c.relative].filter(Boolean).join(' / '),
+          writable: f.mode === 'rw' && !blocked(demo.trees[+f.id], c.relative),
+        }))
+      : [],
+  )
+  return {
+    folders,
+    albums,
+    count: 0,
+    spaces: spaces.flatMap((p) => {
+      const f = folders.find((f) => p.mount === f.mount && inside(p.relative!, f.relative))
+      if (!f) return []
+      const writable = f.writable && !blocked(demo.trees[+f.mount], p.relative!)
+      return [{ ...p, writable, mode: writable ? ('rw' as const) : ('ro' as const), canEnable: f.writable }]
+    }),
+  }
 }
 async function post(data: object, path = 'filing', part?: Blob) {
   if (showcase) throw Error('公开演示只使用示例照片')
@@ -93,7 +104,25 @@ function compatible(item: Media, p: Place) {
   return !item.filingMount || (item.filingMount === p.mount && (item.filingOwner || '') === (p.owner || ''))
 }
 export function useFiling(active: boolean, inbox: boolean, refresh: () => void, toast: (s: string) => void) {
-  const [state, set] = useState<State>(showcase ? example : empty)
+  const [saved, set] = useState<State>(
+    showcase
+      ? {
+          ...empty,
+          spaces: [
+            {
+              id: 'phone',
+              name: '手机备份',
+              relative: '手机备份',
+              mount: '0',
+              source: '镰仓的夏天',
+              writable: true,
+            },
+          ],
+        }
+      : empty,
+  )
+  const layout = simulation?.layout()
+  const state = layout ? demoLocations(saved.spaces, layout.albums) : saved
   const [items, show] = useState<Media[]>([])
   const [undo, remember] = useState<string[]>([])
   const [waiting, wait] = useState(false)
@@ -101,27 +130,12 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
     ticket = useRef(0)
   const [source, selectSource] = useState('')
   const [queue, order] = useState(['s0', 's2', 's4', 's5'])
-  const [groups, assign] = useState<Record<string, string>>({
-    s1: '街角散步',
-    s3: '街角散步',
-    s6: '街角散步',
-    s7: '海边日记',
-    s8: '海边日记',
-    ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => ['s' + (i + 9), '山间徒步'])),
-  })
-  const history = useRef(new Map<string, { id: string; prev: string; pending: boolean }>())
+  const groups: Record<string, string> = layout?.groups ?? {}
+  const history = useRef(new Map<string, { id: string; from: string; to: string }>())
+  const pending = new Set(layout?.pending)
+  const ordered = [...new Set([...queue, ...pending])].filter((id) => pending.has(id))
   const sample = simulation?.items() ?? []
-  const visible = queue.flatMap((id) =>
-    sample
-      .filter((m) => m.id === id)
-      .map((m) => ({
-        ...m,
-        canFile:
-          m.writable &&
-          state.spaces[0].writable &&
-          state.albums.find((a) => a.id === groups[m.id])?.writable !== false,
-      })),
-  )
+  const visible = ordered.flatMap((id) => sample.filter((m) => m.id === id))
   const matches = (id: string) => !source || source === (sourceOf(id)?.id ?? 'folders')
   const filtered = source ? visible.filter((m) => matches(m.id)) : visible
   const sources = showcase
@@ -137,7 +151,15 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
   const other = visible.filter((m) => !sourceOf(m.id)).length
   if (other || source === 'folders') sources.push({ id: 'folders', name: '其他目录', count: other })
   // An undo must not move a different person's item outside the active view.
-  const lastMove = undo.find((token) => matches(history.current.get(token)?.id ?? ''))
+  const lastMove = undo.find(
+    (token) => !simulation || (history.current.has(token) && matches(history.current.get(token)!.id)),
+  )
+  function rulesChanged() {
+    history.current.clear()
+    remember([])
+    selectSource('')
+    refresh()
+  }
   async function load() {
     if (showcase || !active) return
     const id = ++ticket.current
@@ -162,41 +184,73 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
   }, [active, inbox])
   function simulate(d: Command) {
     const id = d.media!
+    const demo = simulation!
     if (d.action === 'mode') {
-      const change = (p: Place): Place =>
-        d.id === p.id ? { ...p, writable: d.mode === 'rw', mode: d.mode === 'rw' ? 'rw' : 'ro' } : p
-      set({ ...state, spaces: state.spaces.map(change), albums: state.albums.map(change) })
+      const place = [...state.spaces, ...state.albums].find((p) => p.id === d.id)
+      if (!place || (d.mode === 'rw' && !place.canEnable)) throw Error('上级目录只读')
+      const tree = demo.trees[Number(place.mount)]
+      if (d.mode === 'ro') tree.locked.add(place.relative!)
+      else tree.locked.delete(place.relative!)
     }
-    if (['space', 'album'].includes(d.action)) {
-      const list = d.action === 'space' ? 'spaces' : 'albums'
-      if (state[list].some((a) => a.name === d.name)) throw Error('已有同名目录')
-      set({ ...state, [list]: [...state[list], { ...demoRoot, id: d.name!, name: d.name!, base: d.base }] })
-      return { id: d.name! }
+    if (d.action === 'space' || d.action === 'album') {
+      const base = [...state.spaces, ...state.folders].find((p) => p.id === d.base)
+      if (!base?.writable) throw Error('上级目录只读')
+      const tree = demo.trees[Number(base.mount)]
+      const name = d.name!.trim()
+      if (!name || /[/\\]/.test(name) || ['.', '..'].includes(name)) throw Error('请填写单个目录名')
+      const path = [base.relative, name].filter(Boolean).join('/')
+      if (Object.hasOwn(tree.roles, path)) throw Error('已有同名目录，可直接修改它的相册归属')
+      tree.roles[path] = d.action === 'space' ? 'inbox' : 'album'
+      const key = base.mount + '/' + path
+      if (d.action === 'space')
+        set({
+          ...saved,
+          spaces: [
+            ...saved.spaces,
+            {
+              id: 'space:' + key,
+              mount: base.mount,
+              relative: path,
+              writable: true,
+              owner: d.owner,
+              name,
+              source: demo.folders[Number(base.mount)].name,
+            },
+          ],
+        })
+      return { id: key }
     }
-    if (d.action === 'move') {
-      const token = 'undo-' + Date.now()
-      history.current.set(token, { id, prev: groups[id], pending: queue.includes(id) })
-      assign({ ...groups, [id]: d.album! })
-      order((q) => q.filter((i) => i !== id))
-      return { undo: token }
-    }
-    if (d.action === 'undo') {
-      const old = history.current.get(d.token!)!
-      assign({ ...groups, [old.id]: old.prev })
-      if (old.pending) order((q) => [old.id, ...q.filter((i) => i !== old.id)])
+    if (d.action === 'move' || d.action === 'undo') {
+      const old = d.action === 'undo' ? history.current.get(d.token!) : undefined
+      const file = old?.id ?? id
+      const m = demo.items().find((m) => m.id === file)
+      const tree = demo.trees[Number(m?.filingMount)]
+      const dest = demo.layout().albums.find((a) => a.id === d.album)
+      const to = old?.from ?? dest?.relative
+      if (
+        !m?.writable ||
+        !tree ||
+        to === undefined ||
+        blocked(tree, to) ||
+        (old ? tree.files[file] !== old.to : dest?.mount !== m.filingMount || !dest?.writable)
+      )
+        throw Error('请检查来源和目标的读写权限')
+      const from = tree.files[file]
+      tree.files[file] = to
+      if (old) {
+        history.current.delete(d.token!)
+        order((q) => [file, ...q.filter((i) => i !== file)])
+      } else {
+        const token = crypto.randomUUID()
+        history.current.set(token, { id: file, from, to })
+        return { undo: token }
+      }
     }
     if (d.action === 'trash') {
-      simulation!.trash(id, true)
-      order((q) => q.filter((i) => i !== id))
+      if (!sample.find((m) => m.id === id)?.writable) throw Error('来源只读')
+      demo.trash(id, true)
     }
-    if (d.action === 'skip') order((q) => [...q.filter((i) => i !== id), id])
-    if (d.action === 'queue') {
-      const extra = (d.ids ?? sample.filter((m) => !groups[m.id] && m.writable).map((m) => m.id)).filter(
-        (id) => !queue.includes(id),
-      )
-      order([...queue, ...extra])
-      return { added: extra.length }
-    }
+    if (d.action === 'skip') order([...ordered.filter((i) => i !== id), id])
     return {}
   }
   async function run(data: Command) {
@@ -230,6 +284,7 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
     !(showcase ? groups[item.id] === a.id : item.collections?.includes(a.id))
   return {
     ...state,
+    rulesChanged,
     items: showcase ? filtered : items,
     count: showcase ? filtered.length : state.count,
     sample,
@@ -430,7 +485,7 @@ export function AlbumPanel({ s, item, done }: { s: Store; item?: Media; done: ()
                   : ''}
             </button>
           ))}
-          {!ro && (
+          {!ro && !showcase && (
             <button
               className="soft"
               onClick={async () => {
@@ -476,7 +531,7 @@ export function AlbumPanel({ s, item, done }: { s: Store; item?: Media; done: ()
   )
 }
 export function AlbumMode({ s, id }: { s: Store; id: string }) {
-  const p = s.albums.find((a) => a.id === id)
+  const p = s.albums.find((a) => (showcase ? a.name : a.id) === id)
   return p ? <Mode s={s} p={p} /> : null
 }
 // Include samples to avoid resuming an unrelated same-size file with an
@@ -584,11 +639,16 @@ function Intake({ s }: { s: Store }) {
     <details className="intake" open={(!s.remaining && !showcase) || undefined}>
       <summary>
         <Upload size={16} />
-        上传与导入
+        {showcase ? '上传' : '上传与导入'}
         <ChevronDown size={15} />
       </summary>
       {showcase ? (
-        <p>演示只使用示例影像。部署后可上传照片、视频或文件夹。</p>
+        <p>
+          公开演示不读取你的文件。
+          <a className="textBtn" href="#folder-tree">
+            用示例文件夹预览相册归属
+          </a>
+        </p>
       ) : base ? (
         <>
           <p>
@@ -649,7 +709,7 @@ function Intake({ s }: { s: Store }) {
       ) : (
         <p>请先在「图库文件夹」中新建可写图库，或联系管理员分配。</p>
       )}
-      {current && (
+      {current && !showcase && (
         <div className="fileRow">
           <Choice options={options} id={current.id} choose={pick} />
           <button
@@ -884,7 +944,9 @@ export function InboxView({
               </button>
             </div>
             <p>
-              {item.canFile === false ? '来源只读，无法移动或删除原件。' : '选中相册会移动原件，保留收藏。'}
+              {item.canFile === false || (showcase && !item.writable)
+                ? '来源只读，无法移动或删除原件。'
+                : '选中相册会移动原件，保留收藏。'}
             </p>
             {s.albums.length > 6 && (
               <input

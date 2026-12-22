@@ -269,6 +269,7 @@ function demoPanel(): TaskPanel | undefined {
 }
 function demoPage(): Page {
   if (!showcase) return '图库'
+  if (location.hash === '#folder-tree') return '图库文件夹'
   if (demoPanel() || location.hash === '#tasks' || location.hash === '#colab') return '插件中心'
   return nav.find(([name]) => links[name] === location.hash)?.[0] ?? '图库'
 }
@@ -433,7 +434,7 @@ function App({
       }
       setFocus(null)
       const panel = demoPanel()
-      go(demoPage())
+      go(demoPage(), false, location.hash === '#folder-tree')
       selectPanel(panel)
     }
     if (['#photo', '#video'].includes(location.hash)) followLink()
@@ -736,7 +737,7 @@ function App({
     setTaskPanel(panel)
     setTaskFilter('全部')
   }
-  function go(next: Page, discover = false) {
+  function go(next: Page, discover = false, folderTree = false) {
     setDrawer(false)
     setJumped(undefined)
     if (disk && (next === '相册' || next === '收藏')) shared.sync()
@@ -744,7 +745,12 @@ function App({
     selectPanel()
     setPluginTab(discover ? '未安装' : '已安装')
     setPage(next)
-    if (showcase) history.replaceState(null, '', location.pathname + location.search + links[next])
+    if (showcase)
+      history.replaceState(
+        null,
+        '',
+        location.pathname + location.search + (folderTree ? '#folder-tree' : links[next]),
+      )
     setAlbum('')
     setSortOpen(false)
     setSheet(null)
@@ -1577,6 +1583,7 @@ function App({
         {page === '图库文件夹' && managed && !reader && (
           <>
             <FolderPicker
+              onTreeSave={filing.rulesChanged}
               store={store}
               done={async (text) => {
                 setSheet(null)
@@ -1584,12 +1591,13 @@ function App({
                 go('图库')
                 await changed(text)
               }}
-            />
-            <FilingLocations s={filing} />
-            <div className="tool folderExtras">
-              <ScanSchedule ocr={ocr} />
-              <Trash store={store} changed={changed} />
-            </div>
+            >
+              <FilingLocations s={filing} />
+              <div className="tool folderExtras">
+                <ScanSchedule ocr={ocr} />
+                <Trash store={store} changed={changed} />
+              </div>
+            </FolderPicker>
           </>
         )}
         {managed && !reader && page === '资源监控' && (

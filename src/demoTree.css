@@ -1,0 +1,490 @@
+.treeEditor {
+  --indent: clamp(14px, 1.45vw, 22px);
+  --gutter: clamp(20px, 2.45vw, 40px);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  margin-top: -12px;
+}
+.treeEditor
+  :is(
+    button,
+    .treeBack,
+    .treeHeader,
+    .treeModes,
+    .treePresets,
+    .treeFilter,
+    .treeSelect,
+    .treeZoom,
+    .treeLine,
+    .treeCrumb,
+    .treeTitle,
+    .treeRoles,
+    .treePreviewTitle,
+    .treeGroup,
+    .treePhotos,
+    .treeFoot,
+    .treeTotals,
+    .treeActions,
+    .treeApplied
+  ) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.treeEditor
+  :is(
+    .treeBack,
+    .treeRange,
+    .treeNote,
+    .treeCrumb,
+    .treeZoom,
+    .treePreviewTitle span,
+    .treeGroup small,
+    .treeTotals span,
+    .treeReset
+  ) {
+  color: var(--muted);
+  font-size: 13px;
+}
+.treeEditor :is(.treeBack, .treeRange, .treeZoom, .treeCrumb) {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.treeEditor
+  :is(
+    .treeBack button,
+    .treeRange,
+    .treeZoom button,
+    .treeTitle button,
+    .treeReset,
+    .treeCrumb button
+  ):hover:not(:disabled) {
+  color: var(--accent);
+}
+.treeEditor svg {
+  flex: none;
+}
+.treeEditor :is(.treeHeader, .treeTitle, .treePreviewTitle, .treeFoot) {
+  justify-content: space-between;
+}
+.treeEditor .treeHeader {
+  margin: 10px 0 18px;
+  gap: 15px;
+}
+.treeHeader h1 {
+  font: 600 clamp(32px, 3.1vw, 48px) / 1.25 var(--serif);
+  margin: 0 0 5px;
+}
+.treeEditor :is(.treeModes, .treeRoles) {
+  padding: 3px;
+  background: var(--pale);
+  border-radius: 8px;
+  gap: 2px;
+  flex: none;
+}
+.treeEditor :is(.treeModes, .treeRoles) button {
+  font-size: 13px;
+  color: var(--secondary);
+  padding: 0 14px;
+  border-radius: 6px;
+  min-height: 34px;
+  justify-content: center;
+}
+.treeEditor :is(.treeModes, .treeRoles) button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: 0 1px 4px #0001;
+  font-weight: 600;
+}
+.treeEditor .treePresets {
+  flex-wrap: wrap;
+  gap: 9px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.treePresets span {
+  margin-right: 10px;
+  font-size: 13px;
+  color: var(--secondary);
+}
+.treeEditor .treePresets button {
+  font-size: 13px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  padding: 8px 16px;
+  justify-content: center;
+}
+.treePresets button:hover:not(:disabled),
+.treePresets button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--tint);
+}
+.treeNote {
+  margin: 10px 0 15px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.treeColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.18fr) minmax(310px, 1fr);
+  border-top: 1px solid var(--line);
+}
+.treeList,
+.treeInspector {
+  min-width: 0;
+  padding: 20px 0;
+}
+.treeList {
+  padding-right: var(--gutter);
+}
+.treeEditor .treeFilter {
+  gap: 14px;
+  margin-bottom: 12px;
+}
+.treeEditor .treeFilter label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: var(--pale);
+  min-width: 0;
+  flex: 1;
+  border-radius: 6px;
+  color: var(--muted);
+  padding: 0 10px;
+}
+.treeFilter input {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  height: 36px;
+  width: 100%;
+  min-width: 0;
+  font-size: 14px;
+}
+.treeSelect {
+  position: relative;
+}
+.treeSelect select {
+  font-size: 13px;
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 8px 18px 8px 0;
+  color: var(--secondary);
+  cursor: pointer;
+}
+.treeSelect svg {
+  pointer-events: none;
+  position: absolute;
+  right: 0;
+}
+.treeEditor :is(.treeFilter button, .treeTitle button, .treeBatchChild, .treeApplied a) {
+  color: var(--accent);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.treeEditor :is(.treeFilter button, .treeTitle button, .treeBatchChild, .treeApplied a):hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.treeEditor .treeZoom {
+  padding: 2px 0 10px;
+}
+.treeRows {
+  overflow-y: auto;
+  max-height: clamp(272px, calc(100svh - 490px), 550px);
+  scrollbar-width: thin;
+  scroll-padding: 12px;
+}
+.treeEditor .treeLine {
+  height: 41px;
+  gap: 0;
+  border-radius: 6px;
+}
+.treeLine:hover {
+  background: var(--pale);
+}
+.treeLine[data-selected='true'] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.treeEditor .treeExpand {
+  width: 28px;
+  height: 100%;
+  flex: none;
+  color: var(--muted);
+  justify-content: center;
+}
+.treeExpand[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.treeEditor .treePick {
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  padding-right: 12px;
+}
+.treePick span:first-of-type,
+.treeGroup > span {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.treePick small,
+.treeCount,
+.treePick svg {
+  color: var(--muted);
+}
+.treePick small,
+.treeCount {
+  font-size: 12px;
+}
+.treeCount {
+  text-align: right;
+  min-width: 1.4em;
+}
+.treeLine[data-role='album'] :is(small, .treePick svg) {
+  color: var(--positive);
+}
+.treeLine[data-role='inbox'] :is(small, .treePick svg) {
+  color: var(--warn);
+}
+.treeLine[data-selected='true'] .treePick :is(small, svg, span) {
+  color: var(--accent);
+  font-weight: 600;
+}
+.treeInspector {
+  padding-left: var(--gutter);
+  border-left: 1px solid var(--line);
+}
+.treeTitle {
+  margin: 6px 0 14px;
+}
+.treeTitle h2,
+.treeConfirm h2 {
+  font: 600 25px/1.4 var(--serif);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.treeEditor .treeRoles button {
+  flex: 1;
+  padding: 0 4px;
+}
+.treeInspector p,
+.treeConfirm p {
+  font-size: 13px;
+  color: var(--secondary);
+  line-height: 1.7;
+  margin: 10px 0;
+}
+.treePreview {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  margin-top: 18px;
+}
+.treePreviewTitle {
+  margin-bottom: 8px;
+}
+.treeEditor .treeGroup {
+  min-height: 48px;
+  gap: 14px;
+}
+.treeEditor .treePhotos {
+  gap: 3px;
+  width: 108px;
+  flex: none;
+}
+.treePhotos img {
+  width: 34px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+.treeGroup small {
+  font-size: 13px;
+}
+.treeEditor .treeCaution {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--warn);
+  line-height: 1.65;
+}
+.treeCaution svg {
+  align-self: flex-start;
+  margin-top: 3px;
+}
+.treeEditor .treeFoot {
+  position: sticky;
+  bottom: var(--bar-bottom);
+  z-index: 2;
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+  background: var(--paper);
+}
+.treeEditor :is(.treeTotals, .treeActions, .treeApplied) {
+  gap: 18px;
+}
+.treeEditor .treeApplied {
+  font-size: 13px;
+  color: var(--positive);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.treeEditor .treeConfirm {
+  margin: auto;
+  max-width: min(430px, calc(100% - 32px));
+  padding: 28px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+}
+.treeConfirm::backdrop {
+  background: #16161675;
+}
+.treeConfirm .treeActions {
+  justify-content: flex-end;
+  margin-top: 22px;
+  gap: 12px;
+}
+.treeConfirm .icon {
+  float: right;
+}
+@media (max-width: 1100px) {
+  .treeEditor {
+    --indent: 14px;
+    --gutter: 16px;
+  }
+  .treeEditor .treeFilter,
+  .treeEditor .treePick {
+    gap: 7px;
+  }
+  .treeEditor .treePick {
+    padding-right: 6px;
+  }
+}
+@media (max-width: 960px) {
+  .treeEditor {
+    margin: 0 auto;
+    max-width: 690px;
+  }
+  .treeColumns {
+    display: block;
+  }
+  .treeList {
+    padding: 12px 0;
+  }
+  .treeRows {
+    max-height: clamp(175px, 27svh, 320px);
+  }
+  .treeInspector {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    padding: 14px 0;
+  }
+  .treeEditor .treeFilter input {
+    font-size: 16px;
+  }
+}
+@media (max-width: 640px) {
+  .treeEditor {
+    --indent: clamp(10px, 3.4vw, 16px);
+  }
+  .treeEditor .treeHeader {
+    margin: 9px 0 12px;
+    gap: 6px;
+    align-items: flex-start;
+  }
+  .treeHeader h1 {
+    font-size: 26px;
+  }
+  .treeEditor .treeRange {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .treeEditor .treeModes button {
+    font-size: 12px;
+    padding: 0 10px;
+    min-height: 32px;
+  }
+  .treeModes svg,
+  .treePresets span {
+    display: none;
+  }
+  .treeEditor .treePresets {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    padding-top: 12px;
+  }
+  .treeEditor .treePresets button {
+    padding: 7px 4px;
+  }
+  .treeEditor .treeNote {
+    margin: 8px 0 10px;
+    font-size: 12px;
+  }
+  .treeEditor .treeFilter {
+    margin-bottom: 6px;
+    gap: 9px;
+  }
+  .treeEditor .treeLine {
+    height: 40px;
+  }
+  .treeEditor .treeExpand {
+    width: 27px;
+  }
+  .treeEditor .treeCrumb {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .treeEditor .treeTitle {
+    margin: 3px 0 8px;
+  }
+  .treeTitle h2 {
+    font-size: 21px;
+  }
+  .treeEditor .treeFoot {
+    flex-wrap: wrap;
+    padding: 9px 0;
+    gap: 8px;
+  }
+  .treeEditor .treeTotals {
+    flex: 1;
+    display: grid;
+    grid-template-columns: max-content max-content;
+    gap: 4px 9px;
+  }
+  .treeTotals strong {
+    grid-column: 1/-1;
+    font-size: 13px;
+  }
+  .treeEditor .treeApplied {
+    justify-content: flex-start;
+    width: 100%;
+  }
+  .treeEditor .treeTotals span,
+  .treeEditor .treeReset {
+    font-size: 12px;
+  }
+  .treeReset svg {
+    display: none;
+  }
+  .treeEditor :is(.treeActions, .treeApplied) {
+    gap: 10px;
+  }
+  .treeActions :is(.primary, .soft) {
+    font-size: 13px;
+    min-height: 38px;
+    padding: 0 12px;
+  }
+  .treeEditor .treeConfirm {
+    padding: 20px;
+  }
+}
