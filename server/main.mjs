@@ -210,19 +210,19 @@ export async function createApp({
         void desktop.download()
         return json(desktop.downloadStatus())
       }
-      if (!data || Object.keys(data).length !== 1 || !['add', 'models'].includes(data.action))
+      if (!data || Object.keys(data).length !== 1 || !['add', 'select', 'models'].includes(data.action))
         return send(400)
       if (desktop.picking || desktop.downloadStatus?.().phase === 'loading') return send(409)
       desktop.picking = true
       try {
-        const config = await desktop.pick(data.action)
+        const config = await desktop.pick(data.action === 'select' ? 'add' : data.action)
         if (!config) return send(204)
         if (!valid()) return send(401)
         if (data.action === 'models') {
           await desktop.models(config)
           return json({ installed: true })
         }
-        const id = await catalog.attach(config, valid)
+        const id = await catalog.attach(config, valid, data.action === 'select')
         desktop.remember(config.nativeId)
         return json({ id })
       } catch (error) {
@@ -449,12 +449,18 @@ export async function createApp({
       }
       if (path === '/api/v1/filing') {
         if (req.method !== 'POST' || req.headers['content-type'] !== 'application/json') return send(415)
-        const { data, error } = await readJson(req, 65536)
+        const { data, error } = await readJson(req, reader ? 65536 : 6 * 1024 * 1024)
         if (error || !data) return send(error || 400)
         try {
           if (data.action === 'trash') {
-            await catalog.modify(data.media, 'trash', { ...data, confirm: data.confirm }, scope, valid)
-            return json({ ok: true })
+            const completed = await catalog.modify(
+              data.media,
+              'trash',
+              { ...data, confirm: data.confirm },
+              scope,
+              valid,
+            )
+            return json({ ok: true, completed })
           }
           return json(await catalog.organize(data, scope, session.user.id, valid))
         } catch (e) {

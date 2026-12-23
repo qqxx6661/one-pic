@@ -65,7 +65,7 @@ export function absolutePath(base: string, relative = '') {
 }
 
 // The mount grants a ceiling on access. Inside it each row only owns its direct files.
-export const blocked = (tree: Tree, path: string) => tree.locked.has(path)
+export const blocked = (tree: Pick<Tree, 'locked'>, path: string) => tree.locked.has(path)
 export const directoryLimit = 1000
 const byPath = new Intl.Collator('zh-CN', { numeric: true })
 
@@ -81,7 +81,7 @@ export function overflow(paths: string[]) {
     : ''
 }
 
-export type Directory = { path: string; role: Role; direct: string[] }
+export type Directory = { path: string; role: Role; direct: string[]; count?: number }
 export function plan(roles: Roles, files: Record<string, string>, paths: string[]) {
   const rows = new Map<string, Directory>()
   const albums = new Map<string, string[]>()

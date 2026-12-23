@@ -194,7 +194,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             panel.resolvesAliases = false
             panel.prompt = models ? "安装模型" : "添加到图库"
             panel.message = models ? "选择解压后的 One Pic 模型文件夹。只复制已验证的三个模型文件。" : "包含子文件夹。读写时删除会将原件移到图库回收站，磁盘不可写时自动只读。"
-            let toggle = NSButton(checkboxWithTitle:"允许读写，可在图库文件夹中切换",target:nil,action:nil)
+            let toggle = NSButton(checkboxWithTitle:"允许读写，可在文件夹管理中切换",target:nil,action:nil)
             toggle.state = .on
             toggle.sizeToFit()
             if !models { panel.accessoryView = toggle; panel.isAccessoryViewDisclosed = true }

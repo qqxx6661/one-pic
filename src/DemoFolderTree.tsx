@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import { ChevronDown, Folder, Search } from 'lucide-react'
 import { leafName, plan, type Roles } from './demoTree'
-import type { FolderInfo } from './Folders'
-import { simulation } from './operations'
+import { type Folder as FolderInfo, treeFor, canWrite, pathFor } from './directoryModel'
 
 type Report = ReturnType<typeof plan>
 
@@ -35,11 +34,10 @@ export function FlatFolders({
   onChange: (next: Roles) => void
 }) {
   const [query, search] = useState('')
-  const demo = simulation!
-  const tree = demo.trees[+root.id]
+  const tree = treeFor(root)
   const filter = query.trim().toLowerCase()
   const all = [...report.rows.values()]
-  const rows = all.filter((row) => demo.pathFor(root, row.path).toLowerCase().includes(filter))
+  const rows = all.filter((row) => pathFor(root, row.path).toLowerCase().includes(filter))
   return (
     <>
       <p className="mountHint">已平铺为 {all.length} 个独立文件夹。每行只包含本层影像，可以逐行调整。</p>
@@ -55,8 +53,8 @@ export function FlatFolders({
                 const action = e.target.value
                 const next = { ...roles }
                 for (const row of rows) {
-                  if (action === 'inbox' && !demo.canWrite(root.id, row.path)) continue
-                  if (action === 'auto' && !row.direct.length) continue
+                  if (action === 'inbox' && !canWrite(root, row.path)) continue
+                  if (action === 'auto' && !(row.count ?? row.direct.length)) continue
                   next[row.path] = action === 'inbox' ? 'inbox' : 'album'
                 }
                 onChange(next)
@@ -73,7 +71,7 @@ export function FlatFolders({
           </label>
         </div>
         <div className="flatList">
-          {rows.map(({ path, direct, role }) => {
+          {rows.map(({ path, direct, role, count }) => {
             const name = leafName(path) || root.name
             const existing = tree.roles[path] === 'album' || tree.labels.has(path)
             const label = labels.get(path)?.trim() || name
@@ -85,10 +83,10 @@ export function FlatFolders({
                     {name}
                     {!path ? '（根目录）' : ''}
                   </strong>
-                  <span>{direct.length} 项</span>
+                  <span>{count ?? direct.length} 项</span>
                   <small>
-                    {demo.pathFor(root, path)}
-                    {!demo.canWrite(root.id, path) && ' · 只读'}
+                    {pathFor(root, path)}
+                    {!canWrite(root, path) && ' · 只读'}
                   </small>
                   {(existing || role === 'album') && (
                     <small className="flatTitle">
@@ -98,7 +96,7 @@ export function FlatFolders({
                 </div>
                 <div className="flatChoice" role="group" aria-label={(path || root.name) + '的归属'}>
                   <button
-                    disabled={!demo.canWrite(root.id, path)}
+                    disabled={!canWrite(root, path)}
                     aria-pressed={role === 'inbox'}
                     onClick={() => onChange({ ...roles, [path]: 'inbox' })}
                   >

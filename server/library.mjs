@@ -1,3 +1,4 @@
+import { folderRules, visibleChild } from './folder-rules.mjs'
 import { uploads } from './uploads.mjs'
 import { filingStore, check } from './filing.mjs'
 import { importPreviewLists } from './desktop-collections.mjs'
@@ -14,7 +15,7 @@ import { key, mountStore, version, inside, prepareState } from './mounts.mjs'
 import { constants } from 'node:fs'
 import { lstat, open, opendir, realpath } from 'node:fs/promises'
 import { dirname, extname, join, relative } from 'node:path'
-import { matchesScope, target, visibleDirectory } from './directories.mjs'
+import { matchesScope, target } from './directories.mjs'
 import { taskRegistry } from './tasks.mjs'
 import { collectionStore } from './collections.mjs'
 import { mediaPages } from './pages.mjs'
@@ -109,7 +110,8 @@ export async function library(
   let ready = false
   let revision = 0
   let backgroundRevision = 0
-  const filing = filingStore(db, mounts, () => {
+  const rules = folderRules(db, mounts, types, { ...options, covers: () => previews?.installed })
+  const filing = filingStore(db, mounts, rules, () => {
     backgroundRevision = ++revision
   })
   const incoming = uploads(db, filing, types, space)
@@ -131,11 +133,11 @@ export async function library(
       throw error
     }
   }
-  async function scan(changedRoot, scheduled = false) {
+  async function scan(changedRoot, scheduled = false, edit) {
     filing.recover()
     walking = true
     try {
-      await walk(changedRoot, scheduled)
+      await walk(changedRoot, scheduled, edit)
       scanFailed = !!lastScan?.unavailable
       if (!scanFailed) syncedAt = Date.now()
     } catch (err) {
@@ -145,7 +147,8 @@ export async function library(
       walking = false
     }
   }
-  async function walk(changedRoot, scheduled) {
+  async function walk(changedRoot, scheduled, edit) {
+    const batch = rules.scan(edit)
     const entries = []
     const stats = { added: 0, updated: 0, removed: 0, reused: 0, live: 0 }
     let walked = 0,
@@ -163,25 +166,20 @@ export async function library(
         throw error
       }
     }
-    async function visit(root, folder) {
+    async function visit(root, folder, decide) {
+      let collect = decide ? decide(folder) : true,
+        checked = false
+      if (collect === 'skip') return
       if ((await realpath(folder)) !== folder) throw Error('Directory changed')
       for await (const dirent of await opendir(folder)) {
         if (scheduled && (closed || space.diskLow())) throw Error('Automatic scan interrupted')
         if (scanDelayMs && ++walked % 512 === 0) await sleep(workload.plan().scanMs)
         if (dirent.isSymbolicLink() || dirent.name.startsWith('.')) continue
         // QTS can expose recycle bins and snapshots inside a shared folder.
-        if (dirent.isDirectory() && !visibleDirectory(dirent.name)) continue
-        if (
-          options.desktop &&
-          dirent.isDirectory() &&
-          /(?:\.(?:photoslibrary|photolibrary|app|bundle|framework|package|library|sparsebundle)|^#recycle$|^System Volume Information$)/i.test(
-            dirent.name,
-          )
-        )
-          continue
+        if (dirent.isDirectory() && !visibleChild(dirent.name, options.desktop)) continue
         const path = join(folder, dirent.name)
         if (dirent.isDirectory()) {
-          await visit(root, path)
+          await visit(root, path, decide)
           continue
         }
         const ext = extname(path).toLowerCase()
@@ -189,6 +187,11 @@ export async function library(
           types.get(ext) ??
           (options.desktop && { '.m4v': 'video/mp4', '.tiff': 'image/tiff', '.tif': 'image/tiff' }[ext])
         if (!dirent.isFile() || !type) continue
+        if (!collect && !checked) {
+          collect = decide(folder, true)
+          checked = true
+        }
+        if (!collect) continue
         const alias = filing.identity(root.id, path)
         const id = alias.id
         const prev = previous.get(id)
@@ -252,7 +255,7 @@ export async function library(
           stats.unavailable = (stats.unavailable ?? 0) + 1
           continue
         }
-        await visit(root, folder)
+        await visit(root, folder, batch.start(root, choice))
         visited.push([root, choice])
       }
     }
@@ -264,6 +267,8 @@ export async function library(
     db.exec('BEGIN IMMEDIATE')
     try {
       if (changedRoot) mounts.persist(changedRoot)
+      batch.commit()
+      if (batch.stats.addedFolders || batch.stats.readOnlyFolders) Object.assign(stats, batch.stats)
       stats.removed = db
         .prepare(
           `DELETE FROM media WHERE rowid NOT IN (SELECT rid FROM seen)
@@ -295,6 +300,7 @@ export async function library(
           DELETE FROM pairs`)
       incoming.reconcile()
       filing.reconcile()
+      rules.reconcile()
       const automatic = registry.priority.policy().automatic && (stats.added > 0 || stats.updated > 0)
       if (automatic) ocr.onScan()
       vision.onScan(automatic)
@@ -319,7 +325,14 @@ export async function library(
       }
     }
     // Background scans must not invalidate an in-progress page on a quiet library.
-    if (!scheduled || stats.added || stats.updated || stats.removed) {
+    if (
+      !scheduled ||
+      stats.added ||
+      stats.updated ||
+      stats.removed ||
+      stats.addedFolders ||
+      stats.readOnlyFolders
+    ) {
       revision++
       backgroundRevision = revision
     }
@@ -593,12 +606,30 @@ export async function library(
     },
     async organize(data, scope, actor, valid = () => true) {
       await prepare(true)
-      return exclusive(() => {
+      return exclusive(async () => {
         check(valid(), 401)
         filing.recover()
-        if (data.action === 'state') return filing.list(scope)
+        if (
+          ['directories', 'previewFolders', 'saveFolders', 'dismissFolder', 'removeEmpty'].includes(
+            data.action,
+          )
+        ) {
+          check(!scope, 403)
+          if (data.action === 'directories') return { ...rules.list(), scannedAt: syncedAt }
+          if (data.action === 'previewFolders') {
+            const result = await rules.preview(data)
+            check(valid(), 401)
+            return result
+          }
+          if (data.action === 'saveFolders') return rules.configure(data, valid, scan)
+          if (data.action === 'dismissFolder') return rules.dismiss(data)
+          const result = await rules.removeEmpty(data, valid)
+          backgroundRevision = ++revision
+          return result
+        }
+        if (data.action === 'state') return filing.list(scope, data.source)
         if (data.action === 'pending')
-          return { items: filing.pending(scope, data.limit).map((r) => present(r, scope)) }
+          return { items: filing.pending(scope, data.limit, data.source).map((r) => present(r, scope)) }
         return filing.apply(data, scope, actor) ?? { ok: true }
       })
     },
@@ -621,8 +652,11 @@ export async function library(
         await scan()
         return list()
       }),
-    folders: () => mounts.status(options.containerPaths),
-    attach: (config, valid) =>
+    folders: () => ({
+      ...mounts.status(options.containerPaths),
+      ...(rules.notices() ? { notices: rules.notices() } : {}),
+    }),
+    attach: (config, valid, selectOnly = false) =>
       exclusive(async () => {
         if (!options.desktop || !valid()) throw Object.assign(Error(), { status: 403 })
         prepareState([config], database)
@@ -634,7 +668,8 @@ export async function library(
           existing.nativeId = config.nativeId
           mounts.verify(existing)
           try {
-            if (!config.preferWrite) existing.mode = 'ro'
+            if (selectOnly && existing.allowWrite) return existing.id
+            if (!config.preferWrite && existing.mode) existing.mode = 'ro'
             // Renew the grant without widening a selection or escalating the saved mode.
             ready = false
             await scan(existing)
@@ -650,6 +685,13 @@ export async function library(
         }
         const root = mounts.register(config, true)
         try {
+          if (selectOnly) {
+            root.preferWrite = !!config.preferWrite
+            root.selection = []
+            root.mode = null
+            mounts.persist(root)
+            return root.id
+          }
           ready = false
           await scan(root)
           return root.id
@@ -703,6 +745,7 @@ export async function library(
           vision.reconcile()
           duplicates.reconcile()
           scenes.reconcile()
+          if (!scope) return rules.completion(row)
         }
       }),
     close() {

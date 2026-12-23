@@ -25,6 +25,7 @@ type Place = {
   id: string
   name: string
   writable: boolean
+  managed?: boolean
   mode?: 'rw' | 'ro'
   canEnable?: boolean
   base?: string
@@ -33,7 +34,15 @@ type Place = {
   source?: string
   owner?: string
 }
-type State = { folders: Place[]; spaces: Place[]; albums: Place[]; count: number }
+type Source = { id: string; name: string; count: number }
+type State = {
+  sources?: Source[]
+  remaining?: number
+  folders: Place[]
+  spaces: Place[]
+  albums: Place[]
+  count: number
+}
 type Command = {
   action: string
   id?: string
@@ -134,12 +143,16 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
   const lock = useRef(false),
     ticket = useRef(0)
   const [source, setSource] = useState('')
-  const [completed, setCompleted] = useState<CompletedFolder>()
+  const [completed, setCompleted] = useState<
+    CompletedFolder & { source?: string; token?: string; revision?: string }
+  >()
   // Leaving the prompt is the default choice. Keeping a folder needs no write.
   function selectSource(id: string) {
     setCompleted(undefined)
+    if (!showcase && source !== id) show([])
     setSource(id)
   }
+  const diskMoves = useRef(new Map<string, string>())
   const [queue, order] = useState(['s0', 's2', 's4', 's5'])
   const groups: Record<string, string> = layout?.groups ?? {}
   const history = useRef(new Map<string, { id: string; from: string; to: string }>())
@@ -170,20 +183,45 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
     opt.name = simulation!.pathFor(simulation!.folders[+opt.id.slice(0, i)], opt.id.slice(i + 1))
   }
   // Filter by the original directory. The file has already moved to the destination.
-  const undoSource = completed ? completed.mount + '/' + completed.path : source
+  const undoSource = completed?.source ?? (completed ? completed.mount + '/' + completed.path : source)
   const lastMove = undo.find((token) => {
-    if (!simulation) return true
+    if (!simulation) return !undoSource || diskMoves.current.get(token) === undoSource
     const move = history.current.get(token)
     return move && (!undoSource || undoSource === simulation.mountOf(move.id) + '/' + move.from)
   })
-  function finishFolder(choice: 'keep' | 'remove') {
-    if (!simulation || !completed || lock.current) return
+  async function finishFolder(choice: 'keep' | 'remove') {
+    if (!completed || lock.current) return
     const { mount, path, name } = completed
-    selectSource('')
     if (choice === 'keep') {
+      selectSource('')
       toast('已保留「' + name + '」，新影像会继续加入待整理')
       return
     }
+    if (!simulation) {
+      lock.current = true
+      wait(true)
+      try {
+        await post({
+          action: 'removeEmpty',
+          mount,
+          path,
+          token: completed.token,
+          revision: completed.revision,
+        })
+        remember(undo.filter((token) => diskMoves.current.get(token) !== completed.source))
+        refresh()
+        toast('已移出「' + name + '」，文件和相册均已保留')
+      } catch (e) {
+        toast(error(e))
+      } finally {
+        lock.current = false
+        wait(false)
+        selectSource('')
+        void load('')
+      }
+      return
+    }
+    selectSource('')
     if (!simulation.removeCompleted(completed)) {
       toast('文件夹内容或归属已变化，未移出图库')
       return
@@ -198,17 +236,18 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
   }
   function rulesChanged() {
     history.current.clear()
+    diskMoves.current.clear()
     remember([])
     selectSource('')
     refresh()
   }
-  async function load() {
+  async function load(selected = source) {
     if (showcase || !active) return
     const id = ++ticket.current
     try {
       const [s, p] = await Promise.all([
-        post({ action: 'state' }),
-        inbox ? post({ action: 'pending' }) : null,
+        post({ action: 'state', source: selected }),
+        inbox ? post({ action: 'pending', source: selected }) : null,
       ])
       if (ticket.current === id) {
         set(s)
@@ -223,7 +262,7 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
     return () => {
       ticket.current++
     }
-  }, [active, inbox])
+  }, [active, inbox, source])
   function simulate(d: Command) {
     const id = d.media!
     const demo = simulation!
@@ -317,6 +356,14 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
     wait(true)
     try {
       const result = showcase ? simulate(data) : await post(data)
+      if (!showcase) {
+        if (result.undo) diskMoves.current.set(result.undo, result.source)
+        if (data.action === 'undo') {
+          setCompleted(undefined)
+          diskMoves.current.delete(data.token!)
+        }
+        if (inbox && result.completed) setCompleted(result.completed)
+      }
       if (result.undo) remember((prev) => [result.undo, ...prev.slice(0, 19)])
       if (data.action === 'undo') remember((prev) => prev.filter((token) => token !== data.token))
       if (data.action === 'queue') toast('已加入待整理 · ' + result.added + ' 项')
@@ -346,12 +393,12 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
     items: showcase ? filtered : items,
     count: showcase ? filtered.length : state.count,
     sample,
-    sources,
+    sources: showcase ? sources : (state.sources ?? []),
     source,
     selectSource,
     completed,
     finishFolder,
-    remaining: showcase ? visible.length : state.count,
+    remaining: showcase ? visible.length : (state.remaining ?? state.count),
     groups,
     run,
     move,
@@ -433,7 +480,7 @@ export function FilingLocations({ s }: { s: Store }) {
         <>
           <div className="fileRow">
             <Choice options={s.folders} id={selected.id} choose={where} />
-            {!showcase && (
+            {!showcase && !selected.managed && (
               <button className="soft" onClick={browse}>
                 {after ? '下一页目录' : '关联已有子目录为相册'}
               </button>
@@ -801,8 +848,16 @@ export function InboxView({
   const [item, next] = s.completed ? [] : s.items
   const selected =
     s.sources.find((opt) => opt.id === s.source) ??
-    (showcase && s.source ? { id: s.source, name: sourceName(s.source), count: 0 } : undefined)
-  const origin = item && (showcase ? sourceName(sourceOf(item.id)) : item.folder)
+    (s.source
+      ? { id: s.source, name: showcase ? sourceName(s.source) : (s.completed?.name ?? '当前来源'), count: 0 }
+      : undefined)
+  const origin =
+    item &&
+    (showcase
+      ? sourceName(sourceOf(item.id))
+      : s.source
+        ? selected?.name
+        : (item.relativeName?.split(/[\\/]/).at(-2) ?? item.folder))
   const trashLabel = item?.live
     ? '实况照片受保护'
     : item && (!item.writable || item.canFile === false)
@@ -810,9 +865,13 @@ export function InboxView({
       : '移入回收站 · Delete'
   const [filter, search] = useState('')
   const touch = useRef<number[]>([])
+  const keepButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (s.completed && !s.waiting) keepButton.current?.focus({ preventScroll: true })
+  }, [s.completed, s.waiting])
   function finish(choice: 'keep' | 'remove') {
     search('')
-    s.finishFolder(choice)
+    void s.finishFolder(choice)
   }
   const albums = s.albums.filter((a) => a.name.toLowerCase().includes(filter.toLowerCase()))
   const skip = () => s.count > 1 && s.run({ action: 'skip', media: item.id })
@@ -932,10 +991,15 @@ export function InboxView({
               移出只停止收录，不会删除任何文件。
             </p>
             <div className="folderDecision">
-              <button className="primary" autoFocus onClick={() => finish('keep')}>
+              <button
+                className="primary"
+                ref={keepButton}
+                disabled={s.waiting}
+                onClick={() => finish('keep')}
+              >
                 保留文件夹
               </button>
-              <button className="soft" onClick={() => finish('remove')}>
+              <button className="soft" disabled={s.waiting} onClick={() => finish('remove')}>
                 移出图库
               </button>
             </div>
@@ -1090,7 +1154,7 @@ export function InboxView({
             </div>
           </section>
         )}
-        <Intake s={s} />
+        {!s.completed && <Intake s={s} />}
       </section>
     </section>
   )

@@ -906,3 +906,30 @@
     margin-bottom: 14px;
   }
 }
+.legacyFolders {
+  margin: 16px 0 24px;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--secondary);
+  font-size: 14px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.legacyFolders summary {
+  cursor: pointer;
+  color: var(--ink);
+}
+.legacyFolders small {
+  display: block;
+  color: var(--muted);
+}
+.sourceChoices {
+  min-width: 0;
+}
+.sourceChoices .mountOption {
+  width: 100%;
+}
+.sourceChoices .textBtn {
+  margin: 10px 0 6px;
+}

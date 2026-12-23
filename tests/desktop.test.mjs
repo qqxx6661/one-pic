@@ -88,6 +88,28 @@ test('desktop picker is private to an authenticated admin, enforces the grant an
   assert.equal(root.allowWrite, false)
   assert.equal((await bind('rw', { confirmWrite: true })).status, 403)
   assert.equal(await readFile(join(path, 'one.jpg'), 'utf8'), 'example')
+  // Both native hosts use the two-step picker. Cancelling must not publish files.
+  const second = join(base, '相机')
+  await mkdir(second)
+  await writeFile(join(second, 'new.jpg'), 'example')
+  picked = { ...config, path: second, nativeId: 'second', preferWrite: false }
+  const { id: mount } = await (await call('v1/desktop', { action: 'select' })).json()
+  const filing = async (data) => (await call('v1/filing', data)).json()
+  const preview = await filing({ action: 'previewFolders', mount })
+  assert.equal(preview.root.preferWrite, false)
+  assert.equal(preview.rows.length, 1)
+  assert.equal((await (await call('media')).json()).length, 1)
+  await filing({
+    action: 'saveFolders',
+    mount,
+    base: preview.base,
+    revision: preview.root.version,
+    changes: [{ path: '', token: mount, role: 'album', name: '旅行', access: 'ro' }],
+  })
+  const folders = await filing({ action: 'directories' })
+  assert.equal(folders.roots[1].rows[0].name, '旅行')
+  assert.equal(folders.roots[1].rows[0].mode, 'ro')
+  assert.equal((await (await call('media')).json()).length, 2)
 })
 
 test('the 0.1 Mac album import matches bookmark + relative path + inode once and keeps old directories read-only', async (t) => {

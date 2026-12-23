@@ -19,7 +19,16 @@ func desktopCheck(_ web: WKWebView) async {
             }
             try {
               await request(seed?'setup':'login',{username:'check',password:'test desktop 42'})
-              if(seed)await request('v1/desktop',{action:'add'})
+              const filing = data => request('v1/filing',data)
+              if(seed) {
+                const {id:mount}=await request('v1/desktop',{action:'select'})
+                const draft=await filing({action:'previewFolders',mount})
+                if(!draft.rows.length || draft.root.selection.length)return 'premature import'
+                await filing({action:'saveFolders',mount,base:draft.base,revision:draft.root.version,confirmWrite:true,
+                  changes:draft.rows.map(r=>({path:r.path,token:r.token,role:'album',name:'照片与视频',access:'rw'}))})
+              }
+              const directory=(await filing({action:'directories'})).roots[0]
+              if(!directory.rows.some(r=>r.name==='照片与视频') || !directory.selection[0].managed)return 'lost folder rules'
               const folders=(await request('v1/folders')).folders
               if(folders.length!==1 || folders[0].mode!==(seed?'rw':'ro'))return 'unexpected scope '+JSON.stringify(folders)
               const items=await request('media')

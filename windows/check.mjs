@@ -88,6 +88,17 @@ try {
     confirmWrite: true,
   })
   const filing = async (data) => (await call('/api/v1/filing', data)).json()
+  const plan = await filing({ action: 'previewFolders', mount: root.id })
+  assert.ok(plan.rows.length)
+  await filing({
+    action: 'saveFolders',
+    mount: root.id,
+    base: plan.base,
+    revision: plan.root.version,
+    confirmWrite: true,
+    changes: plan.rows.map((r) => ({ path: r.path, token: r.token, role: 'inbox', access: 'rw' })),
+  })
+  assert.equal((await filing({ action: 'state' })).count, 2)
   const {
     folders: [{ id: base }],
   } = await filing({ action: 'state' })
@@ -96,6 +107,9 @@ try {
   const { undo } = await filing({ action: 'move', album, media: row.id, location: row.placement })
   assert.deepEqual(await readFile(join(path, '家庭', '0.webp')), await readFile('public/demo/0.webp'))
   await filing({ action: 'undo', token: undo })
+  const { roots } = await filing({ action: 'directories' })
+  assert.ok(roots[0].rows.some((r) => r.kind === 'album' && r.name === '家庭'))
+  assert.equal((await filing({ action: 'state' })).count, 2)
   console.log('Passed Windows private host, account, folder, image and video preview, move and undo')
 } finally {
   server.stdin.end()

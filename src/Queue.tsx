@@ -31,6 +31,7 @@ export function SyncStatus({
   videos,
   scan,
   folders,
+  discoveries,
   ocr,
   ai,
 }: {
@@ -42,6 +43,7 @@ export function SyncStatus({
   videos: number
   scan: () => void
   folders: () => void
+  discoveries?: number
 }) {
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -87,7 +89,7 @@ export function SyncStatus({
   const failed = !scanning && state?.failed
   const label = scanning ? '扫描中' : failed ? '同步异常' : state?.at ? '已同步' : '待同步'
   const totals = photos.toLocaleString() + ' 张照片 · ' + videos.toLocaleString() + ' 个视频'
-  const notices = open ? (simulation?.notices() ?? []) : []
+  const notices = open ? (simulation?.notices().length ?? discoveries ?? 0) : 0
   const rows = open ? queueRows(ocr, ai, photos, videos) : []
   const Icon = scanning || (!state?.at && !failed) ? RefreshCw : failed ? CircleAlert : CircleCheck
   return (
@@ -120,7 +122,7 @@ export function SyncStatus({
             )
           )}
           <p>{state?.next ? '下次检查 ' + stamp(state.next) : '未安排下次检查'}</p>
-          {notices.length > 0 && (
+          {notices > 0 && (
             <button
               className="textBtn"
               onClick={() => {
@@ -128,7 +130,7 @@ export function SyncStatus({
                 folders()
               }}
             >
-              查看新发现的文件夹 · {notices.length}
+              查看新发现的文件夹 · {notices}
             </button>
           )}
           {rows.length > 0 && (

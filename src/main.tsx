@@ -380,7 +380,8 @@ function App({
     toast,
   )
   useEffect(() => {
-    if (disk && (sheet === 'album' || page === '相册' || page === '文件夹管理')) void filing.load()
+    if (disk && (sheet === 'album' || page === '相册' || page === '待整理' || page === '文件夹管理'))
+      void filing.load()
   }, [generation, page, sheet])
   const albums: Album[] = disk ? shared.albums : localAlbums
   function liked(item: Media) {
@@ -534,10 +535,12 @@ function App({
       setMediaCount(Number(res.headers.get('X-OnePic-Items')))
       const changes = res.headers.get('X-OnePic-Scan')
       if (refresh && changes) {
-        const { added, updated, removed, reused, live } = JSON.parse(changes)
+        const { added, updated, removed, reused, live, addedFolders, readOnlyFolders } = JSON.parse(changes)
         toast(
-          `新增 ${added} · 更新 ${updated} · 移出索引 ${removed} · 复用 ${reused}` +
-            (live ? ` · 实况 ${live} 组` : ''),
+          addedFolders || readOnlyFolders
+            ? `新增待整理目录 ${addedFolders} · 只读待关联 ${readOnlyFolders}，请查看文件夹管理`
+            : `新增 ${added} · 更新 ${updated} · 移出索引 ${removed} · 复用 ${reused}` +
+                (live ? ` · 实况 ${live} 组` : ''),
         )
       }
       setGeneration((n) => n + 1)
@@ -749,7 +752,7 @@ function App({
     setTaskFilter('全部')
   }
   function go(next: Page, discover = false, folderTree = false) {
-    if (showcase && page === '待整理' && next !== '待整理') filing.selectSource('')
+    if (page === '待整理' && next !== '待整理') filing.selectSource('')
     if (showcase && next === '文件夹管理') resetFolders((v) => v + 1)
     setDrawer(false)
     setJumped(undefined)
@@ -1033,6 +1036,7 @@ function App({
               videos={videos}
               scan={() => void scan(true)}
               folders={() => go('文件夹管理')}
+              discoveries={store.notices}
             />
           ) : mac ? (
             page !== '文件夹管理' && (
@@ -1599,7 +1603,10 @@ function App({
           <>
             <FolderPicker
               key={folderVisit}
-              onTreeSave={filing.rulesChanged}
+              onTreeSave={() => {
+                filing.rulesChanged()
+                if (!showcase) void scan()
+              }}
               demoActions={{
                 scanning: busy,
                 scan: () => void scan(true),

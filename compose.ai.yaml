@@ -9,7 +9,7 @@ services:
     volumes:
       - onepic-inference:/run/onepic-ai:ro
   onepic-ai:
-    image: "${ONEPIC_AI_IMAGE:-ghcr.io/qqxx6661/one-pic:ai-0.22.0}"
+    image: "${ONEPIC_AI_IMAGE:-ghcr.io/qqxx6661/one-pic:ai-0.23.0}"
     network_mode: none
     restart: "on-failure:3"
     read_only: true

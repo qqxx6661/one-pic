@@ -17,7 +17,7 @@ export type FolderInfo = {
   selection?: Choice[]
 }
 type Trashed = { id: string; mount: string; title: string; created: number }
-type Storage = { folders: FolderInfo[]; trash: Trashed[]; offline?: string[] }
+type Storage = { notices?: number; folders: FolderInfo[]; trash: Trashed[]; offline?: string[] }
 type Action = 'restore' | 'purge'
 
 export function useFolders(lock: () => void, toast: (text: string) => void) {
@@ -67,14 +67,14 @@ export function useFolders(lock: () => void, toast: (text: string) => void) {
   }
   return {
     ...data,
-    async pick() {
+    async pick(selectOnly = false) {
       if (!desktop || saving) return false
       setSaving(true)
       try {
         const r = await fetch('/api/v1/desktop', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'add' }),
+          body: JSON.stringify({ action: selectOnly ? 'select' : 'add' }),
         })
         if (r.status === 401) {
           lock()
@@ -83,6 +83,7 @@ export function useFolders(lock: () => void, toast: (text: string) => void) {
         if (r.status === 204) return false
         if (!r.ok) throw Error()
         await refresh()
+        if (selectOnly) return (await r.json()).id as string
         return true
       } catch {
         toast('未能添加，请检查目录授权、磁盘连接或是否与已选文件夹重叠。')

@@ -255,7 +255,7 @@ export function AccountGate({ children, brand }: { children: (u: User) => ReactN
           <p>
             {desktop
               ? localSetup
-                ? '创建本机 的本机账号，下一步选择图库文件夹。与 NAS 账号相互独立。'
+                ? '创建本机管理员账号，下一步选择文件夹。与 NAS 账号相互独立。'
                 : setup || recovery
                   ? '请使用本机管理员恢复码。普通用户请联系管理员。'
                   : pair

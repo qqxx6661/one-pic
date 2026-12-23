@@ -75,7 +75,7 @@ function writable(folder) {
     return false
   }
 }
-export function filingStore(db, mounts, changed) {
+export function filingStore(db, mounts, rules, changed) {
   db.exec(`
  CREATE TABLE IF NOT EXISTS inbox(media TEXT PRIMARY KEY,root TEXT NOT NULL,ordinal INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS inbox_order ON inbox(ordinal,media);
@@ -131,6 +131,7 @@ export function filingStore(db, mounts, changed) {
     for (;;) {
       const row = byPath.get(root.id, name)
       if (row) return row
+      if (name === rel && rules.current(root, dirname(path))) return
       if (!name) break
       name = name.includes('/') ? name.slice(0, name.lastIndexOf('/')) : ''
     }
@@ -174,7 +175,7 @@ export function filingStore(db, mounts, changed) {
       })
   function canChange(row, scope) {
     const root = mounts.roots.find((r) => r.id === row.mount)
-    if (!root?.allowWrite || root.mode !== 'rw') return false
+    if (!root?.allowWrite || root.mode !== 'rw' || !rules.access(root, dirname(row.path), true)) return false
     const l = source(root, row.path)
     return (
       (!scope || l?.owner === scope.user) &&
@@ -185,7 +186,10 @@ export function filingStore(db, mounts, changed) {
   function checkSource(row, scope) {
     const root = mounts.get(row.mount)
     check(
-      root.mode === 'rw' && root.allowWrite && matchesScope(root, row.path),
+      root.mode === 'rw' &&
+        root.allowWrite &&
+        matchesScope(root, row.path) &&
+        rules.access(root, dirname(row.path), true),
       403,
       '来源只读，无法移动或删除',
     )
@@ -204,7 +208,7 @@ export function filingStore(db, mounts, changed) {
     const owned = mounts.personal().filter((p) => p.active && p.owner === scope.user)
     return [scope.json, JSON.stringify(owned)]
   }
-  function list(scope) {
+  function list(scope, selected) {
     const folders = [],
       spaces = [],
       albums = []
@@ -214,13 +218,14 @@ export function filingStore(db, mounts, changed) {
         for (const c of r.selection) {
           try {
             const p = target(mounts.get(r.id), c)
-            if (source(r, join(p, 'file'))) continue
+            if (!rules.access(r, p, false) || (source(r, join(p, 'file')) && !rules.current(r, p))) continue
             folders.push({
               id: c.token,
+              ...(rules.managed(r, c) && { managed: true }),
               mount: r.id,
               relative: c.relative,
               name: [r.name, c.relative].filter(Boolean).join(' / '),
-              writable: r.mode === 'rw' && r.allowWrite && writable(p),
+              writable: r.mode === 'rw' && r.allowWrite && writable(p) && rules.access(r, p, true),
             })
           } catch {}
         }
@@ -249,13 +254,37 @@ export function filingStore(db, mounts, changed) {
       } catch {}
     }
     const allowed = scope ? ownInbox(scope) : ''
-    const summary = db
+    const grouped = db
       .prepare(
-        'SELECT count(*) n FROM inbox i JOIN media m ON m.id=i.media AND i.root=m.mount WHERE m.parent IS NULL' +
-          allowed,
+        `SELECT m.mount,onepic_dir(m.path) AS dir,count(*) AS n
+      FROM inbox i JOIN media m ON m.id=i.media AND i.root=m.mount
+      WHERE m.parent IS NULL ${allowed} GROUP BY m.mount,onepic_dir(m.path) ORDER BY min(i.ordinal)`,
       )
-      .get(...inboxArgs(scope))
-    return { folders, spaces, albums, count: summary.n }
+      .all(...inboxArgs(scope))
+    const sources = grouped.map(({ mount, dir, n }) => ({
+      id: key(mount + '\0' + dir),
+      name: basename(dir),
+      count: n,
+    }))
+    const names = new Set()
+    const repeated = new Set()
+    for (const src of sources) {
+      if (names.has(src.name)) repeated.add(src.name)
+      names.add(src.name)
+    }
+    sources.forEach((src, i) => {
+      if (repeated.has(src.name)) src.name = scope ? src.name + ' · ' + (i + 1) : grouped[i].dir
+    })
+    const remaining = sources.reduce((sum, row) => sum + row.count, 0)
+    const count = selected ? (sources.find((row) => row.id === selected)?.count ?? 0) : remaining
+    return {
+      folders,
+      spaces,
+      albums,
+      count,
+      remaining,
+      sources: [{ id: '', name: '全部来源', count: remaining }, ...sources],
+    }
   }
   function base(id, scope, write) {
     const space = loc.get(id)
@@ -268,7 +297,12 @@ export function filingStore(db, mounts, changed) {
       const c = root.selection.find((x) => x.token === id)
       if (c) {
         const p = target(mounts.get(root.id), c)
-        check(root.mode && !source(root, join(p, 'file')), 403)
+        check(
+          root.mode &&
+            rules.access(root, p, write) &&
+            (!source(root, join(p, 'file')) || rules.current(root, p)),
+          403,
+        )
         if (write) check(root.allowWrite && root.mode === 'rw' && writable(p), 403, '需要可写的图库文件夹')
         return { root, path: p, owner: '', relative: c.relative }
       }
@@ -291,6 +325,7 @@ export function filingStore(db, mounts, changed) {
       )
     const rel = [from.relative, name].filter(Boolean).join('/')
     const path = join(from.path, name)
+    check(!rules.current(from.root, path), 409, '目录已有管理记录，请通过文件夹管理恢复或调整设置')
     check(!byPath.get(from.root.id, rel), 409, '此目录已关联')
     const id = isAlbum || bind ? randomBytes(16).toString('hex') : randomUUID()
     if (isAlbum || bind)
@@ -319,12 +354,17 @@ export function filingStore(db, mounts, changed) {
           // Internal collection keys are unique even for identically named albums of two accounts.
           db.prepare('INSERT INTO collections VALUES(?,?)').run(id, 'album:' + id)
         }
+        const managed =
+          (isAlbum || bind) &&
+          !from.owner &&
+          !loc.get(data.base) &&
+          rules.created(from.root, d, id, name, mode)
         db.prepare('INSERT INTO locations VALUES(?,?,?,?,?,?,?,?)').run(
           id,
           from.root.id,
           rel,
           d.token,
-          isAlbum || bind ? data.base : null,
+          managed ? 'directory' : isAlbum || bind ? data.base : null,
           name,
           owner,
           mode,
@@ -351,7 +391,10 @@ export function filingStore(db, mounts, changed) {
       check(data.confirmWrite === true, 403)
       resolve({ ...row, mode: 'rw' }, scope, true)
     }
-    db.prepare('UPDATE locations SET mode=? WHERE id=?').run(data.mode, row.id)
+    transaction(db, () => {
+      db.prepare('UPDATE locations SET mode=? WHERE id=?').run(data.mode, row.id)
+      rules.mode(row, data.mode)
+    })
     changed()
   }
   function indexAlbum(l, path) {
@@ -429,7 +472,7 @@ export function filingStore(db, mounts, changed) {
       for (const id of data.ids) {
         const row = item.get(id)
         check(row && !row.parent && (!scope || scope.allows(id)), 404)
-        if (scope) checkSource(row, scope)
+        if (scope || rules.current(mounts.get(row.mount), dirname(row.path))) checkSource(row, scope)
         added += enqueue.run(row.id, row.mount, n++).changes
       }
     }
@@ -453,14 +496,15 @@ export function filingStore(db, mounts, changed) {
       ...(!row.parent && { canFile: canChange(row, scope) }),
     }
   }
-  function pending(scope, limit = 12) {
+  function pending(scope, limit = 12, selected) {
+    check(!selected || typeof selected === 'string', 400)
     check(Number.isInteger(limit) && limit > 0 && limit <= 48, 400)
     return db
       .prepare(
         `SELECT m.* FROM inbox i JOIN media m ON m.id=i.media AND i.root=m.mount
-  WHERE m.parent IS NULL ${scope ? ownInbox(scope) : ''} ORDER BY i.ordinal,i.media LIMIT ?`,
+  WHERE m.parent IS NULL ${scope ? ownInbox(scope) : ''} ${selected ? ' AND onepic_source(m.mount,onepic_dir(m.path))=?' : ''} ORDER BY i.ordinal,i.media LIMIT ?`,
       )
-      .all(...inboxArgs(scope), limit)
+      .all(...inboxArgs(scope), ...(selected ? [selected] : []), limit)
   }
   function skip(id, scope) {
     check(!scope || scope.allows(id), 404)
@@ -616,7 +660,12 @@ export function filingStore(db, mounts, changed) {
       throw e
     }
     changed()
-    return { id: row.id, undo: undo ? null : token }
+    return {
+      id: row.id,
+      undo: undo ? null : token,
+      source: key(row.mount + '\0' + dirname(row.path)),
+      completed: !scope && !undo ? rules.completion(row) : undefined,
+    }
   }
   function destination(data, scope) {
     const space = loc.get(data.space)

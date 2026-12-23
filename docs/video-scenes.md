@@ -1,6 +1,6 @@
 # 视频智能分段与详情时间轴
 
-[体验视频时间轴](https://qqxx6661.github.io/one-pic/?v=0.22.0#video) · [展开分段插件](https://qqxx6661.github.io/one-pic/?v=0.22.0#scenes) · [手机示例](preview/player-mobile.webp)
+[体验视频时间轴](https://qqxx6661.github.io/one-pic/?v=0.23.0#video) · [展开分段插件](https://qqxx6661.github.io/one-pic/?v=0.23.0#scenes) · [手机示例](preview/player-mobile.webp)
 
 1. 升级到 0.20.0 后，管理员在「插件中心 → 未安装」找到「视频智能分段」，展开并安装。只用主容器和 CPU。新装和升级都默认关闭。
 2. 在「已安装」展开该插件，先挑一个有视频的文件夹加入队列。已有视频不会因安装而全库重跑。全局自动入队开启时，之后扫描到的新增和替换视频也会加入。可给文件夹加急、调整插件顺序、暂停、续跑或清理索引。

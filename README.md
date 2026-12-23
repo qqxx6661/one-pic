@@ -2,15 +2,17 @@
 
 一个面向个人 NAS 的私有图库。目标是在没有 GPU 和外部服务时也能浏览照片、播放视频。需要时再安装插件，按画面或文字找到视频里的具体时刻，读到能跳回原片的全片总结。
 
-**0.22.0**　[试用待整理](https://qqxx6661.github.io/one-pic/?v=0.22.0#inbox) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
+**0.23.0**　[文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.23.0#folders) · [试用待整理](https://qqxx6661.github.io/one-pic/?v=0.23.0#inbox) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
 
-[统一目录相册](docs/filing.md)支持按账号建立图库、分块上传、滑动和键盘整理。更换相册会移动磁盘原件，来源和目标都需要读写权限。旧版相册升级时不自动搬动原件。桌面端可一键下载本机模型，按需启用硬件加速。
+Docker、Windows 和 macOS 现可逐个管理嵌套目录。每层可关联完整相册，读写目录还可选待整理。扫描发现的可写新目录自动加入待整理，只读目录等你确认。整理完可保留空文件夹或移出图库。[升级保留旧范围、相册和权限](docs/folder-rollout.md)，按需启用新规则。
 
-**0.21.0**　[图库文件夹](https://qqxx6661.github.io/one-pic/?v=0.22.0#folders)可以从多个映射中追加子目录，已选范围和权限保持不变。桌面浏览器本机模式可只读关联电脑上的文件夹。[资源监控](https://qqxx6661.github.io/one-pic/?v=0.22.0#resources)内置最近约十分钟的曲线，重启后重新采集。[从 0.20 升级](docs/nas.md#从-github-拉取和升级) · [客户端与安装方式](docs/platforms.md)
+**0.22.0**　[统一目录相册](docs/filing.md)支持按账号建立图库、分块上传、滑动和键盘整理。更换相册会移动磁盘原件，来源和目标都需要读写权限。旧版相册升级时不自动搬动原件。桌面端可一键下载本机模型，按需启用硬件加速。
 
-**0.20.0**　[视频时间轴](https://qqxx6661.github.io/one-pic/?v=0.22.0#video)合并镜头、画面文字和检索标签。可选的[视频智能分段插件](docs/video-scenes.md)在主容器使用 CPU 检测切换，按需读取代表画面。[从 0.19 升级](docs/nas.md#从-github-拉取和升级) · [H5 与跨平台规划](docs/platforms.md)
+**0.21.0**　[文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.23.0#folders)可以从多个映射中追加子目录，已选范围和权限保持不变。桌面浏览器本机模式可只读关联电脑上的文件夹。[资源监控](https://qqxx6661.github.io/one-pic/?v=0.23.0#resources)内置最近约十分钟的曲线，重启后重新采集。[从 0.20 升级](docs/nas.md#从-github-拉取和升级) · [客户端与安装方式](docs/platforms.md)
 
-**0.19.0**　桌面端可切换[图标侧栏](https://qqxx6661.github.io/one-pic/?v=0.22.0&nav=icons)。在[插件中心](docs/navigation.md)展开插件即可管理任务、查看结果和修改设置。「资源监控」按插件对齐 CPU、内存和存储用量。[从 0.18 升级](docs/nas.md#从-github-拉取和升级)
+**0.20.0**　[视频时间轴](https://qqxx6661.github.io/one-pic/?v=0.23.0#video)合并镜头、画面文字和检索标签。可选的[视频智能分段插件](docs/video-scenes.md)在主容器使用 CPU 检测切换，按需读取代表画面。[从 0.19 升级](docs/nas.md#从-github-拉取和升级) · [H5 与跨平台规划](docs/platforms.md)
+
+**0.19.0**　桌面端可切换[图标侧栏](https://qqxx6661.github.io/one-pic/?v=0.23.0&nav=icons)。在[插件中心](docs/navigation.md)展开插件即可管理任务、查看结果和修改设置。「资源监控」按插件对齐 CPU、内存和存储用量。[从 0.18 升级](docs/nas.md#从-github-拉取和升级)
 
 **0.18.1**　桌面端恢复常驻左侧导航。图库、相册和查看器共用日间、夜间与跟随系统三种外观。支持相册封面、影集轮播、查看器胶片条与[从照片直达查重分组](docs/photo-comparison.md#从单张照片进入)。[从 0.18.0 升级](docs/nas.md#从-github-拉取和升级)
 
@@ -26,21 +28,21 @@
 
 **0.13.0**　[本地账号和文件夹授权](docs/access-control.md)支持首次注册、普通账号、跨设备登录及 NAS 本地找回密码。新增[同步状态、优先队列与视频画面检索](docs/queue.md)，可按文件夹加急照片、视频或文字任务。
 
-**0.12.0**　[后台维护与验收](docs/maintenance.md)包含定时增量扫描、自动建立画面索引、按文件夹清理与重建、磁盘余量保护、推理断线恢复和搜索过滤。左侧新增独立的「资源监控」和「图库文件夹」。全局处理支持低占用、自动调节和全速。缩略图可单独安装或卸载。0.12 仍使用单个共享图库密码。
+**0.12.0**　[后台维护与验收](docs/maintenance.md)包含定时增量扫描、自动建立画面索引、按文件夹清理与重建、磁盘余量保护、推理断线恢复和搜索过滤。左侧新增独立的「资源监控」和「文件夹管理」。全局处理支持低占用、自动调节和全速。缩略图可单独安装或卸载。0.12 仍使用单个共享图库密码。
 
 **图库功能**　可交互的中文 Web 原型，包含图库、视频详情、搜索、相册、收藏、插件中心和资源监控。支持浏览器本地导入和多目录私人图库。可单独选择只读或读写，使用回收站恢复原件。图库和相册默认混排照片和视频，支持通过右侧年月时间轴跳转。NAS 可在插件中心安装离线「画面文字」，搜索已识别的照片和视频，点视频结果可直接跳到对应时间。
 
-[在线演示](https://qqxx6661.github.io/one-pic/) · [目录与回收站](https://qqxx6661.github.io/one-pic/#folders) · [插件与任务](https://qqxx6661.github.io/one-pic/?v=0.22.0#plugins) · [查看截图](docs/preview.md) · [本机视频文字识别](docs/video-ocr.md)
+[在线演示](https://qqxx6661.github.io/one-pic/) · [目录与回收站](https://qqxx6661.github.io/one-pic/#folders) · [插件与任务](https://qqxx6661.github.io/one-pic/?v=0.23.0#plugins) · [查看截图](docs/preview.md) · [本机视频文字识别](docs/video-ocr.md)
 
-## 在 NAS 上运行 0.22.0
+## 在 NAS 上运行 0.23.0
 
 [威联通 TS-464C 安装与实测](docs/nas.md) · [Docker Compose 配置](compose.yaml)
 
-**公开镜像**　`docker pull ghcr.io/qqxx6661/one-pic:0.22.0`。支持 Linux x86-64，无需登录。已有 NAS 应用请按[更新说明](docs/nas.md#从-github-拉取和升级)替换镜像并重建 One Pic，保留原数据和媒体挂载。0.12 升级后需[创建唯一的超级管理员](docs/access-control.md#已经在用-012-时)。
+**公开镜像**　`docker pull ghcr.io/qqxx6661/one-pic:0.23.0`。支持 Linux x86-64，无需登录。已有 NAS 应用请按[更新说明](docs/nas.md#从-github-拉取和升级)替换镜像并重建 One Pic，保留原数据和媒体挂载。0.12 升级后需[创建唯一的超级管理员](docs/access-control.md#已经在用-012-时)。
 
 **可选的本地 AI**　[启用中英文增强文字识别及照片、视频画面检索](docs/inference.md)。可在「资源监控」查看各插件的 CPU、内存、临时文件和索引大小。基础安装仍可独立运行。增强功能另需 [Compose 扩展配置](compose.ai.yaml)。
 
-**选择文件夹**　把照片父目录只读映射到容器的 `/photos`。使用新版模板启动后，登录 NAS 网页，打开「图库文件夹 → 添加文件夹」，选择映射，再勾选需要的文件夹，点「添加并扫描」。首次保存前不会扫描新映射中的原片。[查看示例和升级说明](docs/folders.md#在-nas-上选择文件夹)
+**选择文件夹**　把照片父目录只读映射到容器的 `/photos`。使用新版模板启动后，登录 NAS 网页，打开「文件夹管理 → 添加文件夹」，选择「完整相册」和对应的映射或子目录，核对预览后确认。首次保存前不会扫描新映射中的原片。[查看示例和升级说明](docs/folders.md#在-nas-上选择文件夹)
 
 为 8 GB 内存且同时运行其他服务的 NAS 提供单容器轻量版。默认只读挂载原片，使用独立的本地 SQLite 目录，新模板的 Docker 上限为 2 核和 768 MiB，可按设备调整。升级镜像会沿用原容器限额，详见[升级说明](docs/nas.md#处理速度)。私人图库首批读取 120 个条目，可按日期、挂载目录和媒体类型筛选。文件名搜索、视频和收藏筛选覆盖整个已扫描目录。点击「显示更多」或在详情页浏览到下一批时再读取后续条目。浏览器可直接播放兼容视频。镜像内置 FFmpeg 和支持 HEIC 的 libvips，浏览时按需生成照片小图与视频静态封面，根据整机负载、可用内存和容器限额动态调整扫描、解码和离线文字识别速度。可在「资源监控」切换低占用、自动调节和全速模式。预览缓存独立于原件，默认磁盘上限 256 MiB，可在「插件中心 → 缩略图」开启空闲时自动生成，也可暂停或清空。「插件中心」支持按文件夹批量识别、自动加入扫描到的新内容。「资源监控」显示容器、宿主机和数据卷负载。镜像包含可选的轻量中英文 OCR 资源，不含示例媒体。先用少量样本测试，避免直接挂载整个 Immich 数据目录。
 
@@ -60,7 +62,7 @@ npm start
 - 搜索“海边”，切换到“文字”，点击“江之电经过海边”从第 8 秒开始播放。右侧可切换章节。
 - 在「插件中心 → 画面文字 → 插件设置」切换「显示识别结果」，观察搜索结果的变化。插件展开后展示视频进度，支持暂停、继续和按完成状态筛选。本机无挂载模式使用简化的示例队列。
 - 示例媒体为两组 AI 生成的虚构旅行相册，共 14 张照片和 4 条配有字幕的照片短片。常规图库页的标签、OCR 命中、章节和摘要均为预设数据。插件中心单独展示模型实测结果。浏览器导入仅支持文件名搜索。真实文字识别需要在私人图库中手动启动。Google Colab 实验仅处理公开样本。尚未接入家庭 GPU 或 Immich。
-- 无挂载目录的本机模式下，在 Chrome 或 Edge 进入[图库文件夹](docs/folders.md#在电脑上关联本机文件夹)可直接读取所选目录，重新打开后需点「连接」。“导入”仅向当前浏览器 IndexedDB 写入副本。此模式的收藏、相册与开关保存在当前浏览器。清理浏览器数据会移除这些记录。点击头像可隐藏示例。请自行备份原件。
+- 无挂载目录的本机模式下，在 Chrome 或 Edge 进入[文件夹管理](docs/folders.md#在电脑上关联本机文件夹)可直接读取所选目录，重新打开后需点「连接」。“导入”仅向当前浏览器 IndexedDB 写入副本。此模式的收藏、相册与开关保存在当前浏览器。清理浏览器数据会移除这些记录。点击头像可隐藏示例。请自行备份原件。
 
 ## 本地设计预览
 
@@ -68,7 +70,7 @@ npm start
 
 ## 公开示例站
 
-[打开 One Pic 0.22 演示](https://qqxx6661.github.io/one-pic/) · [相册](https://qqxx6661.github.io/one-pic/#albums) · [照片详情](https://qqxx6661.github.io/one-pic/#photo) · [视频详情](https://qqxx6661.github.io/one-pic/#video) · [视频检索任务](https://qqxx6661.github.io/one-pic/?v=0.22.0#video-index) · [失败重试](https://qqxx6661.github.io/one-pic/#failures) · [照片查重](https://qqxx6661.github.io/one-pic/#duplicates) · [资源监控](https://qqxx6661.github.io/one-pic/#resources) · [插件中心](https://qqxx6661.github.io/one-pic/#plugins)
+[打开 One Pic 0.23 演示](https://qqxx6661.github.io/one-pic/) · [相册](https://qqxx6661.github.io/one-pic/#albums) · [照片详情](https://qqxx6661.github.io/one-pic/#photo) · [视频详情](https://qqxx6661.github.io/one-pic/#video) · [视频检索任务](https://qqxx6661.github.io/one-pic/?v=0.23.0#video-index) · [失败重试](https://qqxx6661.github.io/one-pic/#failures) · [照片查重](https://qqxx6661.github.io/one-pic/#duplicates) · [资源监控](https://qqxx6661.github.io/one-pic/#resources) · [插件中心](https://qqxx6661.github.io/one-pic/#plugins)
 
 GitHub Pages 使用与 NAS 版相同的详情、任务和资源界面。照片示例取自已校验的列车视频，带有中文字幕。照片和视频详情展示增强 OCR 与画面标签的 CPU 实测快照。分段时间点经过合成短片实测，小图从对应帧提取。视频定位需要站点支持 HTTP Range。示例额外展示 2 份原片副本和 2 张缩小版本，预先开启分段和查重。可试用暂停、排序、文件夹加急、单项或批量重试、按时间和文件夹筛选、插件安装卸载和示例账号授权。处理进度和资源曲线是模拟数据，搜索按实测文字、候选标签、地点与文件名匹配，不运行实时推理。公开站不访问 NAS，不需要真实账号或密码，刷新即可重置。NAS 上的分段与查重按需安装。
 
@@ -90,7 +92,7 @@ GitHub Pages 使用与 NAS 版相同的详情、任务和资源界面。照片�
 
 ## 设置图库目录
 
-[添加多个目录、配置权限和恢复原件](docs/folders.md)提供可直接运行的合成素材试用脚本。使用 `ONEPIC_MOUNTS` 在服务端列出允许的目录，并为需要管理原件的目录指定 `allowWrite: true`。登录后在「图库文件夹」中选择每个映射下的子目录。权限按映射设置。
+[添加多个目录、配置权限和恢复原件](docs/folders.md)提供可直接运行的合成素材试用脚本。使用 `ONEPIC_MOUNTS` 在服务端列出允许的目录，并为需要管理原件的目录指定 `allowWrite: true`。登录后在「文件夹管理」中选择每个映射下的子目录。权限按映射设置。
 
 默认只读。读写模式仅在 Linux 开放，删除会移动真实原件，其他应用也将无法从原位置打开。回收站保留原件，永久删除需再次确认。请先备份，并从测试副本开始。
 
@@ -108,7 +110,7 @@ npm start
 
 私人图库支持 HEIC、HEIF、JPEG、PNG、WebP、GIF、AVIF、MP4、WebM 和 MOV。时间线优先采用拍摄地日期，缺失时使用文件修改时间。扫描跳过隐藏项与符号链接，复用未变化文件的元数据。iPhone 实况照片可在一个条目中浏览照片、播放动态画面和分别下载原件。详见 [iPhone 导出和配对规则](docs/nas.md#iphone-照片和实况照片)。
 
-普通视频直接播放，具体能否播放取决于浏览器解码支持。首次访问和手动刷新会遍历目录。服务重启前，网页会复用上次的目录清单。外部工具修改文件后可点「重新扫描」，或在「图库文件夹」启用定时扫描。NAS 容器默认用小图浏览，HEIC 详情按需生成浏览版。普通 Node 安装默认直接读取原件。在 Linux 上可选装支持 fd 协议的 FFmpeg 7.1 或更新版本，以及带 HEIF 和 HEVC 解码器的 vipsthumbnail，设置 `ONEPIC_PREVIEWS=1` 后重启启用同一套预览功能。超大目录和高码率播放有待进一步优化。请先用少量测试素材验证，切勿将开发服务或当前 HTTP 服务直接暴露到公网。
+普通视频直接播放，具体能否播放取决于浏览器解码支持。首次访问和手动刷新会遍历目录。服务重启前，网页会复用上次的目录清单。外部工具修改文件后可点「重新扫描」，或在「文件夹管理」启用定时扫描。NAS 容器默认用小图浏览，HEIC 详情按需生成浏览版。普通 Node 安装默认直接读取原件。在 Linux 上可选装支持 fd 协议的 FFmpeg 7.1 或更新版本，以及带 HEIF 和 HEVC 解码器的 vipsthumbnail，设置 `ONEPIC_PREVIEWS=1` 后重启启用同一套预览功能。超大目录和高码率播放有待进一步优化。请先用少量测试素材验证，切勿将开发服务或当前 HTTP 服务直接暴露到公网。
 
 ## 可选插件与客户端
 
