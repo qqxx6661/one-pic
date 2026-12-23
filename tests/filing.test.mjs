@@ -175,3 +175,34 @@ test('binding a read-only folder indexes direct files and blocks a write until e
   await x.restart()
   assert.equal(x.lib.page({ collection: album }).total, 2)
 })
+
+test('filing ten originals into three albums leaves the empty source usable after restart', async (t) => {
+  const x = await fixture(t)
+  const source = join(x.root, '临时导入')
+  await mkdir(source)
+  for (let i = 0; i < 10; i++) await writeFile(join(source, i + '.jpg'), 'original ' + i)
+  const albums = []
+  for (const name of ['旅行', '家庭', '美食']) albums.push((await x.op('album', { base: x.base, name })).id)
+  const photos = (await x.lib.scan()).filter((p) => p.relativeName.startsWith('临时导入/'))
+  assert.equal(photos.length, 10)
+  await x.op('queue', { ids: photos.map((p) => p.id) })
+  for (const [i, p] of photos.entries()) {
+    await x.op('move', move(p, albums[i % albums.length]))
+    assert.equal((await x.op('state')).count, 9 - i)
+  }
+  const after = await x.restart()
+  assert.deepEqual(await readdir(source), [])
+  assert.equal(after.length, 11)
+  assert.deepEqual(
+    albums.map((collection) => x.lib.page({ collection }).total),
+    [4, 3, 3],
+  )
+  for (const [i, p] of photos.entries()) {
+    const filed = after.find((m) => m.id === p.id)
+    assert.deepEqual(filed.collections, [albums[i % albums.length]])
+    const name = p.relativeName.split('/').at(-1)
+    assert.equal(await readFile(join(x.root, filed.relativeName), 'utf8'), 'original ' + name.split('.')[0])
+  }
+  await writeFile(join(source, '新照片.jpg'), 'new')
+  assert.ok((await x.lib.scan()).some((m) => m.relativeName === '临时导入/新照片.jpg'))
+})

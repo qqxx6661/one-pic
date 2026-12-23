@@ -17,6 +17,7 @@ import {
 import { showcase, type Media } from './library'
 import { blocked, leafName } from './demoTree'
 import { simulation } from './operations'
+import type { CompletedFolder } from './demo'
 import './filing.css'
 
 type Place = {
@@ -132,7 +133,13 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
   const [waiting, wait] = useState(false)
   const lock = useRef(false),
     ticket = useRef(0)
-  const [source, selectSource] = useState('')
+  const [source, setSource] = useState('')
+  const [completed, setCompleted] = useState<CompletedFolder>()
+  // Leaving the prompt is the default choice. Keeping a folder needs no write.
+  function selectSource(id: string) {
+    setCompleted(undefined)
+    setSource(id)
+  }
   const [queue, order] = useState(['s0', 's2', 's4', 's5'])
   const groups: Record<string, string> = layout?.groups ?? {}
   const history = useRef(new Map<string, { id: string; from: string; to: string }>())
@@ -163,11 +170,32 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
     opt.name = simulation!.pathFor(simulation!.folders[+opt.id.slice(0, i)], opt.id.slice(i + 1))
   }
   // Filter by the original directory. The file has already moved to the destination.
+  const undoSource = completed ? completed.mount + '/' + completed.path : source
   const lastMove = undo.find((token) => {
     if (!simulation) return true
     const move = history.current.get(token)
-    return move && (!source || source === simulation.mountOf(move.id) + '/' + move.from)
+    return move && (!undoSource || undoSource === simulation.mountOf(move.id) + '/' + move.from)
   })
+  function finishFolder(choice: 'keep' | 'remove') {
+    if (!simulation || !completed || lock.current) return
+    const { mount, path, name } = completed
+    selectSource('')
+    if (choice === 'keep') {
+      toast('已保留「' + name + '」，新影像会继续加入待整理')
+      return
+    }
+    if (!simulation.removeCompleted(completed)) {
+      toast('文件夹内容或归属已变化，未移出图库')
+      return
+    }
+    // Undo must never put originals back into a detached folder.
+    for (const [token, move] of history.current) {
+      if (move.from === path && simulation.mountOf(move.id) === mount) history.current.delete(token)
+    }
+    remember(undo.filter((token) => history.current.has(token)))
+    refresh()
+    toast('已移出「' + name + '」，磁盘文件和已归档的影像均已保留')
+  }
   function rulesChanged() {
     history.current.clear()
     remember([])
@@ -199,6 +227,14 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
   function simulate(d: Command) {
     const id = d.media!
     const demo = simulation!
+    function checkCompletion(mount: string, path: string) {
+      if (!inbox) return
+      const folder = demo.completedFolder(mount, path)
+      if (folder) {
+        demo.dismiss(mount, path)
+        setCompleted(folder)
+      }
+    }
     if (d.action === 'mode') {
       const place = [...state.spaces, ...state.albums].find((p) => p.id === d.id)
       if (!place || (d.mode === 'rw' && !place.canEnable)) throw Error('上级目录只读')
@@ -256,17 +292,21 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
       const from = tree.files[file]
       tree.files[file] = to
       if (old) {
+        setCompleted(undefined)
         history.current.delete(d.token!)
         order((q) => [file, ...q.filter((i) => i !== file)])
       } else {
         const token = crypto.randomUUID()
         history.current.set(token, { id: file, from, to })
+        checkCompletion(m.filingMount, from)
         return { undo: token }
       }
     }
     if (d.action === 'trash') {
       if (!sample.find((m) => m.id === id)?.writable) throw Error('来源只读')
+      const mount = demo.mountOf(id)
       demo.trash(id, true)
+      checkCompletion(mount, demo.trees[+mount].files[id])
     }
     if (d.action === 'skip') order([...ordered.filter((i) => i !== id), id])
     return {}
@@ -309,6 +349,8 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
     sources,
     source,
     selectSource,
+    completed,
+    finishFolder,
     remaining: showcase ? visible.length : state.count,
     groups,
     run,
@@ -755,7 +797,8 @@ export function InboxView({
   like: (m: Media) => void
   create: () => void
 }) {
-  const [item, next] = s.items
+  // Pause before the next source so a shortcut cannot affect another folder.
+  const [item, next] = s.completed ? [] : s.items
   const selected =
     s.sources.find((opt) => opt.id === s.source) ??
     (showcase && s.source ? { id: s.source, name: sourceName(s.source), count: 0 } : undefined)
@@ -767,6 +810,10 @@ export function InboxView({
       : '移入回收站 · Delete'
   const [filter, search] = useState('')
   const touch = useRef<number[]>([])
+  function finish(choice: 'keep' | 'remove') {
+    search('')
+    s.finishFolder(choice)
+  }
   const albums = s.albums.filter((a) => a.name.toLowerCase().includes(filter.toLowerCase()))
   const skip = () => s.count > 1 && s.run({ action: 'skip', media: item.id })
   const trash = () => {
@@ -869,6 +916,30 @@ export function InboxView({
             </div>
             {item.previousAlbums && <p>原相册 · {item.previousAlbums.join(' / ')}</p>}
           </>
+        ) : s.completed ? (
+          <div
+            className="sortDone folderComplete"
+            role="group"
+            aria-labelledby="completed-name"
+            aria-describedby="completed-path completed-note"
+          >
+            <BookmarkCheck size={38} strokeWidth={1.25} aria-hidden="true" />
+            <h2 id="completed-name">{s.completed.name} 已整理完</h2>
+            <small id="completed-path">{s.completed.absolute}</small>
+            <p id="completed-note">
+              默认保留，新影像仍会进入待整理。
+              <br />
+              移出只停止收录，不会删除任何文件。
+            </p>
+            <div className="folderDecision">
+              <button className="primary" autoFocus onClick={() => finish('keep')}>
+                保留文件夹
+              </button>
+              <button className="soft" onClick={() => finish('remove')}>
+                移出图库
+              </button>
+            </div>
+          </div>
         ) : (
           <div className="sortDone">
             <BookmarkCheck size={38} strokeWidth={1.25} />

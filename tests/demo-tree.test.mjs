@@ -298,3 +298,67 @@ test('discovery refuses oversized batches without swallowing paths on the next s
   assert.equal(demo.folderPlan('0').rows.size, before + 1000)
   assert.equal(demo.scan().addedFolders, 0)
 })
+
+test('completion is local to one inbox and detaching it preserves albums, siblings and children', () => {
+  const demo = fresh()
+  demo.rescan()
+  const tree = demo.trees[0]
+  const child = weekend + '/精选'
+  tree.roles[child] = 'album'
+  demo.configure('0', [album(child, 'rw', '精选')])
+  assert.equal(demo.completedFolder('0', weekend), undefined)
+  assert.equal(demo.completedFolder('0', child), undefined)
+  tree.files['s7-scan'] = '海边日记'
+  const completed = demo.completedFolder('0', weekend)
+  assert.deepEqual(completed, {
+    mount: '0',
+    path: weekend,
+    name: '周末随拍',
+    absolute: '/photos/coast/' + weekend,
+  })
+  const media = demo.items()
+  const layout = demo.layout()
+  assert.ok(layout.pending.length > 0)
+  assert.equal(layout.groups['s7-scan'], '0/海边日记')
+  assert.equal(demo.removeCompleted(completed), true)
+  assert.equal(demo.removeCompleted(completed), false)
+  demo.rescan()
+  assert.equal(demo.folderPlan('0').rows.has(weekend), false)
+  assert.equal(demo.folderPlan('0').rows.get(child).role, 'album')
+  assert.ok(demo.available('0').includes(weekend))
+  assert.ok(!demo.notices().some((n) => n.path === weekend))
+  assert.deepEqual(demo.items(), media)
+  assert.deepEqual(demo.layout(), layout)
+})
+
+test('undo, a new arrival or a change to album prevents detachment from an outdated completion prompt', () => {
+  const demo = fresh()
+  demo.rescan()
+  const files = demo.trees[0].files
+  files['s7-scan'] = '海边日记'
+  const completed = demo.completedFolder('0', weekend)
+  files['s7-scan'] = weekend
+  assert.equal(demo.removeCompleted(completed), false)
+  files['s7-scan'] = '海边日记'
+  files.s0 = weekend
+  demo.scan()
+  assert.equal(demo.removeCompleted(completed), false)
+  assert.deepEqual(demo.folderPlan('0').rows.get(weekend).direct, ['s0'])
+  files.s0 = '手机备份/小满的 iPhone'
+  demo.configure('0', [album(weekend, 'ro', '周末')])
+  assert.equal(demo.removeCompleted(completed), false)
+  assert.equal(demo.folderPlan('0').rows.get(weekend).role, 'album')
+})
+
+test('only the last item completes a directory and restoring a trashed item cancels completion', () => {
+  const demo = fresh()
+  const path = '手机备份/小满的 iPhone'
+  demo.trees[0].files.s0 = '海边日记'
+  assert.equal(demo.completedFolder('0', path), undefined)
+  demo.trash('s5', true)
+  const completed = demo.completedFolder('0', path)
+  assert.equal(completed.name, '小满的 iPhone')
+  demo.trash('s5', false)
+  assert.equal(demo.removeCompleted(completed), false)
+  assert.ok(demo.layout().pending.includes('s5'))
+})

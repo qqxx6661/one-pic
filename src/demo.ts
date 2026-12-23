@@ -21,6 +21,8 @@ import type { Plugin, QueuePolicy } from './queueSummary'
 import type { PriorityBatch } from './Queue'
 import type { Report } from './Resources'
 
+export type CompletedFolder = { mount: string; path: string; name: string; absolute: string }
+
 type State = 'complete' | 'queued' | 'paused' | 'failed'
 type Job = { state: State; cause?: string; priority?: number; enhanced?: boolean }
 type Queue = { installed: boolean; suspended: boolean; jobs: Map<string, Job> }
@@ -384,6 +386,21 @@ export function createDemo(samples: Media[], clock = Date.now) {
   function configure(id: string, changes: Assignment[], remove: string[] = []) {
     applyFolders(id, changes, remove)
     refreshMedia()
+  }
+
+  // Check only the originals that belong to this directory. Child folders
+  // have independent assignments, even while organizing all sources together.
+  function completedFolder(mount: string, path: string): CompletedFolder | undefined {
+    const row = folderPlan(mount).rows.get(path)
+    if (row?.role !== 'inbox' || row.direct.length) return
+    const root = folders[+mount]
+    return { mount, path, name: leafName(path) || root.name, absolute: pathFor(root, path) }
+  }
+  function removeCompleted({ mount, path }: CompletedFolder) {
+    // A scan or restore may have added items since the last move.
+    if (!completedFolder(mount, path)) return false
+    configure(mount, [], [path])
+    return true
   }
 
   // Introduce two folders once, without mounting new sources or accessing
@@ -957,6 +974,8 @@ export function createDemo(samples: Media[], clock = Date.now) {
     folderPlan,
     available,
     configure,
+    completedFolder,
+    removeCompleted,
     pathFor,
     platform,
     hasPending,

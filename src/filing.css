@@ -308,6 +308,35 @@ main.filingPage:not(.galleryPage, .booksPage) {
   padding: 24px;
   text-align: center;
 }
+.folderComplete {
+  height: auto;
+  min-height: var(--preview-h);
+  padding: 28px 16px;
+}
+.folderComplete h2 {
+  font: 600 clamp(20px, 2vw, 28px) / 1.4 var(--serif);
+}
+.folderComplete small {
+  margin: 0;
+  font-size: 12px;
+}
+.folderComplete p {
+  color: var(--secondary);
+}
+.folderDecision {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.folderDecision .soft {
+  border: 1px solid var(--line);
+  color: var(--secondary);
+}
+.folderDecision .soft:hover {
+  color: var(--ink);
+  border-color: currentColor;
+}
 .sortDone svg {
   color: var(--accent);
   margin-bottom: 12px;
