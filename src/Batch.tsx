@@ -262,7 +262,7 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
         <small className="estimate">
           {vision ? (
             vision.scene ? (
-              '本机 CPU 分段，只保存时间点，不生成视频副本。'
+              'CPU 分段，只保存时间点，不生成视频副本。'
             ) : vision.video ? (
               '每 5 秒采样一次，每分钟视频约增加 36 KiB 索引。'
             ) : (

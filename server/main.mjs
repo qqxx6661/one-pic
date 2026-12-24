@@ -79,16 +79,10 @@ export async function createApp({
   const index = await readFile(join(dist, 'index.html'), 'utf8')
   const fresh = !!database && !existsSync(database)
   const catalog = directory
-    ? await library(
-        directory,
-        database,
-        recognizer,
-        scanDelayMs,
-        previewOptions,
-        livePhotos,
-        ai,
-        maintenanceOptions,
-      )
+    ? await library(directory, database, recognizer, scanDelayMs, previewOptions, livePhotos, ai, {
+        ...maintenanceOptions,
+        folderManagement: true,
+      })
     : null
   const resources = catalog && resourceReport(database, catalog.workload.sample, ai)
   const trends = catalog && trendRecorder(() => trendReading(database, catalog.workload.sample))
@@ -660,6 +654,7 @@ export async function createApp({
             ...ocr.status(ids),
             sync: catalog.sync(),
             policy: catalog.queuePolicy(),
+            slots: catalog.workload.plan().slots,
             priority: catalog.priorities(),
             hold: catalog.workload.backgroundHold(),
             backgroundRevision: catalog.backgroundRevision(),

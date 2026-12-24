@@ -12,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   SlidersHorizontal,
+  Users,
   X,
 } from 'lucide-react'
 import { simulation } from './operations'
@@ -47,7 +48,12 @@ const choices = {
   album: { label: '完整相册', icon: Images, note: '每个文件夹各自成为一个相册，名称可以修改。' },
   inbox: { label: '待整理', icon: Inbox, note: '影像先进入待整理，之后再归档。需要读写权限。' },
 }
-export type DemoActions = { scanning: boolean; scan: () => void; organize: (source: string) => void }
+export type DemoActions = {
+  access: () => void
+  scanning: boolean
+  scan: () => void
+  organize: (source: string) => void
+}
 type Props = {
   store: ReturnType<typeof useFolders>
   children: ReactNode
@@ -203,11 +209,11 @@ function FolderRow({
               <p>目录暂时不可用，请检查磁盘连接或授权后重新扫描。</p>
             ) : (
               <>
-                {role === 'inbox' && !count && (
+                {role === 'inbox' && writable && !count && (
                   <p className="mountHint">已保留空文件夹。再次扫描发现新影像后会自动加入待整理。</p>
                 )}
                 <div className="mountActions">
-                  {role === 'inbox' && count > 0 && (
+                  {role === 'inbox' && writable && count > 0 && (
                     <button className="textBtn" onClick={organize}>
                       去整理
                     </button>
@@ -215,21 +221,27 @@ function FolderRow({
                   <button
                     className="mountChange"
                     disabled={other === 'inbox' && !canWrite}
-                    onClick={() => edit({ root: f, path, role: other })}
+                    onClick={() =>
+                      edit({ root: f, path, role: other, associate: role === 'inbox' && !writable })
+                    }
                   >
                     <ArrowLeftRight size={15} />
-                    切换为{choices[other].label}
+                    {role === 'inbox' && !writable ? '关联完整相册' : '切换为' + choices[other].label}
                   </button>
-                  <button className="mountEdit" onClick={() => edit({ root: f, path, role })}>
-                    编辑设置
-                  </button>
+                  {(role === 'album' || canWrite) && (
+                    <button className="mountEdit" onClick={() => edit({ root: f, path, role })}>
+                      {role === 'inbox' && !writable ? '启用待整理' : '编辑设置'}
+                    </button>
+                  )}
                   <button className="mountDetach" onClick={() => edit({ root: f, path, role, remove: true })}>
                     移出图库
                   </button>
                 </div>
                 {!canWrite && (
                   <p className="mountHint">
-                    此来源仅可读取，无法切换为待整理。可在「更多设置」核对扫描范围与系统授权。
+                    {role === 'inbox'
+                      ? '影像仍在图库中。此目录只读，可直接关联完整相册，不会移动原件或加入逐张整理。'
+                      : '此来源仅可读取，无法切换为待整理。可在「更多设置」核对扫描范围与系统授权。'}
                   </p>
                 )}
               </>
@@ -272,11 +284,11 @@ export function FolderManager({ children, saved, actions, store }: Props) {
     const report = root.disk ? reportFor(root, treeFor(root).roles, paths) : demo.folderPlan(root.id)
     return [...report.rows.values()].map((row) => ({ root, row }))
   })
+  const unavailable = roots.flatMap(
+    (root) => root.disk?.info.selection.filter((c) => !c.managed).map((c) => pathFor(root, c.relative)) ?? [],
+  )
   const preserved = roots.flatMap(
     (root) => root.disk?.info.preserved.map((r) => ({ ...r, path: pathFor(root, r.path) })) ?? [],
-  )
-  const legacy = roots.flatMap(
-    (root) => root.disk?.info.selection.filter((c) => !c.managed).map((c) => pathFor(root, c.relative)) ?? [],
   )
   function dismiss(root: FolderInfo, path: string) {
     if (simulation) {
@@ -351,6 +363,15 @@ export function FolderManager({ children, saved, actions, store }: Props) {
       <div className="mountTop">
         <h1>文件夹管理</h1>
         <div>
+          <button
+            className="soft folderAccessButton"
+            aria-label="访问权限"
+            title="访问权限"
+            onClick={actions.access}
+          >
+            <Users size={17} />
+            <span>访问权限</span>
+          </button>
           <button className="primary" disabled={allMounted} onClick={() => open('wizard')}>
             <Plus size={17} />
             添加文件夹
@@ -370,21 +391,15 @@ export function FolderManager({ children, saved, actions, store }: Props) {
           {failure} <button onClick={() => reload((v) => v + 1)}>重试</button>
         </p>
       )}
-      {legacy.length > 0 && (
-        <details className="legacyFolders">
-          <summary>沿用旧版设置 · {legacy.length} 个扫描范围</summary>
-          <p>
-            已有图库和相册继续可用。通过「添加文件夹」预览并启用逐目录管理。已有相册和个人图库保留原归属。
-          </p>
-          {legacy.map((path) => (
-            <small key={path}>{path}</small>
-          ))}
-        </details>
+      {!!unavailable.length && (
+        <p className="mountWarning" role="status">
+          以下范围尚未完成扫描，请核对磁盘和授权后重新扫描。{unavailable.join('、')}
+        </p>
       )}
       {preserved.length > 0 && (
         <details className="legacyFolders">
-          <summary>保留的原有相册和自建图库 · {preserved.length} 处</summary>
-          <p>原有位置保留原来的归属和权限，请在相册或自建图库中管理。</p>
+          <summary>独立管理的相册和自建图库 · {preserved.length} 处</summary>
+          <p>这些位置已有归属，请在相册或自建图库中管理。</p>
           {preserved.map((r) => (
             <small key={r.path}>
               {r.name ?? '旧版相册'} · {r.path}
@@ -520,11 +535,9 @@ export function FolderManager({ children, saved, actions, store }: Props) {
         <p>
           {active.length
             ? '没有匹配的文件夹。'
-            : legacy.length
-              ? '选择「添加文件夹」开始预览，取消不会更改设置。'
-              : !data && !showcase
-                ? '正在加载文件夹…'
-                : '还没有文件夹。点击「添加文件夹」选择来源。'}
+            : !data && !showcase
+              ? '正在加载文件夹…'
+              : '还没有文件夹。点击「添加文件夹」选择来源。'}
         </p>
       )}
       {allMounted && <p className="mountHint">所有示例文件夹均已添加，刷新页面可重置演示。</p>}
@@ -694,9 +707,7 @@ function Wizard({
         </p>
       )}
       {root.disk?.base && root.mode && (
-        <p className="mountHint">
-          确认后启用逐目录管理。新发现的读写目录自动进入待整理，只读目录需确认关联。
-        </p>
+        <p className="mountHint">新发现的读写目录自动进入待整理，只读目录需确认关联。</p>
       )}
       <div className="mountLocation">
         <Cover ids={[...report.rows.values()].flatMap((row) => row.direct)} />

@@ -87,6 +87,12 @@
   background: var(--pale);
   color: var(--secondary);
 }
+.pluginPage .foldHead .badge {
+  box-sizing: border-box;
+  inline-size: 5.5em;
+  text-align: center;
+  white-space: nowrap;
+}
 .badge.good {
   color: var(--positive);
   background: var(--positive-soft);

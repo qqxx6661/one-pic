@@ -1,6 +1,16 @@
 import { desktop } from './library'
 import { useEffect, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, Folder, KeyRound, Plus, ShieldCheck, UserRound, X } from 'lucide-react'
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  KeyRound,
+  Plus,
+  ShieldCheck,
+  UserRound,
+  X,
+} from 'lucide-react'
 import type { Choice, useFolders } from './Folders'
 import { simulation } from './operations'
 import { showcase } from './library'
@@ -466,45 +476,26 @@ function GrantNode({
     </div>
   )
 }
-export function Accounts({ store, lock }: { store: Store; lock: () => void }) {
+type AdminProps = { store: Store; lock: () => void }
+function useMembers({ store, lock }: AdminProps, paused: boolean) {
   const [users, set] = useState<Member[]>([])
   const [error, fail] = useState('')
   const [message, report] = useState('')
-  const [editor, edit] = useState<{ action: 'create' | 'access' | 'reset'; user?: Member }>()
-  const [grants, select] = useState<Grant[]>([])
-  const [saving, busy] = useState(false)
+  const [loaded, ready] = useState(false)
   const title = (g: Grant) =>
     [store.folders.find((f) => f.id === g.mount)?.name ?? '已移除的挂载', g.relative]
       .filter(Boolean)
       .join(' / ')
-  function toggle(g: Grant) {
-    select((old) =>
-      old.some((v) => v.token === g.token)
-        ? old.filter((v) => v.token !== g.token)
-        : [
-            ...old.filter(
-              (v) =>
-                v.mount !== g.mount ||
-                !(!g.relative || v.relative === g.relative || v.relative.startsWith(g.relative + '/')),
-            ),
-            g,
-          ],
-    )
-  }
-  const roots = store.folders.flatMap((f) =>
-    f.mode
-      ? (f.selection ?? []).flatMap((c) =>
-          c.token && !c.unavailable ? [{ mount: f.id, token: c.token, relative: c.relative }] : [],
-        )
-      : [],
-  )
   useEffect(() => {
-    if (editor || saving) return
+    if (paused) return
     let stopped = false
     async function refresh() {
       try {
         const data = await api('users')
-        if (!stopped) set(data)
+        if (!stopped) {
+          set(data)
+          ready(true)
+        }
       } catch (err) {
         if (!stopped) {
           if (err === 401) lock()
@@ -522,21 +513,74 @@ export function Accounts({ store, lock }: { store: Store; lock: () => void }) {
       clearInterval(timer)
       window.removeEventListener('focus', refresh)
     }
-  }, [editor, saving, lock])
-  function open(action: 'create' | 'access' | 'reset', user?: Member) {
-    fail('')
+  }, [paused, lock])
+  return { users, set, loaded, error, fail, message, report, title }
+}
+
+export function FolderAccess({
+  initial,
+  close,
+  accounts,
+  ...props
+}: AdminProps & { initial: string; close: () => void; accounts: () => void }) {
+  const { store, lock } = props
+  const [saving, busy] = useState(false)
+  const [editing, edit] = useState<{ user: Member; grants: Grant[] }>()
+  const [selected, pick] = useState(initial)
+  const { users, set, loaded, error, fail, message, report, title } = useMembers(props, !!editing || saving)
+  const readers = users.filter((u) => u.role === 'reader')
+  const user = editing?.user ?? (selected ? readers.find((u) => u.id === selected) : readers[0])
+  const grants = editing?.grants ?? user?.grants ?? []
+  const changed =
+    !!user &&
+    (grants.length !== user.grants.length ||
+      grants.some((g) => !user.grants.some((v) => v.token === g.token)))
+  function select(value: Grant[] | ((old: Grant[]) => Grant[])) {
+    if (!user || saving) return
     report('')
-    select(user?.grants ?? [])
-    edit({ action, user })
+    edit({ user, grants: typeof value === 'function' ? value(grants) : value })
   }
-  async function save(action: string, user?: Member, fields?: object) {
-    if (saving) return
-    const info = user?.username ?? '新用户'
-    if (action === 'disable' && !confirm('停用 ' + info + ' 并立即退出其所有设备？')) return
-    const added = grants.filter((g) => !user?.grants.some((old) => old.token === g.token))
-    const removed = user?.grants.filter((g) => !grants.some((next) => next.token === g.token)) ?? []
+  function reset() {
+    edit(undefined)
+    report('')
+    fail('')
+  }
+  function abandon() {
+    return !saving && (!changed || confirm('放弃未保存的文件夹权限更改？'))
+  }
+  function toggle(g: Grant) {
+    select((old) =>
+      old.some((v) => v.token === g.token)
+        ? old.filter((v) => v.token !== g.token)
+        : [
+            ...old.filter(
+              (v) =>
+                v.mount !== g.mount ||
+                !(!g.relative || v.relative === g.relative || v.relative.startsWith(g.relative + '/')),
+            ),
+            g,
+          ],
+    )
+  }
+  const roots = store.folders.flatMap((f) =>
+    f.mode
+      ? (f.selection ?? []).flatMap((c) =>
+          c.token &&
+          !c.unavailable &&
+          !f.selection?.some(
+            (other) => other !== c && (!other.relative || c.relative.startsWith(other.relative + '/')),
+          )
+            ? [{ mount: f.id, token: c.token, relative: c.relative }]
+            : [],
+        )
+      : [],
+  )
+  async function save() {
+    if (!user || saving || !changed) return
+    const info = user.username
+    const added = grants.filter((g) => !user.grants.some((old) => old.token === g.token))
+    const removed = user.grants.filter((g) => !grants.some((next) => next.token === g.token))
     if (
-      action === 'access' &&
       !confirm(
         [
           '修改 ' + info + ' 的权限，保存后该用户需要重新登录。',
@@ -546,6 +590,153 @@ export function Accounts({ store, lock }: { store: Store; lock: () => void }) {
       )
     )
       return
+    busy(true)
+    fail('')
+    try {
+      set(await api('users', { action: 'access', id: user.id, revision: user.revision, grants }))
+      pick(user.id)
+      edit(undefined)
+      report('已更新「' + info + '」的可见文件夹。' + (showcase ? '' : '该账号需重新登录。'))
+    } catch (err) {
+      if (err === 401) lock()
+      fail(
+        err === 409 ? '账号或目录已更改。请取消本次修改后重新选择。' : '权限未保存，请核对账号和目录后重试。',
+      )
+    } finally {
+      busy(false)
+    }
+  }
+  return (
+    <section className="mountPage usersPage">
+      <button
+        className="mountBack"
+        disabled={saving}
+        onClick={() => {
+          if (abandon()) close()
+        }}
+      >
+        <ArrowLeft size={16} />
+        文件夹管理
+      </button>
+      <h1>访问权限</h1>
+      <p className="intro">
+        超级管理员可见全部图库。普通账号可浏览、搜索和收藏授权范围内的影像。此处不会授予写入权限，也不会共享其他人的个人图库。
+      </p>
+      {loaded && !readers.length && (
+        <p>
+          尚无普通账号。
+          <button className="textBtn" onClick={accounts}>
+            前往账号管理创建
+          </button>
+        </p>
+      )}
+      {loaded && !!readers.length && (
+        <form
+          className="memberEditor accountFields"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void save()
+          }}
+        >
+          <label>
+            选择账号
+            <select
+              className="accessUser"
+              value={user?.id ?? ''}
+              disabled={saving}
+              onChange={(e) => {
+                if (abandon()) {
+                  reset()
+                  pick(e.target.value)
+                }
+              }}
+            >
+              {!user && (
+                <option value="" disabled>
+                  请选择普通账号
+                </option>
+              )}
+              {readers.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.username}
+                  {u.disabled ? '（已停用）' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+          {user && (
+            <>
+              <h3>可见文件夹</h3>
+              <p>勾选父目录也会共享以后加入的子目录。只分享部分内容时，请先展开再勾选。</p>
+              <div className="grantTree">
+                {roots.map((g) => (
+                  <GrantNode
+                    key={g.token}
+                    store={store}
+                    grant={g}
+                    title={title(g)}
+                    checked={(g) => grants.some((v) => v.token === g.token)}
+                    toggle={toggle}
+                  />
+                ))}
+                {!roots.length && <p>暂无可用目录，请先添加文件夹。</p>}
+              </div>
+              <div className="grantTags">
+                {grants.length ? (
+                  grants.map((g) => (
+                    <button
+                      key={g.token}
+                      type="button"
+                      onClick={() => select(grants.filter((v) => v.token !== g.token))}
+                    >
+                      {title(g)}
+                      <X size={14} />
+                    </button>
+                  ))
+                ) : (
+                  <small>暂不共享文件夹。个人图库保持原有权限。</small>
+                )}
+              </div>
+
+              <div className="accountLinks">
+                <button
+                  className="soft"
+                  type="button"
+                  disabled={saving}
+                  onClick={() => (editing ? reset() : close())}
+                >
+                  {editing ? '取消修改' : '返回'}
+                </button>
+                <button disabled={!changed || saving || grants.length > 128} className="primary">
+                  {saving ? '正在保存…' : '保存权限'}
+                </button>
+              </div>
+              {grants.length > 128 && <small role="alert">一个账号最多授权 128 个目录。</small>}
+            </>
+          )}
+        </form>
+      )}
+      {!loaded && !error && <p>正在读取账号…</p>}
+      {error && <p role="alert">{error}</p>}
+      {message && <p role="status">{message}</p>}
+    </section>
+  )
+}
+
+export function Accounts({ access, ...props }: AdminProps & { access: (id: string) => void }) {
+  const { lock } = props
+  const [editor, edit] = useState<{ action: 'create' | 'reset'; user?: Member }>()
+  const [saving, busy] = useState(false)
+  const { users, set, error, fail, message, report, title } = useMembers(props, !!editor || saving)
+  function open(action: 'create' | 'reset', user?: Member) {
+    fail('')
+    report('')
+    edit({ action, user })
+  }
+  async function save(action: string, user?: Member, fields?: object) {
+    if (saving) return
+    const info = user?.username ?? '新用户'
+    if (action === 'disable' && !confirm('停用 ' + info + ' 并立即退出其所有设备？')) return
     if (action === 'reset' && !confirm('重置 ' + info + ' 的密码并退出其所有设备？')) return
     fail('')
     report('')
@@ -588,7 +779,8 @@ export function Accounts({ store, lock }: { store: Store; lock: () => void }) {
       </div>
       <p className="intro">
         {showcase && '可试用示例账号授权，无需填写密码。'}
-        普通用户可以浏览、搜索和收藏授权目录的内容。管理员可在「文件夹管理」分配独立的个人图库，允许该用户上传和整理自己的原件。
+        新账号默认看不到共享文件夹。请在「文件夹管理 →
+        访问权限」选择可见范围。个人图库在「更多设置」中单独分配。
       </p>
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
@@ -598,17 +790,12 @@ export function Accounts({ store, lock }: { store: Store; lock: () => void }) {
           onSubmit={(e) => {
             e.preventDefault()
             const { username, password, confirm } = Object.fromEntries(new FormData(e.currentTarget))
-            if (editor.action !== 'access' && password !== confirm) return fail('两次输入的密码不一致。')
-            void save(editor.action, editor.user, { username, password, grants })
+            if (password !== confirm) return fail('两次输入的密码不一致。')
+            void save(editor.action, editor.user, { username, password })
           }}
         >
           <h2>
-            {editor.action === 'create'
-              ? '创建普通账号'
-              : editor.action === 'reset'
-                ? '重置密码'
-                : '可见文件夹'}{' '}
-            {editor.user?.username}
+            {editor.action === 'create' ? '创建普通账号' : '重置密码'} {editor.user?.username}
           </h2>
           {editor.action === 'create' &&
             (showcase ? (
@@ -619,42 +806,7 @@ export function Accounts({ store, lock }: { store: Store; lock: () => void }) {
             ) : (
               <Identity />
             ))}
-          {!showcase && editor.action !== 'access' && <NewPassword temporary />}
-          {editor.action !== 'reset' && (
-            <>
-              <h3>可见文件夹</h3>
-              <p>勾选父目录会授权其全部子目录。只分享一部分时，请先展开父目录。</p>
-              <div className="grantTree">
-                {roots.map((g) => (
-                  <GrantNode
-                    key={g.token}
-                    store={store}
-                    grant={g}
-                    title={title(g)}
-                    checked={(g) => grants.some((v) => v.token === g.token)}
-                    toggle={toggle}
-                  />
-                ))}
-                {!roots.length && <p>尚未绑定目录。可先创建账号，稍后再授权。</p>}
-              </div>
-              <div className="grantTags">
-                {grants.length ? (
-                  grants.map((g) => (
-                    <button
-                      key={g.token}
-                      type="button"
-                      onClick={() => select(grants.filter((v) => v.token !== g.token))}
-                    >
-                      {title(g)}
-                      <X size={14} />
-                    </button>
-                  ))
-                ) : (
-                  <small>未选择目录，该用户将看到空图库。</small>
-                )}
-              </div>
-            </>
-          )}
+          {!showcase && <NewPassword temporary />}
           <div className="accountLinks">
             <button
               className="soft"
@@ -688,12 +840,12 @@ export function Accounts({ store, lock }: { store: Store; lock: () => void }) {
                       {admin ? '超级管理员' : u.disabled ? '已停用' : u.temporary ? '待修改密码' : '普通用户'}
                     </small>
                   </h3>
-                  <p>{admin ? '全部图库' : u.grants.map(title).join('、') || '尚未授权目录'}</p>
+                  <p>{admin ? '全部图库' : u.grants.map(title).join('、') || '未共享文件夹'}</p>
                 </div>
                 {!admin && (
                   <div className="memberActions">
-                    <button disabled={saving} className="textBtn" onClick={() => open('access', u)}>
-                      可见文件夹
+                    <button disabled={saving} className="textBtn" onClick={() => access(u.id)}>
+                      前往文件夹授权
                     </button>
                     {!showcase && (
                       <button disabled={saving} className="textBtn" onClick={() => open('reset', u)}>

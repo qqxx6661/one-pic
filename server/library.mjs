@@ -110,7 +110,12 @@ export async function library(
   let ready = false
   let revision = 0
   let backgroundRevision = 0
-  const rules = folderRules(db, mounts, types, { ...options, covers: () => previews?.installed })
+  const rules = folderRules(db, mounts, types, {
+    ...options,
+    // A bare path used by the standalone reader has no folder-management UI.
+    adoptSelections: Array.isArray(directory) || options.containerPaths || options.folderManagement,
+    covers: () => previews?.installed,
+  })
   const filing = filingStore(db, mounts, rules, () => {
     backgroundRevision = ++revision
   })
@@ -148,7 +153,7 @@ export async function library(
     }
   }
   async function walk(changedRoot, scheduled, edit) {
-    const batch = rules.scan(edit)
+    const batch = rules.scan(edit, changedRoot)
     const entries = []
     const stats = { added: 0, updated: 0, removed: 0, reused: 0, live: 0 }
     let walked = 0,

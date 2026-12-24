@@ -262,3 +262,22 @@
     font-size: 16px;
   }
 }
+.accessUser {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+@media (max-width: 600px) {
+  .mountTop .folderAccessButton {
+    padding: 9px;
+  }
+  .folderAccessButton span {
+    display: none;
+  }
+}

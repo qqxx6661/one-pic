@@ -460,7 +460,7 @@ export function Resources({ ocr, folders }: { ocr: Ocr; folders: () => void }) {
       <div className="pluginMeters">
         {data.vision && (
           <p>
-            {desktop ? '本机推理引擎' : '本地推理容器'}
+            {desktop ? '本机推理引擎' : 'AI 容器（onepic-ai）'}
             {data.aiOnline ? '在线，空闲约 45 秒释放模型。' : '离线，当前仅显示图库进程数据。'}
           </p>
         )}
@@ -492,7 +492,7 @@ export function Resources({ ocr, folders }: { ocr: Ocr; folders: () => void }) {
             desktop
               ? '本机 · 系统文字识别'
               : ocr.status?.enhanced
-                ? '主容器抽帧 · 推理容器增强识别'
+                ? '主容器抽帧 · AI 容器增强识别'
                 : '主容器 · 文字识别'
           }
           meter={workers.ocr}
@@ -518,12 +518,16 @@ export function Resources({ ocr, folders }: { ocr: Ocr; folders: () => void }) {
                 paused={index.suspended}
                 source={
                   name === '视频智能分段'
-                    ? '本地 · 镜头检测与预览，索引只统计时间点'
+                    ? (desktop ? '本机' : '主容器') + ' · CPU 镜头检测与预览'
                     : name === '重复与相似照片'
-                      ? '本地 · 文件指纹和画面特征'
+                      ? (desktop ? '本机' : '主容器') + ' · CPU 文件指纹和画面特征'
                       : name === '视频画面检索'
-                        ? '本地抽帧和视频画面编码'
-                        : '本地照片和查询文字编码'
+                        ? desktop
+                          ? '本机 · 抽帧与画面编码'
+                          : '主容器抽帧 · AI 容器编码'
+                        : desktop
+                          ? '本机 · 照片和查询文字编码'
+                          : 'AI 容器 · 照片和查询文字编码'
                 }
                 meter={meter ?? emptyWorker}
                 storage={storage ?? 0}

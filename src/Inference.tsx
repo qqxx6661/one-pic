@@ -226,23 +226,36 @@ export type VisionControl = Inference['clips']
 export function VisionPlugin({ ai, changed }: { ai: VisionControl; changed: (installed: boolean) => void }) {
   const s = ai.status
   const [discard, setDiscard] = useState(false)
+  const gpu = s?.hardware
+  const processor =
+    ai.duplicate || ai.scene
+      ? desktop
+        ? '本机 · CPU'
+        : '主容器 · CPU'
+      : !desktop
+        ? 'AI 容器 · CPU'
+        : !gpu?.enabled
+          ? '本机 · CPU'
+          : gpu.provider === 'cpu'
+            ? '本机 · CPU 回退'
+            : '本机 · ' + gpu.preferred + (gpu.provider === 'idle' ? ' 优先' : ' + CPU')
   const needsModels = desktop && !ai.duplicate && !ai.scene && s?.desktopModels === false
   const state = needsModels
-    ? '需模型包'
+    ? '待下载'
     : ai.duplicate || ai.scene
       ? '可安装'
       : !s?.configured
-        ? '需配置'
+        ? '待配置'
         : !s.online
-          ? '服务离线'
+          ? '未连接'
           : '可安装'
   const body = (
     <div className="offlinePlugin">
       <p>
         {ai.scene
-          ? '用本机 CPU 检测镜头变化，在视频详情中按时间浏览和跳转。原视频保持不变。'
+          ? '用 CPU 检测镜头变化，在视频详情中按时间浏览和跳转。原视频保持不变。'
           : ai.duplicate
-            ? '在本机读取照片，计算文件指纹和画面特征。展开插件即可加入已有照片、查看分组和比较原片。不会自动删除或修改文件。'
+            ? '计算文件指纹和画面特征，不调用画面检索模型。展开插件即可加入已有照片、查看分组和比较原片。不会自动删除或修改文件。'
             : ai.video
               ? '每 5 秒抽取一帧，可从搜索结果跳到最匹配的片段。可能漏掉短暂画面。与照片检索共用本地模型，单独排队，可断点续跑。'
               : '为照片建立索引，然后到「超级搜索 → 画面」输入“海边的火车”或 “a dog”。'}
@@ -287,9 +300,12 @@ export function VisionPlugin({ ai, changed }: { ai: VisionControl; changed: (ins
           与原配置一起启动，已有图库和轻量识别仍可使用。
         </p>
       ) : !s.online ? (
-        <p role="alert">推理容器未连接。连接恢复后自动续跑，手动暂停的任务保持暂停。</p>
+        <p role="alert">推理服务未连接。连接恢复后自动续跑，手动暂停的任务保持暂停。</p>
       ) : (
-        <p>推理服务在线 · 模型按需加载，空闲约 45 秒释放。</p>
+        <p>
+          {!desktop && (ai.video ? '主容器抽帧，AI 容器负责画面编码。' : 'AI 容器负责照片和搜索文字编码。')}
+          推理服务在线，模型空闲约 45 秒后释放。
+        </p>
       )}
       {s?.configured && (!needsModels || s.installed) && (
         <div className="pluginActions">
@@ -324,7 +340,7 @@ export function VisionPlugin({ ai, changed }: { ai: VisionControl; changed: (ins
     return (
       <details className="pluginSettings">
         <summary>
-          插件设置<span>{ai.duplicate || ai.scene ? '本机 CPU' : '本地推理 · CPU'}</span>
+          插件设置<span>{processor}</span>
         </summary>
         {body}
       </details>
@@ -335,7 +351,7 @@ export function VisionPlugin({ ai, changed }: { ai: VisionControl; changed: (ins
       title={ai.title}
       summary={
         ai.scene
-          ? '按镜头变化定位视频片段 · 本机 CPU'
+          ? '按镜头变化定位视频片段 · CPU'
           : ai.duplicate
             ? '按文件内容和画面比对 · 仅在本机处理'
             : ai.video

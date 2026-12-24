@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { library } from '../server/library.mjs'
@@ -90,20 +90,16 @@ test('upgrade preserves account grants, old albums, favorites, managed uploads, 
     assert.equal(lib.page({ collection: id }).total, 1)
     assert.equal(lib.page({ collection: 'favorites' }).total, 1)
     assert.equal(lib.page({ collection: album.id }).total, 1)
-    assert.equal((await op('state')).count, 0)
-    const preview = await op('previewFolders', { mount })
-    assert.deepEqual(preview.rows.map((r) => r.path).sort(), ['其他', '手机'])
+    assert.equal((await op('state')).count, 1)
+    const [folder] = (await op('directories')).roots
+    assert.equal(folder.selection[0].managed, true)
+    assert.deepEqual(folder.rows.map((r) => r.path).sort(), ['', '其他', '手机'])
+    assert.ok(folder.rows.every((r) => r.kind === 'inbox' && r.mode === 'rw' && !r.notice))
+    assert.deepEqual((await op('previewFolders', { mount })).rows, [])
     if (i === 0) {
       lib.close()
       lib = null
-    } else
-      await op('saveFolders', {
-        mount,
-        revision: preview.root.version,
-        base: preview.base,
-        confirmWrite: true,
-        changes: preview.rows.map((row) => ({ ...row, role: 'inbox', access: 'rw' })),
-      })
+    }
   }
   assert.equal((await op('state')).count, 1)
   assert.equal(lib.page({ collection: id }).total, 1)
@@ -112,4 +108,80 @@ test('upgrade preserves account grants, old albums, favorites, managed uploads, 
   assert.equal(await readFile(join(root, '旅行', '其他.jpg'), 'utf8'), '其他')
   assert.equal(await readFile(join(root, '普通相册', '普通相册.jpg'), 'utf8'), '普通相册')
   assert.equal(await readFile(join(root, '个人图库', 'private.jpg'), 'utf8'), 'private')
+})
+
+test('existing mounts appear directly, keep read-only originals and allow mapping without write access', async (t) => {
+  const seed = process.env.ONEPIC_UPGRADE_MODULE
+    ? (await import(process.env.ONEPIC_UPGRADE_MODULE)).library
+    : library
+  const dir = await mkdtemp(join(tmpdir(), 'onepic-grants-'))
+  const file = join(dir, 'catalog.db')
+  const config = ['archive', 'phone', 'travel', 'inactive'].map((name, i) => ({
+    path: join(dir, name),
+    allowWrite: i === 1,
+  }))
+  for (const { path } of config) {
+    await mkdir(path)
+    await writeFile(join(path, basename(path) + '.jpg'), 'still')
+  }
+  let lib = await seed(config, file)
+  t.after(async () => {
+    lib?.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+  for (const [i, f] of lib.folders().folders.slice(0, 3).entries()) {
+    await lib.mount(f.id, { mode: i === 1 ? 'rw' : 'ro', previous: null, confirmWrite: i === 1 })
+  }
+  const before = await lib.scan()
+  assert.equal(before.length, 3)
+  const id = lib.folders().folders[0].id
+  const photo = before.find((p) => p.title === 'archive.jpg')
+  lib.collections.update({
+    action: 'set',
+    media: photo.id,
+    version: photo.version,
+    album: 'favorites',
+    selected: true,
+  })
+  const restart = async () => {
+    lib.close()
+    lib = await library(config, file)
+    return lib.scan()
+  }
+  const op = (action, data = {}) => lib.organize({ action, ...data }, undefined, 'admin')
+  assert.deepEqual(
+    (await restart()).map((p) => p.id),
+    before.map((p) => p.id),
+  )
+  const { roots } = await op('directories')
+  assert.deepEqual(
+    roots.map((f) => f.rows.map((r) => [r.kind, r.mode, r.count, r.notice])),
+    [[['inbox', 'ro', 1, false]], [['inbox', 'rw', 1, false]], [['inbox', 'ro', 1, false]], []],
+  )
+  const [root] = roots
+  assert.equal((await op('state')).count, 1)
+  await assert.rejects(op('queue', { base: root.selection[0].token }), { status: 403 })
+  await assert.rejects(op('queue', { ids: [photo.id] }), { status: 403 })
+  const change = (access) =>
+    op('saveFolders', {
+      mount: id,
+      revision: root.version,
+      confirmWrite: access === 'rw',
+      changes: [{ ...root.rows[0], role: 'album', access, name: '往日时光' }],
+    })
+  await assert.rejects(change('rw'), { status: 403 })
+  await change('ro')
+  const [album] = (await op('state')).albums
+  assert.equal(album.name, '往日时光')
+  assert.equal(album.mode, 'ro')
+  assert.equal(lib.page({ collection: album.id }).total, 1)
+  await mkdir(join(config[2].path, 'later'))
+  await writeFile(join(config[2].path, 'later', 'extra.jpg'), 'unmapped')
+  const after = await restart()
+  assert.equal(after.length, 3)
+  assert.equal(lib.page({ collection: 'favorites' }).total, 1)
+  assert.equal(lib.page({ collection: album.id }).total, 1)
+  assert.equal((await op('directories')).roots[2].rows.find((r) => r.path === 'later').kind, 'prompt')
+  assert.equal((await op('state')).count, 1)
+  assert.equal(await readFile(join(config[0].path, 'archive.jpg'), 'utf8'), 'still')
 })

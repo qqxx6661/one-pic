@@ -15,12 +15,7 @@ export function remaining(seconds: number) {
 }
 export type QueuePolicy = { automatic: boolean; order: Plugin[] }
 
-export function queueSummary(
-  info: TextStatus | IndexStatus,
-  hold?: TextStatus['hold'],
-  eligible = 0,
-  automatic = false,
-) {
+export function queueSummary(info: TextStatus | IndexStatus, hold?: TextStatus['hold'], eligible = 0) {
   const { complete = 0, running = 0, queued = 0, failed = 0, paused = 0 } = info.counts ?? {}
   // The catalog and workers refresh independently. Never subtract a newer
   // job count from an older, smaller library size.
@@ -32,16 +27,16 @@ export function queueSummary(
   const missing = 'configured' in info && !info.configured
   const waiting = info.waiting || ('online' in info && !info.online)
   const badge = (status: string, tone: Tone) => ({ status, tone, total, complete, pending, failed, unqueued })
-  if (missing) return badge('未配置推理', 'warn')
-  if (info.suspended) return badge('手动暂停', 'warn')
-  if (waiting) return badge(active ? '等待推理服务' : '服务离线', 'warn')
-  if (active && hold) return badge('等待资源', 'warn')
+  if (missing) return badge('待配置', 'quiet')
+  if (info.suspended) return badge('已暂停', 'quiet')
+  if (waiting) return badge('未连接', 'quiet')
+  if (active && hold) return badge('暂缓中', 'quiet')
   if (running) return badge('处理中', 'busy')
   if (queued) return badge('排队中', 'busy')
-  if (unqueued) return badge('待入队', 'quiet')
-  if (failed) return badge('有失败项', 'warn')
-  if (paused) return badge('有单项暂停', 'warn')
-  return automatic ? badge('等待新内容', 'good') : badge('空闲', 'quiet')
+  if (failed) return badge('有失败', 'warn')
+  if (unqueued) return badge('待处理', 'quiet')
+  if (paused) return badge('已暂停', 'quiet')
+  return total ? badge('已完成', 'good') : badge('无任务', 'quiet')
 }
 
 export function queueRows(ocr: Ocr, ai: Inference, photos: number, videos: number) {
@@ -77,7 +72,7 @@ export function queueRows(ocr: Ocr, ai: Inference, photos: number, videos: numbe
         index,
         pace: info.pace,
         title: index?.title ?? '画面文字',
-        ...queueSummary(info, ocr.status?.hold, eligible, policy?.automatic),
+        ...queueSummary(info, ocr.status?.hold, eligible),
       },
     ] as const
   })

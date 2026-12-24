@@ -458,7 +458,10 @@ export function filingStore(db, mounts, rules, changed) {
         )
         .run(n, data.album).changes
     } else if (data.base) {
-      const { root, path } = base(data.base, scope, false)
+      const { root, path } = base(data.base, scope, true)
+      // Managed folders already reconcile their writable direct files during scans.
+      const choice = root.selection.find((c) => c.token === data.base)
+      if (choice && rules.managed(root, choice)) return { added: 0 }
       const prefix = path + sep
       added = db
         .prepare(

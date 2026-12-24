@@ -137,7 +137,7 @@ test('plugin queues and resource reports agree after uninstalling and restoring 
   const initial = run('resources')
   assert.equal(initial.videoVision.suspended, true)
   assert.ok(initial.pluginBytes.video > 0)
-  assert.equal(rows()[0].status, '手动暂停')
+  assert.equal(rows()[0].status, '已暂停')
   run('inference', { target: 'video', action: 'uninstall', discard: false })
   assert.deepEqual(
     rows().map((row) => row.plugin),
@@ -148,11 +148,11 @@ test('plugin queues and resource reports agree after uninstalling and restoring 
   assert.equal(retained.pluginBytes.video, initial.pluginBytes.video)
   run('inference', { target: 'video', action: 'install' })
   assert.equal(rows()[0].key, 'video')
-  assert.equal(rows()[0].status, '手动暂停')
+  assert.equal(rows()[0].status, '已暂停')
   assert.equal(rows()[0].complete, initial.videoVision.counts.complete)
   run('inference', { target: 'video', action: 'resume' })
   assert.equal(run('resources').videoVision.suspended, false)
-  assert.notEqual(rows()[0].status, '手动暂停')
+  assert.notEqual(rows()[0].status, '已暂停')
 })
 
 test('public video timeline filters measured results and still works without the scene plugin', () => {

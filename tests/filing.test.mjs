@@ -127,8 +127,9 @@ test('chunk uploads are scoped, resumable, deduplicated and only completed files
   await upload({ action: 'chunk', id, offset: 6, chunk: chunk.subarray(6) })
   await upload({ action: 'finish', id })
   await upload({ action: 'sync' })
-  const [p] = (await x.op('pending')).items
-  assert.equal(p.title, begin.name)
+  const { items } = await x.op('pending')
+  assert.deepEqual(items.map((p) => p.title).sort(), [begin.name, 'one.jpg'])
+  const p = items.find((p) => p.title === begin.name)
   await x.op('move', move(p, album))
   const send = async (name, bytes) => {
     const { id } = await upload({ ...begin, name, album })
@@ -140,7 +141,10 @@ test('chunk uploads are scoped, resumable, deduplicated and only completed files
   chunk[10] = 1
   await send('another.png', chunk)
   await upload({ action: 'sync' })
-  assert.equal((await x.op('state')).count, 0)
+  assert.deepEqual(
+    (await x.op('pending')).items.map((p) => p.id),
+    [x.photo.id],
+  )
   assert.equal(x.lib.page({ collection: album }).total, 2)
 })
 

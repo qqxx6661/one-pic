@@ -88,16 +88,9 @@ try {
     confirmWrite: true,
   })
   const filing = async (data) => (await call('/api/v1/filing', data)).json()
-  const plan = await filing({ action: 'previewFolders', mount: root.id })
-  assert.ok(plan.rows.length)
-  await filing({
-    action: 'saveFolders',
-    mount: root.id,
-    base: plan.base,
-    revision: plan.root.version,
-    confirmWrite: true,
-    changes: plan.rows.map((r) => ({ path: r.path, token: r.token, role: 'inbox', access: 'rw' })),
-  })
+  const inventory = await filing({ action: 'directories' })
+  assert.equal(inventory.roots[0].rows[0].kind, 'inbox')
+  assert.equal(inventory.roots[0].rows[0].mode, 'rw')
   assert.equal((await filing({ action: 'state' })).count, 2)
   const {
     folders: [{ id: base }],

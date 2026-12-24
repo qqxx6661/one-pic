@@ -84,7 +84,7 @@ import { Resources, ScanSchedule } from './Resources'
 import './styles.css'
 import './center.css'
 import './overview.css'
-import { Accounts, AccountGate, MyAccount, type User } from './Accounts'
+import { Accounts, FolderAccess, AccountGate, MyAccount, type User } from './Accounts'
 
 import './journal.css'
 
@@ -298,6 +298,7 @@ function App({
   device?: ReturnType<typeof useMacFolders>
 }) {
   const reader = user?.role === 'reader'
+  const [accessUser, setAccessUser] = useState<string>()
   const [folderVisit, resetFolders] = useState(0)
   const [page, setPage] = useState<Page>(() =>
     device && !device.sources.some((s) => s.items.length) ? '文件夹管理' : demoPage(),
@@ -752,6 +753,7 @@ function App({
     setTaskFilter('全部')
   }
   function go(next: Page, discover = false, folderTree = false) {
+    setAccessUser(undefined)
     if (page === '待整理' && next !== '待整理') filing.selectSource('')
     if (showcase && next === '文件夹管理') resetFolders((v) => v + 1)
     setDrawer(false)
@@ -1594,13 +1596,32 @@ function App({
             {lookup && matches.more}
           </section>
         )}
-        {managed && !reader && page === '账号管理' && <Accounts store={store} lock={lock} />}
+        {managed && !reader && page === '账号管理' && (
+          <Accounts
+            store={store}
+            lock={lock}
+            access={(id) => {
+              go('文件夹管理')
+              setAccessUser(id)
+            }}
+          />
+        )}
         {mac && page === '文件夹管理' && device && <MacFolders store={device} gallery={() => go('图库')} />}
         {!showcase && page === '文件夹管理' && local && (
           <LocalFolders local={local} gallery={() => go('图库')} importFiles={() => setSheet('import')} />
         )}
-        {page === '文件夹管理' && managed && !reader && (
-          <>
+        {page === '文件夹管理' &&
+          managed &&
+          !reader &&
+          (accessUser !== undefined ? (
+            <FolderAccess
+              store={store}
+              lock={lock}
+              initial={accessUser}
+              close={() => setAccessUser(undefined)}
+              accounts={() => go('账号管理')}
+            />
+          ) : (
             <FolderPicker
               key={folderVisit}
               onTreeSave={() => {
@@ -1608,6 +1629,10 @@ function App({
                 if (!showcase) void scan()
               }}
               demoActions={{
+                access: () => {
+                  setAccessUser('')
+                  window.scrollTo(0, 0)
+                },
                 scanning: busy,
                 scan: () => void scan(true),
                 organize: (source) => {
@@ -1629,8 +1654,7 @@ function App({
                 <Trash store={store} changed={changed} />
               </div>
             </FolderPicker>
-          </>
-        )}
+          ))}
         {managed && !reader && page === '资源监控' && (
           <section className="tool">
             <div className="heading">

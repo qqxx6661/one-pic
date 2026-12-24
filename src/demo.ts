@@ -263,7 +263,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
       username: '小满',
       role: 'reader',
       disabled: false,
-      grants: [{ mount: '0', ...choice('0') }],
+      grants: [{ mount: '0', ...choice('0', '海边日记') }],
     },
   ]
   function users(command?: { id?: string; username?: string; action?: string; grants?: Account['grants'] }) {
@@ -579,6 +579,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
     return {
       ...status('onepic.ocr'),
       policy,
+      slots: mode === 'eco' ? 1 : 2,
       priority: priority(),
       sync,
       backgroundRevision: revision,

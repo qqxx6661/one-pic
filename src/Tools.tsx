@@ -5,7 +5,7 @@ import { PreviewSettings } from './Previews'
 import { TaskCenter, type QueueOptions, type TaskPanel } from './TaskCenter'
 import { useState, useEffect, type ReactNode } from 'react'
 import { EnhancedText, VisionPlugin, type Inference } from './Inference'
-import { ScanText, Images, Sparkles, Film, ShieldCheck, Plug } from 'lucide-react'
+import { ScanFace, ScanText, Images, Sparkles, Film, ShieldCheck, Plug } from 'lucide-react'
 import { initialFeatures, showcase, type Feature, type Features, type Media } from './library'
 import { Colab } from './Colab'
 import type { Ocr } from './Ocr'
@@ -70,6 +70,7 @@ function TextPlugin({
   const active = !!ocr.status?.engine
   const bundled = !!ocr.status?.bundled
   const [discard, setDiscard] = useState(false)
+  const processor = desktop ? '本机 · 系统识别' : ai.status?.enhanced ? 'AI 容器 · CPU' : '主容器 · CPU'
   const mode = !bundled ? 'RapidOCR' : ai.status?.enhanced ? '增强模式' : '轻量模式'
   const body = (
     <div className="offlinePlugin">
@@ -84,7 +85,7 @@ function TextPlugin({
           <summary>识别方式与资源占用</summary>
           <p>
             {desktop
-              ? '使用本机系统文字识别引擎 离线识别中英文。'
+              ? '使用本机系统文字识别引擎，离线识别中英文。'
               : ai.status?.enhanced
                 ? '增强模式使用 PP-OCRv4，长边最多 2240 像素。'
                 : '轻量模式使用 Tesseract，长边最多 1120 像素。'}
@@ -136,7 +137,7 @@ function TextPlugin({
     return (
       <details className="pluginSettings">
         <summary>
-          插件设置<span>{mode + (show ? '' : ' · 本机已隐藏')}</span>
+          插件设置<span>{processor + (desktop ? '' : ' · ' + mode) + (show ? '' : ' · 本机已隐藏')}</span>
         </summary>
         {body}
       </details>
@@ -241,27 +242,21 @@ function OfflinePlugins({ ai, queues, tab, choose, show, toggle, children }: Off
   const count = total.filter(Boolean).length
   function thumbnails() {
     const mode = ocr.status?.sync?.previews
-    const status = !installed
-      ? '可安装'
-      : mode === 'paused'
-        ? '已暂停'
-        : mode === 'idle'
-          ? '空闲时生成'
-          : mode === 'demand'
-            ? '按需生成'
-            : '已安装'
+    const status = !installed ? '可安装' : mode === 'paused' ? '已暂停' : '已启用'
+    const method = mode === 'idle' ? ' · 空闲时生成' : mode === 'demand' ? ' · 按需生成' : ''
     return (
       <Disclosure
         title="缩略图"
         icon={Images}
         color="blue"
-        summary="照片小图与视频封面"
+        summary={'照片小图与视频封面' + (installed ? method : '')}
         status={status}
         tone={!installed ? 'quiet' : mode === 'paused' ? 'warn' : 'good'}
       >
         <div className="offlinePlugin">
           <p>
-            缓存独立保存在应用数据目录，不写入原片文件夹。卸载后直接读取原片，首次浏览可能变慢，HEIC
+            {desktop ? '本机' : '主容器'}使用 CPU
+            生成预览。缓存独立保存在应用数据目录，不写入原片文件夹。卸载后直接读取原片，首次浏览可能变慢，HEIC
             详情转换仍可使用。
           </p>
           {installed && <PreviewSettings refresh={ocr.refresh} />}
@@ -284,7 +279,16 @@ function OfflinePlugins({ ai, queues, tab, choose, show, toggle, children }: Off
       </Disclosure>
     )
   }
-  const planned = capabilities.filter((c) => c.key === 'summary')
+  const planned = [
+    ...capabilities.filter((c) => c.key === 'summary'),
+    {
+      key: 'faces',
+      title: '人物分组',
+      icon: ScanFace,
+      color: 'green',
+      description: '在本地识别相似人脸，建议分组，由你确认和命名。照片和人脸特征均不外发。',
+    },
+  ]
   return (
     <section className="tool pluginPage">
       <div className="heading">
@@ -311,7 +315,11 @@ function OfflinePlugins({ ai, queues, tab, choose, show, toggle, children }: Off
           ? '以下能力还在规划，暂时无法安装。'
           : showcase
             ? '插件操作与任务进度为模拟，刷新后重置。'
-            : '插件由本地服务提供，安装状态对整座图库生效。'}
+            : desktop
+              ? '插件在本机运行，安装状态对整座图库生效。'
+              : ai.status?.configured
+                ? '主容器和 AI 容器共用宿主机的 CPU。展开插件可查看运行位置。'
+                : '插件在主容器内运行。画面检索和增强文字识别需要单独的 AI 容器。'}
       </p>
       {problem && <p role="alert">{problem}</p>}
       {ai.error && <p role="alert">{ai.error}</p>}

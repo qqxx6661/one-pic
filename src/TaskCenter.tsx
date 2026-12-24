@@ -298,13 +298,13 @@ export function TaskCenter({
             </label>
             <p>
               {policy.automatic
-                ? '扫描所有已绑定文件夹时，新增和替换的文件会加入已安装的识别和查重队列。'
+                ? '扫描时自动加入新增和替换的文件。已有文件可点击「补齐」加入队列。'
                 : '新增和替换内容需手动加入，已入队的任务继续处理。'}
             </p>
           </div>
           {!!missing && (
             <button className="soft" disabled={saving || ai.pending} onClick={fill}>
-              补齐 {missing.toLocaleString()} 项未入队任务
+              补齐 {missing.toLocaleString()} 项
             </button>
           )}
         </div>
@@ -313,7 +313,10 @@ export function TaskCenter({
       {!!rows.length && (
         <div className="queueNote">
           <p>
-            {rows.length > 1 ? '排在前面的插件优先处理。' : ''}展开插件可管理任务、为文件夹加急或修改设置。
+            {ocr.status?.slots && '当前最多同时处理 ' + ocr.status.slots + ' 项。'}
+            {rows.length > 1
+              ? '空位优先分给排在前面的插件，正在运行的任务会继续。'
+              : '展开插件可管理任务、为文件夹加急或修改设置。'}
           </p>
           {rows.length > 1 && policy && (
             <button
@@ -325,7 +328,7 @@ export function TaskCenter({
               disabled={saving}
             >
               <ArrowUpDown size={15} />
-              {editing ? '完成排序' : '调整插件顺序'}
+              {editing ? '完成调整' : '调整优先级'}
             </button>
           )}
           {!!pausedCount && (
@@ -335,6 +338,11 @@ export function TaskCenter({
             </button>
           )}
         </div>
+      )}
+      {editing && (
+        <p className="holdNote">
+          并行数量随负载调整。画面检索与增强文字识别共用推理服务，轮流计算。文件夹加急只改变该插件内的顺序。
+        </p>
       )}
       {pausedCount > 0 && <p className="holdNote">恢复队列不会启动单独暂停的项目。</p>}
       {hold && (

@@ -1,5 +1,6 @@
 // Grants remain the outer boundary. A rule controls only direct children of
-// one directory. An old selection without an opted-in scope remains unchanged.
+// one directory. Adopt old grants in the same transaction as the first scan.
+// Read-only originals already visible before upgrade stay visible until mapped.
 import { accessSync, constants } from 'node:fs'
 import { opendir } from 'node:fs/promises'
 import { basename, dirname, extname, join, relative, sep } from 'node:path'
@@ -254,7 +255,14 @@ export function folderRules(db, mounts, types, options) {
 
   // Collect changes beside the scan staging tables. Never publish partial
   // choices after a failed walk, an offline disk, or an invalidated preview.
-  function scan(edit) {
+  const inherited = new Set(
+    options.adoptSelections ? mounts.roots.flatMap((root) => root.selection.map((c) => c.token)) : [],
+  )
+  const addScope = db.prepare(
+    'INSERT INTO directory_scopes VALUES(?,?,?) ON CONFLICT(mount,relative) DO NOTHING',
+  )
+  function scan(edit, changedRoot) {
+    const claimed = []
     const updates = new Map()
     const stats = { addedFolders: 0, readOnlyFolders: 0 }
     const set = (root, row) => updates.set(root.id + '\0' + row.relative, row)
@@ -263,7 +271,13 @@ export function folderRules(db, mounts, types, options) {
     function start(root, choice) {
       checkScope(root, choice)
       const initial = edit?.root === root && edit?.base?.relative === choice.relative
-      if (!initial && !managed(root, choice)) return
+      const adopting = !initial && !managed(root, choice)
+      if (adopting) {
+        // Include existing selections, including empty roots, and newly confirmed
+        // changes to the system grant. Never claim an unselected Docker mapping.
+        if (!inherited.has(choice.token) && !(options.folderManagement && root === changedRoot)) return
+        claimed.push([root.id, choice.relative, choice.token])
+      }
       const keep = protectedPaths(root)
       const known = new Map(all.all(root.id).map((r) => [r.relative, r]))
       if (edit?.root === root) for (const r of edit.rows) known.set(r.relative, r)
@@ -286,6 +300,12 @@ export function folderRules(db, mounts, types, options) {
             verified.push([root, r])
             seen.add(path)
           }
+          if (r.kind === 'inbox' && r.mode === 'ro' && canWrite(root, folder)) {
+            // This folder had no write grant before the administrator enabled it.
+            const ready = { ...r, mode: 'rw' }
+            known.set(path, ready)
+            set(root, ready)
+          }
           return r.kind !== 'prompt'
         }
         if (r?.kind === 'excluded') return ancestors.has(path) ? false : 'skip'
@@ -299,7 +319,7 @@ export function folderRules(db, mounts, types, options) {
           }
           if (ancestor?.kind === 'excluded') return ancestors.has(path) ? false : 'skip'
         }
-        if (path === choice.relative && !loose) return false
+        if (!adopting && path === choice.relative && !loose) return false
         if (protectedFile.get(...range(root, path))) {
           const legacy = { mount: root.id, ...directory(root, path), kind: 'legacy', mode: root.mode }
           known.set(path, legacy)
@@ -307,13 +327,21 @@ export function folderRules(db, mounts, types, options) {
           verified.push([root, legacy])
           return true
         }
-        checkLimit(++added)
+        // The import limit applies to new discoveries, never truncate an existing library.
+        if (!adopting || !inherited.has(choice.token)) checkLimit(++added)
         const d = directory(root, path)
         const rw = canWrite(root, folder) && ancestor?.mode !== 'ro'
-        const row = { mount: root.id, ...d, kind: rw ? 'inbox' : 'prompt', mode: rw ? 'rw' : 'ro', notice: 1 }
+        const row = {
+          mount: root.id,
+          ...d,
+          kind: rw || adopting ? 'inbox' : 'prompt',
+          mode: rw ? 'rw' : 'ro',
+          notice: adopting ? 0 : 1,
+        }
         known.set(path, row)
         set(root, row)
         verified.push([root, row])
+        if (adopting) return true
         if (rw) stats.addedFolders++
         else stats.readOnlyFolders++
         return rw
@@ -322,18 +350,14 @@ export function folderRules(db, mounts, types, options) {
     }
     function commit() {
       for (const [root, r] of verified) target(root, r)
+      for (const args of claimed) addScope.run(...args)
       if (edit) {
         check(edit.valid(), 401)
         for (const row of edit.rows) {
           const dir = target(edit.root, row)
           if (row.mode === 'rw') check(canWrite(edit.root, dir), 403, '目录已不可写，请核对授权')
         }
-        if (edit.base)
-          db.prepare('INSERT OR REPLACE INTO directory_scopes VALUES(?,?,?)').run(
-            edit.root.id,
-            edit.base.relative,
-            edit.base.token,
-          )
+        if (edit.base) addScope.run(edit.root.id, edit.base.relative, edit.base.token)
       }
       for (const r of updates.values()) {
         const old = lookup.get(r.mount, r.relative)
@@ -351,7 +375,9 @@ export function folderRules(db, mounts, types, options) {
         }
         save(r)
       }
-      if (updates.size || edit) bump()
+      if (edit) bump()
+      // Adopting a grant or discovering a directory never edits an album.
+      else if (updates.size || claimed.length) db.exec('UPDATE directory_state SET revision=revision+1')
     }
     return { start, commit, stats }
   }
@@ -442,9 +468,9 @@ export function folderRules(db, mounts, types, options) {
        WHERE c.media=m.id AND c.root=m.mount AND k.name IS NOT NULL)`)
     let ordinal = db.prepare('SELECT coalesce(max(ordinal),0) n FROM inbox').get().n
     for (const root of mounts.roots) {
-      if (!root.mode) continue
+      if (root.mode !== 'rw') continue
       for (const row of all.all(root.id)) {
-        if (row.kind !== 'inbox' || !baseFor(root, row.relative)) continue
+        if (row.kind !== 'inbox' || row.mode !== 'rw' || !baseFor(root, row.relative)) continue
         ordinal += enqueue.run(ordinal, ...range(root, row.relative)).changes
       }
     }

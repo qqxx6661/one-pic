@@ -660,7 +660,7 @@ function Intake({ s }: { s: Store }) {
   const spaces = s.spaces.filter((p) => p.writable)
   const base = spaces.find((p) => p.id === target) ?? spaces[0]
   const albums = s.albums.filter((a) => a.base === base?.id && a.writable)
-  const options = [...s.spaces, ...s.folders]
+  const options = [...s.spaces, ...s.folders].filter((p) => p.writable && !p.managed)
   const current = options.find((p) => p.id === range) ?? options[0]
   async function upload(input: HTMLInputElement) {
     const files = Array.from(input.files ?? [])
