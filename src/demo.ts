@@ -196,6 +196,27 @@ export function createDemo(samples: Media[], clock = Date.now) {
       trees[+mount].roles[path] === 'inbox' && !!folders[+mount].selection?.some((c) => c.relative === path)
     )
   }
+  // One old logical membership alongside an unassigned photo in the same folder.
+  const oldAlbum = { id: 'legacy-sample', name: '旧日旅行', context: '旧版相册' }
+  const oldPhoto = 's10-copy'
+  let linked = true
+  function legacyFor(mount: string, path: string) {
+    if (
+      !linked ||
+      mount !== '2' ||
+      path !== '原片副本' ||
+      folderFiles(mount)[oldPhoto] !== path ||
+      !hasPending(mount, path)
+    )
+      return
+    return { count: 1, albums: [{ name: oldAlbum.name, count: 1 }], stamp: 'sample-' + folders[2].revision }
+  }
+  function detachLegacy(mount: string, path: string, stamp: string) {
+    if (legacyFor(mount, path)?.stamp !== stamp || folders[2].mode !== 'rw' || blocked(trees[2], path))
+      throw Error('关联或权限已变化，请刷新后重试')
+    linked = false
+    return { detached: 1, added: 1 }
+  }
   function layout() {
     const groups: Record<string, string> = {}
     const albums = []
@@ -204,7 +225,10 @@ export function createDemo(samples: Media[], clock = Date.now) {
       if (!root.mode) continue
       const data = folderPlan(root.id)
       const tree = trees[Number(root.id)]
-      pending.push(...data.inbox)
+      for (const id of data.inbox) {
+        if (id === oldPhoto && legacyFor(root.id, tree.files[id])) groups[id] = oldAlbum.id
+        else pending.push(id)
+      }
       for (const [path, ids] of data.albums) {
         const id = root.id + '/' + path
         for (const file of ids) groups[file] = id
@@ -973,6 +997,9 @@ export function createDemo(samples: Media[], clock = Date.now) {
     mountOf,
     trees,
     folderPlan,
+    oldAlbum,
+    legacyFor,
+    detachLegacy,
     available,
     configure,
     completedFolder,

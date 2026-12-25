@@ -2,17 +2,19 @@
 
 一个面向个人 NAS 的私有图库。目标是在没有 GPU 和外部服务时也能浏览照片、播放视频。需要时再安装插件，按画面或文字找到视频里的具体时刻，读到能跳回原片的全片总结。
 
-**0.23.1**　[文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.23.1#folders) · [试用待整理](https://qqxx6661.github.io/one-pic/?v=0.23.1#inbox) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
+**0.23.2**　[文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.23.2#folders) · [试用待整理](https://qqxx6661.github.io/one-pic/?v=0.23.2#inbox) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
 
-Docker、Windows 和 macOS 的[旧挂载](docs/folder-rollout.md)会自动进入文件夹列表。未归档目录可以直接关联完整相册。普通账号的共享范围统一在「文件夹管理 → 访问权限」设置。[插件中心](https://qqxx6661.github.io/one-pic/?v=0.23.1#plugins)显示当前并行上限、优先级和任务状态。离线[人物分组](docs/local-faces.md)处于模型评估阶段。
+修复旧版相册锁住整个目录的问题。已删除旧相册的目录在扫描后自动恢复。管理员可以按文件夹解除仍存在的旧关联，把本层影像转为待整理，保留原件、收藏和识别索引。[查看升级步骤](docs/folder-rollout.md)
+
+**0.23.1**　Docker、Windows 和 macOS 的[旧挂载](docs/folder-rollout.md)会自动进入文件夹列表。未归档目录可以直接关联完整相册。普通账号的共享范围统一在「文件夹管理 → 访问权限」设置。[插件中心](https://qqxx6661.github.io/one-pic/?v=0.23.2#plugins)显示当前并行上限、优先级和任务状态。离线[人物分组](docs/local-faces.md)处于模型评估阶段。
 
 **0.22.0**　[统一目录相册](docs/filing.md)支持按账号建立图库、分块上传、滑动和键盘整理。更换相册会移动磁盘原件，来源和目标都需要读写权限。旧版相册升级时不自动搬动原件。桌面端可一键下载本机模型，按需启用硬件加速。
 
-**0.21.0**　[文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.23.1#folders)可以从多个映射中追加子目录，已选范围和权限保持不变。桌面浏览器本机模式可只读关联电脑上的文件夹。[资源监控](https://qqxx6661.github.io/one-pic/?v=0.23.1#resources)内置最近约十分钟的曲线，重启后重新采集。[从 0.20 升级](docs/nas.md#从-github-拉取和升级) · [客户端与安装方式](docs/platforms.md)
+**0.21.0**　[文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.23.2#folders)可以从多个映射中追加子目录，已选范围和权限保持不变。桌面浏览器本机模式可只读关联电脑上的文件夹。[资源监控](https://qqxx6661.github.io/one-pic/?v=0.23.2#resources)内置最近约十分钟的曲线，重启后重新采集。[从 0.20 升级](docs/nas.md#从-github-拉取和升级) · [客户端与安装方式](docs/platforms.md)
 
-**0.20.0**　[视频时间轴](https://qqxx6661.github.io/one-pic/?v=0.23.1#video)合并镜头、画面文字和检索标签。可选的[视频智能分段插件](docs/video-scenes.md)在主容器使用 CPU 检测切换，按需读取代表画面。[从 0.19 升级](docs/nas.md#从-github-拉取和升级) · [H5 与跨平台规划](docs/platforms.md)
+**0.20.0**　[视频时间轴](https://qqxx6661.github.io/one-pic/?v=0.23.2#video)合并镜头、画面文字和检索标签。可选的[视频智能分段插件](docs/video-scenes.md)在主容器使用 CPU 检测切换，按需读取代表画面。[从 0.19 升级](docs/nas.md#从-github-拉取和升级) · [H5 与跨平台规划](docs/platforms.md)
 
-**0.19.0**　桌面端可切换[图标侧栏](https://qqxx6661.github.io/one-pic/?v=0.23.1&nav=icons)。在[插件中心](docs/navigation.md)展开插件即可管理任务、查看结果和修改设置。「资源监控」按插件对齐 CPU、内存和存储用量。[从 0.18 升级](docs/nas.md#从-github-拉取和升级)
+**0.19.0**　桌面端可切换[图标侧栏](https://qqxx6661.github.io/one-pic/?v=0.23.2&nav=icons)。在[插件中心](docs/navigation.md)展开插件即可管理任务、查看结果和修改设置。「资源监控」按插件对齐 CPU、内存和存储用量。[从 0.18 升级](docs/nas.md#从-github-拉取和升级)
 
 **0.18.1**　桌面端恢复常驻左侧导航。图库、相册和查看器共用日间、夜间与跟随系统三种外观。支持相册封面、影集轮播、查看器胶片条与[从照片直达查重分组](docs/photo-comparison.md#从单张照片进入)。[从 0.18.0 升级](docs/nas.md#从-github-拉取和升级)
 
@@ -32,13 +34,13 @@ Docker、Windows 和 macOS 的[旧挂载](docs/folder-rollout.md)会自动进入
 
 **图库功能**　可交互的中文 Web 原型，包含图库、视频详情、搜索、相册、收藏、插件中心和资源监控。支持浏览器本地导入和多目录私人图库。可单独选择只读或读写，使用回收站恢复原件。图库和相册默认混排照片和视频，支持通过右侧年月时间轴跳转。NAS 可在插件中心安装离线「画面文字」，搜索已识别的照片和视频，点视频结果可直接跳到对应时间。
 
-[在线演示](https://qqxx6661.github.io/one-pic/) · [目录与回收站](https://qqxx6661.github.io/one-pic/#folders) · [插件与任务](https://qqxx6661.github.io/one-pic/?v=0.23.1#plugins) · [查看截图](docs/preview.md) · [本机视频文字识别](docs/video-ocr.md)
+[在线演示](https://qqxx6661.github.io/one-pic/) · [目录与回收站](https://qqxx6661.github.io/one-pic/#folders) · [插件与任务](https://qqxx6661.github.io/one-pic/?v=0.23.2#plugins) · [查看截图](docs/preview.md) · [本机视频文字识别](docs/video-ocr.md)
 
-## 在 NAS 上运行 0.23.1
+## 在 NAS 上运行 0.23.2
 
 [威联通 TS-464C 安装与实测](docs/nas.md) · [Docker Compose 配置](compose.yaml)
 
-**公开镜像**　`docker pull ghcr.io/qqxx6661/one-pic:0.23.1`。支持 Linux x86-64，无需登录。已有 NAS 应用请按[更新说明](docs/nas.md#从-github-拉取和升级)替换镜像并重建 One Pic，保留原数据和媒体挂载。0.12 升级后需[创建唯一的超级管理员](docs/access-control.md#已经在用-012-时)。
+**公开镜像**　`docker pull ghcr.io/qqxx6661/one-pic:0.23.2`。支持 Linux x86-64，无需登录。已有 NAS 应用请按[更新说明](docs/nas.md#从-github-拉取和升级)替换镜像并重建 One Pic，保留原数据和媒体挂载。0.12 升级后需[创建唯一的超级管理员](docs/access-control.md#已经在用-012-时)。
 
 **可选的本地 AI**　[启用中英文增强文字识别及照片、视频画面检索](docs/inference.md)。可在「资源监控」查看各插件的 CPU、内存、临时文件和索引大小。基础安装仍可独立运行。增强功能另需 [Compose 扩展配置](compose.ai.yaml)。
 
@@ -70,7 +72,7 @@ npm start
 
 ## 公开示例站
 
-[打开 One Pic 0.23 演示](https://qqxx6661.github.io/one-pic/) · [相册](https://qqxx6661.github.io/one-pic/#albums) · [照片详情](https://qqxx6661.github.io/one-pic/#photo) · [视频详情](https://qqxx6661.github.io/one-pic/#video) · [视频检索任务](https://qqxx6661.github.io/one-pic/?v=0.23.1#video-index) · [失败重试](https://qqxx6661.github.io/one-pic/#failures) · [照片查重](https://qqxx6661.github.io/one-pic/#duplicates) · [资源监控](https://qqxx6661.github.io/one-pic/#resources) · [插件中心](https://qqxx6661.github.io/one-pic/#plugins)
+[打开 One Pic 0.23 演示](https://qqxx6661.github.io/one-pic/) · [相册](https://qqxx6661.github.io/one-pic/#albums) · [照片详情](https://qqxx6661.github.io/one-pic/#photo) · [视频详情](https://qqxx6661.github.io/one-pic/#video) · [视频检索任务](https://qqxx6661.github.io/one-pic/?v=0.23.2#video-index) · [失败重试](https://qqxx6661.github.io/one-pic/#failures) · [照片查重](https://qqxx6661.github.io/one-pic/#duplicates) · [资源监控](https://qqxx6661.github.io/one-pic/#resources) · [插件中心](https://qqxx6661.github.io/one-pic/#plugins)
 
 GitHub Pages 使用与 NAS 版相同的详情、任务和资源界面。照片示例取自已校验的列车视频，带有中文字幕。照片和视频详情展示增强 OCR 与画面标签的 CPU 实测快照。分段时间点经过合成短片实测，小图从对应帧提取。视频定位需要站点支持 HTTP Range。示例额外展示 2 份原片副本和 2 张缩小版本，预先开启分段和查重。可试用暂停、排序、文件夹加急、单项或批量重试、按时间和文件夹筛选、插件安装卸载和示例账号授权。处理进度和资源曲线是模拟数据，搜索按实测文字、候选标签、地点与文件名匹配，不运行实时推理。公开站不访问 NAS，不需要真实账号或密码，刷新即可重置。NAS 上的分段与查重按需安装。
 

@@ -4,7 +4,7 @@
 import { accessSync, constants } from 'node:fs'
 import { opendir } from 'node:fs/promises'
 import { basename, dirname, extname, join, relative, sep } from 'node:path'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { directory, target, scopeRevision, visibleDirectory } from './directories.mjs'
 import { key } from './mounts.mjs'
 import { check, transaction } from './filing.mjs'
@@ -56,10 +56,42 @@ export function folderRules(db, mounts, types, options) {
     )
   const version = (root) => scopeRevision(root) + '-' + rev.get().revision
   const location = db.prepare('SELECT * FROM locations WHERE mount=? AND relative=?')
-  const protectedFile =
-    db.prepare(`SELECT 1 FROM media m JOIN collection_items i ON m.id=i.media AND m.mount=i.root
-    JOIN collections c ON c.id=i.album WHERE m.mount=? AND m.path>=? AND m.path<? AND onepic_dir(m.path)=?
-    AND c.name IS NOT NULL LIMIT 1`)
+  // Only old logical albums have a name but no location. Both administrator
+  // and reader favorites have NULL names. Never treat either as an album.
+  const logicalAlbum = 'c.name IS NOT NULL AND NOT EXISTS (SELECT 1 FROM locations WHERE id=c.id)'
+  const hasLegacyAlbum = db.prepare(`SELECT 1 FROM collections c WHERE ${logicalAlbum} LIMIT 1`)
+  const legacyLinks = `SELECT i.album,i.media,i.root,c.name,m.path,m.version
+    FROM collections c JOIN collection_items i ON i.album=c.id
+    JOIN media m ON m.id=i.media AND m.mount=i.root
+    WHERE ${logicalAlbum} AND m.parent IS NULL`
+  const directLinks = legacyLinks + ' AND m.mount=? AND m.path>=? AND m.path<? AND onepic_dir(m.path)=?'
+  const protectedFile = db.prepare(directLinks + ' LIMIT 1')
+  // Keep the confirmation bound to the exact members, even when an album
+  // happens to have the same name and count after a move on another device.
+  function legacyGroups(oneFolder) {
+    const groups = new Map()
+    if (!hasLegacyAlbum.get()) return groups
+    const links = db.prepare((oneFolder ? directLinks : legacyLinks) + ' ORDER BY i.album,i.media')
+    for (const item of links.iterate(...(oneFolder ?? []))) {
+      const id = folderKey(item.root, dirname(item.path))
+      let group = groups.get(id)
+      if (!group) {
+        group = { count: 0, albums: new Map(), digest: createHash('sha256') }
+        groups.set(id, group)
+      }
+      group.count++
+      group.albums.set(item.name, (group.albums.get(item.name) ?? 0) + 1)
+      group.digest.update(JSON.stringify([item.album, item.name, item.media, item.version]))
+    }
+    for (const [id, g] of groups) {
+      groups.set(id, {
+        count: g.count,
+        albums: Array.from(g.albums, ([name, count]) => ({ name, count })),
+        stamp: g.digest.digest('hex'),
+      })
+    }
+    return groups
+  }
   const count = db.prepare(
     `SELECT count(*) n FROM media WHERE mount=? AND path>=? AND path<? AND onepic_dir(path)=?`,
   )
@@ -123,13 +155,7 @@ export function folderRules(db, mounts, types, options) {
     return { path, token, canWrite: canWrite(root, dir), source: folderKey(root.id, dir) }
   }
   function describe(root) {
-    const preserved = [
-      ...protectedPaths(root),
-      ...all
-        .all(root.id)
-        .filter((r) => r.kind === 'legacy')
-        .map((r) => r.relative),
-    ]
+    const preserved = [...protectedPaths(root)]
       .filter((p) => baseFor(root, p))
       .map((path) => ({ path, name: location.get(root.id, path)?.name }))
     return {
@@ -152,6 +178,7 @@ export function folderRules(db, mounts, types, options) {
     }
   }
   function list() {
+    const legacy = legacyGroups()
     const stats = new Map()
     for (const m of db
       .prepare(
@@ -177,6 +204,7 @@ export function folderRules(db, mounts, types, options) {
         info.rows.push({
           ...meta,
           kind: r.kind,
+          legacy: r.kind === 'inbox' ? legacy.get(meta.source) : undefined,
           name: l?.name ?? r.label,
           mode: meta.canWrite ? (l?.mode ?? r.mode) : 'ro',
           notice: !!r.notice,
@@ -231,10 +259,6 @@ export function folderRules(db, mounts, types, options) {
         } else if (entry.isFile() && isMedia(entry.name)) files++
       }
       target(root, d)
-      if (prior?.kind === 'legacy') {
-        protectedRows.push(path)
-        return
-      }
       if (prior && ['album', 'inbox', 'prompt'].includes(prior.kind)) return
       if (path === base.relative && found && !files && !prior) return
       if (protectedFile.get(...range(root, path))) {
@@ -300,7 +324,13 @@ export function folderRules(db, mounts, types, options) {
             verified.push([root, r])
             seen.add(path)
           }
-          if (r.kind === 'inbox' && r.mode === 'ro' && canWrite(root, folder)) {
+          // 0.23.1 persisted 'legacy' for a whole directory if even one file
+          // belonged to a logical album. Ownership now lives only on the file.
+          if (r.kind === 'legacy') {
+            const migrated = { ...r, kind: 'inbox', mode: canWrite(root, folder) ? 'rw' : 'ro' }
+            known.set(path, migrated)
+            set(root, migrated)
+          } else if (r.kind === 'inbox' && r.mode === 'ro' && canWrite(root, folder)) {
             // This folder had no write grant before the administrator enabled it.
             const ready = { ...r, mode: 'rw' }
             known.set(path, ready)
@@ -320,13 +350,6 @@ export function folderRules(db, mounts, types, options) {
           if (ancestor?.kind === 'excluded') return ancestors.has(path) ? false : 'skip'
         }
         if (!adopting && path === choice.relative && !loose) return false
-        if (protectedFile.get(...range(root, path))) {
-          const legacy = { mount: root.id, ...directory(root, path), kind: 'legacy', mode: root.mode }
-          known.set(path, legacy)
-          set(root, legacy)
-          verified.push([root, legacy])
-          return true
-        }
         // The import limit applies to new discoveries, never truncate an existing library.
         if (!adopting || !inherited.has(choice.token)) checkLimit(++added)
         const d = directory(root, path)
@@ -413,6 +436,8 @@ export function folderRules(db, mounts, types, options) {
       check(!protectedBy(keep, c.path), 403)
       const dir = target(root, { relative: c.path, token: c.token })
       const role = c.role
+      if (old?.kind === 'inbox' && role !== 'inbox')
+        check(!protectedFile.get(...range(root, c.path)), 409, '请先解除本层的旧版相册关联')
       check(['album', 'inbox', 'excluded'].includes(role), 400)
       if (role === 'excluded') check(!adding && data.confirmRemove === true, 400)
       else {
@@ -459,7 +484,8 @@ export function folderRules(db, mounts, types, options) {
     }
     return { ok: true }
   }
-  function reconcile() {
+  // The inbox schema is installed by filingStore after the rules are built.
+  function inboxWriter() {
     const enqueue = db.prepare(`INSERT OR IGNORE INTO inbox(media,root,ordinal)
      SELECT m.id,m.mount,?+row_number() OVER (ORDER BY m.sortTime DESC,m.id)
      FROM media m WHERE m.mount=? AND m.path>=? AND m.path<? AND onepic_dir(m.path)=?
@@ -467,13 +493,54 @@ export function folderRules(db, mounts, types, options) {
      AND NOT EXISTS(SELECT 1 FROM collection_items c JOIN collections k ON k.id=c.album
        WHERE c.media=m.id AND c.root=m.mount AND k.name IS NOT NULL)`)
     let ordinal = db.prepare('SELECT coalesce(max(ordinal),0) n FROM inbox').get().n
+    return (root, row) => {
+      if (root.mode !== 'rw' || row?.kind !== 'inbox' || row.mode !== 'rw' || !baseFor(root, row.relative))
+        return 0
+      const added = enqueue.run(ordinal, ...range(root, row.relative)).changes
+      ordinal += added
+      return added
+    }
+  }
+  function reconcile() {
+    const enqueueFolder = inboxWriter()
     for (const root of mounts.roots) {
       if (root.mode !== 'rw') continue
-      for (const row of all.all(root.id)) {
-        if (row.kind !== 'inbox' || row.mode !== 'rw' || !baseFor(root, row.relative)) continue
-        ordinal += enqueue.run(ordinal, ...range(root, row.relative)).changes
-      }
+      for (const row of all.all(root.id)) enqueueFolder(root, row)
     }
+  }
+  // Called after a logical album is deleted, inside its transaction. A folder
+  // may span several old albums, so enqueue only newly unassigned originals.
+  function albumDeleted(dirs) {
+    const enqueueFolder = inboxWriter()
+    for (const { mount, dir } of dirs) {
+      const root = mounts.roots.find((r) => r.id === mount)
+      if (root && canWrite(root, dir) && access(root, dir, true)) enqueueFolder(root, current(root, dir))
+    }
+  }
+  function detachLegacy(data) {
+    check(data.confirm === 'detach' && typeof data.path === 'string' && typeof data.stamp === 'string', 400)
+    const root = mounts.get(data.mount)
+    return transaction(db, () => {
+      revisionCheck(root, data)
+      const row = lookup.get(root.id, data.path)
+      check(row?.kind === 'inbox' && row.token === data.token && baseFor(root, row.relative))
+      check(!protectedBy(protectedPaths(root), row.relative) && !location.get(root.id, row.relative), 403)
+      const dir = target(root, row)
+      check(root.mode === 'rw' && row.mode === 'rw' && canWrite(root, dir), 403, '转换为待整理需要读写权限')
+      const args = range(root, row.relative)
+      const group = legacyGroups(args).get(folderKey(root.id, dir))
+      check(group && group.stamp === data.stamp, 409, '旧版相册关联已变化，请刷新后核对')
+      const result = db
+        .prepare(
+          `DELETE FROM collection_items WHERE (album,media,root)
+        IN (SELECT album,media,root FROM (${directLinks}))`,
+        )
+        .run(...args)
+      check(result.changes === group.count)
+      const added = inboxWriter()(root, row)
+      bump()
+      return { detached: result.changes, added }
+    })
   }
   function completion(row) {
     const root = mounts.get(row.mount)
@@ -531,7 +598,7 @@ export function folderRules(db, mounts, types, options) {
   }
   function access(root, dir, write) {
     const r = current(root, dir)
-    if (!r || r.kind === 'legacy') return true
+    if (!r) return true
     if (r.kind === 'prompt' || r.kind === 'excluded') return false
     if (write && r.mode !== 'rw') return false
     try {
@@ -559,6 +626,8 @@ export function folderRules(db, mounts, types, options) {
     scan,
     configure,
     reconcile,
+    albumDeleted,
+    detachLegacy,
     completion,
     removeEmpty,
     dismiss,

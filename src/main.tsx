@@ -604,7 +604,7 @@ function App({
       : flags
   const hasFolders = store.folders.some((f) => f.mode)
   const books: Album[] = showcase
-    ? filing.albums.map((a) => ({
+    ? [...filing.albums, simulation!.oldAlbum].map((a) => ({
         id: a.id,
         context: a.context,
         name: a.name,
@@ -1624,9 +1624,9 @@ function App({
           ) : (
             <FolderPicker
               key={folderVisit}
-              onTreeSave={() => {
+              onTreeSave={(metadataOnly) => {
                 filing.rulesChanged()
-                if (!showcase) void scan()
+                if (!showcase && !metadataOnly) void scan()
               }}
               demoActions={{
                 access: () => {

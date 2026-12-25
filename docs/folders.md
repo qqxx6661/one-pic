@@ -1,6 +1,6 @@
 # 添加目录和管理原件
 
-[体验示例](https://qqxx6661.github.io/one-pic/?v=0.23.1#folders) · [桌面界面](preview/folder-desktop.webp) · [需求](requirements.md)
+[体验示例](https://qqxx6661.github.io/one-pic/?v=0.23.2#folders) · [桌面界面](preview/folder-desktop.webp) · [需求](requirements.md)
 
 一个图库可以同时浏览多个目录。每个来源单独设置权限。Docker 默认只读。[Mac 安装版](mac.md)新选的可写目录默认读写，不可写时自动只读。在「文件夹管理 → 更多设置 → 扫描范围与系统授权」可双向切换，开启读写需要系统授权并确认，重启保留设置。公开站只使用合成示例，修改权限、移入回收站、恢复都只影响当前页面，刷新后重置。
 

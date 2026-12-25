@@ -933,3 +933,32 @@
 .sourceChoices .textBtn {
   margin: 10px 0 6px;
 }
+
+.mountSource small.oldAlbumNote {
+  color: var(--accent);
+}
+.oldAlbumLinks {
+  margin: 14px 0 4px;
+  padding: 14px 16px;
+  border-left: 3px solid var(--accent);
+  background: var(--pale);
+  border-radius: 0 8px 8px 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.oldAlbumLinks ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  list-style: none;
+  padding: 0;
+  margin: 6px 0;
+}
+.oldAlbumLinks p {
+  font-size: 13px;
+  color: var(--secondary);
+}
+.oldAlbumLinks [role='alert'] {
+  color: var(--danger);
+}

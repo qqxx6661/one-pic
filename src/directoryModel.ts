@@ -3,7 +3,9 @@ import type { Choice, FolderInfo } from './Folders'
 import { absolutePath, plan, type Assignment, type Role, type Roles } from './demoTree'
 import { simulation } from './operations'
 
+export type LegacyLinks = { count: number; albums: { name: string; count: number }[]; stamp: string }
 type Row = {
+  legacy?: LegacyLinks
   path: string
   token: string
   canWrite: boolean
@@ -63,6 +65,20 @@ export const canWrite = (root: Folder, path: string) =>
   root.disk ? !!root.disk.rows.get(path)?.canWrite : simulation!.canWrite(root.id, path)
 export const sourceFor = (root: Folder, path: string) =>
   root.disk?.rows.get(path)?.source ?? root.id + '/' + path
+export const legacyFor = (root: Folder, path: string): LegacyLinks | undefined =>
+  root.disk ? root.disk.rows.get(path)?.legacy : simulation!.legacyFor(root.id, path)
+export async function detachLegacy(root: Folder, path: string, legacy: LegacyLinks) {
+  const disk = root.disk
+  if (!disk) return simulation!.detachLegacy(root.id, path, legacy.stamp)
+  return request<{ detached: number; added: number }>('detachLegacy', {
+    mount: root.id,
+    path,
+    token: disk.rows.get(path)!.token,
+    revision: disk.info.version,
+    stamp: legacy.stamp,
+    confirm: 'detach',
+  })
+}
 export function reportFor(root: Folder, roles: Roles, paths: string[]) {
   if (!root.disk) return plan(roles, simulation!.folderFiles(root.id), paths)
   const data = plan(roles, {}, paths)

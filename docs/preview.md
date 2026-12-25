@@ -1,8 +1,8 @@
-# One Pic 0.23.1 · 页面预览
+# One Pic 0.23.2 · 页面预览
 
-[整理示例照片](https://qqxx6661.github.io/one-pic/?v=0.23.1#inbox)　·　[打开在线演示](https://qqxx6661.github.io/one-pic/?v=0.23.1)　·　[收起侧栏](https://qqxx6661.github.io/one-pic/?v=0.23.1&nav=icons)　·　[插件与任务](https://qqxx6661.github.io/one-pic/?v=0.23.1#plugins)　·　[相册](https://qqxx6661.github.io/one-pic/?v=0.23.1#albums)　·　[照片详情](https://qqxx6661.github.io/one-pic/?v=0.23.1#photo)　·　[视频详情](https://qqxx6661.github.io/one-pic/?v=0.23.1#video)
+[整理示例照片](https://qqxx6661.github.io/one-pic/?v=0.23.2#inbox)　·　[打开在线演示](https://qqxx6661.github.io/one-pic/?v=0.23.2)　·　[收起侧栏](https://qqxx6661.github.io/one-pic/?v=0.23.2&nav=icons)　·　[插件与任务](https://qqxx6661.github.io/one-pic/?v=0.23.2#plugins)　·　[相册](https://qqxx6661.github.io/one-pic/?v=0.23.2#albums)　·　[照片详情](https://qqxx6661.github.io/one-pic/?v=0.23.2#photo)　·　[视频详情](https://qqxx6661.github.io/one-pic/?v=0.23.2#video)
 
-[添加示例文件夹](https://qqxx6661.github.io/one-pic/?v=0.23.1#folders)　·　[查看资源曲线](https://qqxx6661.github.io/one-pic/?v=0.23.1#resources)　·　[桌面目录列表](preview/folder-desktop.webp)　·　[手机添加目录](preview/folder-add.webp)　·　[磁盘曲线](preview/resources.webp)
+[添加示例文件夹](https://qqxx6661.github.io/one-pic/?v=0.23.2#folders)　·　[查看资源曲线](https://qqxx6661.github.io/one-pic/?v=0.23.2#resources)　·　[桌面目录列表](preview/folder-desktop.webp)　·　[手机添加目录](preview/folder-add.webp)　·　[磁盘曲线](preview/resources.webp)
 
 点「添加文件夹 → 待整理 → 周末旅行」，逐行选择哪些子目录关联相册，再确认。点「重新扫描」体验自动发现读写目录和确认只读相册。刷新后恢复示例。
 

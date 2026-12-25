@@ -177,8 +177,8 @@ def release_assets(version, sha, check):
             notes = root / "notes.md"
             notes.write_text(f"""[在线演示]({SITE}?v={version}#folders) · [升级与权限](https://github.com/{REPO}/blob/{tag}/docs/nas.md) · [整理指南](https://github.com/{REPO}/blob/{tag}/docs/filing.md)
 
-- 旧挂载直接进入文件夹列表。可写目录中未归档的影像加入待整理，只读旧目录可直接关联完整相册。
-- 「文件夹管理 → 访问权限」统一管理普通账号的共享范围。插件中心显示当前并行上限和运行位置，可调整优先级。[兼容与回退](https://github.com/{REPO}/blob/{tag}/docs/folder-rollout.md)
+- 修复旧版相册锁住整个文件夹的问题。已经删除旧相册的目录在首次成功扫描后自动恢复。仍有归属的影像保留在原相册，其余影像可以先整理。
+- 管理员可在「文件夹管理 → 旧版相册关联」按读写目录核对和解除关联。仅本层影像转入待整理，保留原件、媒体 ID、收藏和识别索引。[兼容与回退](https://github.com/{REPO}/blob/{tag}/docs/folder-rollout.md)
 - NAS 和 Linux x86-64 使用 `ghcr.io/{REPO}:{version}`。已启用本地推理时同步更新 `ghcr.io/{REPO}:ai-{version}`。保留原配置、媒体挂载和数据目录。
 - macOS 14 起，Apple 芯片选 arm64，Intel 选 x64。Windows 10 2004 起选 x64 安装包，需 WebView2。
 - 桌面构建尚未公证或使用商业证书签名，系统可能拦截。建议先用测试目录验收，并核对 SHA256SUMS.txt。

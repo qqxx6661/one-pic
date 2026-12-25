@@ -18,7 +18,7 @@ function albumName(raw) {
 // Collections belong to this private library. Keep associations separate from
 // the replaceable media index, so a rescan or restore can recover the selection.
 // Include the mount identity to avoid transferring it to a different disk.
-export function collectionStore(db) {
+export function collectionStore(db, albumDeleted) {
   db.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS collections (
       id TEXT PRIMARY KEY, name TEXT UNIQUE
@@ -195,7 +195,16 @@ export function collectionStore(db) {
           check(data.revision === current(), 409)
           if (action === 'delete') {
             check(data.confirm === 'delete')
+            const dirs =
+              albumDeleted &&
+              db
+                .prepare(
+                  `SELECT DISTINCT m.mount,onepic_dir(m.path) dir
+              FROM collection_items c JOIN media m ON m.id=c.media AND m.mount=c.root WHERE c.album=?`,
+                )
+                .all(album)
             db.prepare('DELETE FROM collections WHERE id=?').run(album)
+            albumDeleted?.(dirs)
           } else {
             const name = albumName(data.name)
             const found = byName.get(name)

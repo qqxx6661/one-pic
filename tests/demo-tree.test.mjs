@@ -12,7 +12,7 @@ test('each direct file has exactly one independent assignment even in nested pat
   const demo = fresh()
   const media = demo.items()
   const { pending, groups } = demo.layout()
-  assert.equal(pending.length, 8)
+  assert.equal(pending.length, 7)
   assert.equal(pending.length + Object.keys(groups).length, media.length)
   assert.equal(new Set([...pending, ...Object.keys(groups)]).size, 22)
   for (const f of demo.folders) {
@@ -22,6 +22,7 @@ test('each direct file has exactly one independent assignment even in nested pat
       for (const id of direct) {
         assert.equal(demo.trees[+f.id].files[id], path)
         if (role === 'album') assert.equal(groups[id], f.id + '/' + path)
+        else if (id === 's10-copy') assert.equal(groups[id], demo.oldAlbum.id)
         else assert.ok(pending.includes(id))
       }
     }
@@ -361,4 +362,20 @@ test('only the last item completes a directory and restoring a trashed item canc
   demo.trash('s5', false)
   assert.equal(demo.removeCompleted(completed), false)
   assert.ok(demo.layout().pending.includes('s5'))
+})
+
+test('the public upgrade example detaches just one old membership without replacing media or indexes', () => {
+  const demo = fresh(),
+    before = demo.items()
+  const link = demo.legacyFor('2', '原片副本')
+  assert.equal(link.count, 1)
+  assert.equal(demo.layout().groups['s10-copy'], demo.oldAlbum.id)
+  const indexed = demo.indexed('onepic.vision', 's10-copy')
+  assert.throws(() => demo.detachLegacy('2', '原片副本', 'stale'))
+  assert.deepEqual(demo.detachLegacy('2', '原片副本', link.stamp), { detached: 1, added: 1 })
+  assert.equal(demo.legacyFor('2', '原片副本'), undefined)
+  assert.ok(demo.layout().pending.includes('s10-copy'))
+  assert.equal(demo.layout().groups['s10-copy'], undefined)
+  assert.deepEqual(demo.items(), before)
+  assert.equal(demo.indexed('onepic.vision', 's10-copy'), indexed)
 })

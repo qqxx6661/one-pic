@@ -100,7 +100,7 @@ export async function library(
   const keep = db.prepare('INSERT INTO seen VALUES(?)')
   const previous = db.prepare('SELECT rowid AS rid,version,mount,path,sortTime FROM media WHERE id=?')
   const get = db.prepare('SELECT * FROM media WHERE id=?')
-  const collections = collectionStore(db)
+  const collections = collectionStore(db, (dirs) => rules.albumDeleted(dirs))
   const pages = mediaPages(db, present)
   const order = ' ORDER BY -sortTime,name,id LIMIT 128'
   const first = db.prepare('SELECT * FROM media WHERE parent IS NULL' + order)
@@ -615,9 +615,14 @@ export async function library(
         check(valid(), 401)
         filing.recover()
         if (
-          ['directories', 'previewFolders', 'saveFolders', 'dismissFolder', 'removeEmpty'].includes(
-            data.action,
-          )
+          [
+            'directories',
+            'previewFolders',
+            'saveFolders',
+            'dismissFolder',
+            'removeEmpty',
+            'detachLegacy',
+          ].includes(data.action)
         ) {
           check(!scope, 403)
           if (data.action === 'directories') return { ...rules.list(), scannedAt: syncedAt }
@@ -628,7 +633,8 @@ export async function library(
           }
           if (data.action === 'saveFolders') return rules.configure(data, valid, scan)
           if (data.action === 'dismissFolder') return rules.dismiss(data)
-          const result = await rules.removeEmpty(data, valid)
+          const result =
+            data.action === 'detachLegacy' ? rules.detachLegacy(data) : await rules.removeEmpty(data, valid)
           backgroundRevision = ++revision
           return result
         }

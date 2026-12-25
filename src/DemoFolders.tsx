@@ -34,6 +34,9 @@ import {
   treeFor,
   canWrite as writableAt,
   pathFor,
+  legacyFor,
+  detachLegacy,
+  type LegacyLinks,
   reportFor,
   fromDisk,
   sourceFor,
@@ -57,7 +60,7 @@ export type DemoActions = {
 type Props = {
   store: ReturnType<typeof useFolders>
   children: ReactNode
-  saved: () => void
+  saved: (metadataOnly?: boolean) => void
   actions: DemoActions
 }
 type Edit = { root: FolderInfo; path: string; role: Role; remove?: boolean; associate?: boolean }
@@ -109,6 +112,74 @@ function Cover({ ids }: { ids: string[] }) {
   )
 }
 
+function OldAlbumLinks({
+  folder,
+  path,
+  links,
+  writable,
+  done,
+}: {
+  folder: FolderInfo
+  path: string
+  links: LegacyLinks
+  writable: boolean
+  done: (message: string) => void
+}) {
+  const [confirm, setConfirm] = useState(false)
+  const [saving, busy] = useState(false)
+  const [error, fail] = useState('')
+  async function apply() {
+    if (saving || !confirm) return
+    busy(true)
+    try {
+      const { detached } = await detachLegacy(folder, path, links)
+      done('已解除「' + titleFor(folder, path) + '」本层 ' + detached + ' 项旧版相册关联，原件留在原处。')
+    } catch (e) {
+      fail(e instanceof Error ? e.message : '关联未变更，请刷新后重试')
+      busy(false)
+    }
+  }
+  return (
+    <div className="oldAlbumLinks">
+      <strong>旧版相册关联 · {links.count} 项</strong>
+      <ul>
+        {links.albums.map((a) => (
+          <li key={a.name}>
+            {a.name} · {a.count} 项
+          </li>
+        ))}
+      </ul>
+      {!writable ? (
+        <p>转为待整理需要读写权限。请先核对「更多设置 → 扫描范围与系统授权」。</p>
+      ) : confirm ? (
+        <>
+          <p>
+            仅解除「{titleFor(folder, path)}」本层 {links.count}{' '}
+            项影像与上述相册的关联，加入待整理。旧相册、子文件夹和其他目录不变。保留原件、收藏和识别索引。
+          </p>
+          <div className="mountActions">
+            <button className="soft" disabled={saving} onClick={() => setConfirm(false)}>
+              取消
+            </button>
+            <button className="primary" disabled={saving} onClick={apply}>
+              {saving ? '正在解除…' : '确认解除并转为待整理'}
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p>未关联的影像可直接整理。要把整层设为完整相册，请先解除旧版关联。</p>
+          <div className="mountActions">
+            <button className="mountChange" onClick={() => setConfirm(true)}>
+              解除旧版相册关联
+            </button>
+          </div>
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  )
+}
 function FolderRow({
   folder: f,
   row,
@@ -116,6 +187,8 @@ function FolderRow({
   expanded,
   toggle,
   organize,
+  links,
+  done,
   edit,
 }: {
   folder: FolderInfo
@@ -124,6 +197,8 @@ function FolderRow({
   expanded: boolean
   toggle: () => void
   organize: () => void
+  links?: LegacyLinks
+  done: (message: string) => void
   edit: (target: Edit) => void
 }) {
   const info = useId()
@@ -159,6 +234,7 @@ function FolderRow({
           <span>
             <strong>{title}</strong>
             <small>{absolute}</small>
+            {links && <small className="oldAlbumNote">旧版相册关联 · {links.count} 项</small>}
             {row.role === 'album' && (
               <span className="mappedAlbum">
                 <Images size={14} />
@@ -205,6 +281,16 @@ function FolderRow({
               </div>
             </dl>
 
+            {links && !offline && (
+              <OldAlbumLinks
+                key={links.stamp}
+                folder={f}
+                path={path}
+                links={links}
+                writable={writable}
+                done={done}
+              />
+            )}
             {offline ? (
               <p>目录暂时不可用，请检查磁盘连接或授权后重新扫描。</p>
             ) : (
@@ -213,31 +299,39 @@ function FolderRow({
                   <p className="mountHint">已保留空文件夹。再次扫描发现新影像后会自动加入待整理。</p>
                 )}
                 <div className="mountActions">
-                  {role === 'inbox' && writable && count > 0 && (
+                  {role === 'inbox' && writable && count > (links?.count ?? 0) && (
                     <button className="textBtn" onClick={organize}>
                       去整理
                     </button>
                   )}
-                  <button
-                    className="mountChange"
-                    disabled={other === 'inbox' && !canWrite}
-                    onClick={() =>
-                      edit({ root: f, path, role: other, associate: role === 'inbox' && !writable })
-                    }
-                  >
-                    <ArrowLeftRight size={15} />
-                    {role === 'inbox' && !writable ? '关联完整相册' : '切换为' + choices[other].label}
-                  </button>
-                  {(role === 'album' || canWrite) && (
-                    <button className="mountEdit" onClick={() => edit({ root: f, path, role })}>
-                      {role === 'inbox' && !writable ? '启用待整理' : '编辑设置'}
-                    </button>
+                  {!links && (
+                    <>
+                      {' '}
+                      <button
+                        className="mountChange"
+                        disabled={other === 'inbox' && !canWrite}
+                        onClick={() =>
+                          edit({ root: f, path, role: other, associate: role === 'inbox' && !writable })
+                        }
+                      >
+                        <ArrowLeftRight size={15} />
+                        {role === 'inbox' && !writable ? '关联完整相册' : '切换为' + choices[other].label}
+                      </button>
+                      {(role === 'album' || canWrite) && (
+                        <button className="mountEdit" onClick={() => edit({ root: f, path, role })}>
+                          {role === 'inbox' && !writable ? '启用待整理' : '编辑设置'}
+                        </button>
+                      )}
+                      <button
+                        className="mountDetach"
+                        onClick={() => edit({ root: f, path, role, remove: true })}
+                      >
+                        移出图库
+                      </button>
+                    </>
                   )}
-                  <button className="mountDetach" onClick={() => edit({ root: f, path, role, remove: true })}>
-                    移出图库
-                  </button>
                 </div>
-                {!canWrite && (
+                {!links && !canWrite && (
                   <p className="mountHint">
                     {role === 'inbox'
                       ? '影像仍在图库中。此目录只读，可直接关联完整相册，不会移动原件或加入逐张整理。'
@@ -282,7 +376,7 @@ export function FolderManager({ children, saved, actions, store }: Props) {
       ? [...root.disk.rows.values()].filter((r) => r.kind !== 'prompt').map((r) => r.path)
       : []
     const report = root.disk ? reportFor(root, treeFor(root).roles, paths) : demo.folderPlan(root.id)
-    return [...report.rows.values()].map((row) => ({ root, row }))
+    return [...report.rows.values()].map((row) => ({ root, row, links: legacyFor(root, row.path) }))
   })
   const unavailable = roots.flatMap(
     (root) => root.disk?.info.selection.filter((c) => !c.managed).map((c) => pathFor(root, c.relative)) ?? [],
@@ -303,10 +397,14 @@ export function FolderManager({ children, saved, actions, store }: Props) {
       .catch((e) => setFailure(e.message))
   }
   const term = query.trim().toLowerCase()
-  const shown = active.filter(({ root, row }) =>
-    [pathFor(root, row.path), root.name, row.role === 'album' ? treeFor(root).labels.get(row.path) : ''].some(
-      (v) => v?.toLowerCase().includes(term),
-    ),
+  const linked = active.filter((r) => r.links).length
+  const shown = active.filter(({ root, row, links }) =>
+    [
+      pathFor(root, row.path),
+      root.name,
+      ...(links ? ['旧版相册关联', ...links.albums.map((a) => a.name)] : []),
+      row.role === 'album' ? treeFor(root).labels.get(row.path) : '',
+    ].some((v) => v?.toLowerCase().includes(term)),
   )
   const notices =
     simulation?.notices() ??
@@ -501,10 +599,16 @@ export function FolderManager({ children, saved, actions, store }: Props) {
           </button>
         </div>
       )}
-      {active.length > 6 && (
+      {(active.length > 6 || linked > 0 || query) && (
         <div className="branchBar">
           <DirectorySearch query={query} search={search} />
-          {query && <button onClick={() => search('')}>清除筛选</button>}
+          {query ? (
+            <button onClick={() => search('')}>清除筛选</button>
+          ) : (
+            linked > 0 && (
+              <button onClick={() => search('旧版相册关联')}>旧版相册关联 · {linked} 个文件夹</button>
+            )
+          )}
         </div>
       )}
       <div className="mountColumns" aria-hidden="true">
@@ -513,12 +617,19 @@ export function FolderManager({ children, saved, actions, store }: Props) {
         <span>权限</span>
       </div>
 
-      {shown.map(({ root, row }) => {
+      {shown.map(({ root, row, links }) => {
         const id = root.id + '/' + row.path
         return (
           <FolderRow
             key={id}
             folder={root}
+            links={links}
+            done={(message) => {
+              search('')
+              saved(true)
+              reload((n) => n + 1)
+              notify(message)
+            }}
             scannedAt={simulation?.lastScan() ?? data?.scannedAt ?? Date.now()}
             row={row}
             organize={() => {

@@ -18,7 +18,7 @@ export function FolderPicker({
   onTreeSave,
   demoActions,
   ...props
-}: Props & { children: ReactNode; onTreeSave: () => void; demoActions: DemoActions }) {
+}: Props & { children: ReactNode; onTreeSave: (metadataOnly?: boolean) => void; demoActions: DemoActions }) {
   return (
     <FolderManager saved={onTreeSave} actions={demoActions} store={props.store}>
       {!showcase && (
