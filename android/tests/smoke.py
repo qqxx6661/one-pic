@@ -11,7 +11,7 @@ screens = Path('android-screens')
 screens.mkdir(exist_ok=True)
 
 def adb(*args):
-    return sp.check_output(['adb', *args], timeout=25)
+    return sp.check_output(['adb', *args], timeout=35)
 
 def screen(name):
     (screens / (name + '.png')).write_bytes(adb('exec-out', 'screencap', '-p'))

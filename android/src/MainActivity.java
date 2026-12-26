@@ -44,7 +44,7 @@ public final class MainActivity extends Activity {
     private WebChromeClient.CustomViewCallback fullscreenCallback;
     private String origin, backScript, mobileScript;
     private int generation;
-    private boolean checking;
+    private boolean checking, confirming;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -103,7 +103,10 @@ public final class MainActivity extends Activity {
         status = root.findViewById(R.id.status);
         connect = root.findViewById(R.id.connect);
         connect.setOnClickListener(v -> submit());
-        address.setOnEditorActionListener((v, action, event) -> { submit(); return true; });
+        address.setOnEditorActionListener((v, action, event) -> {
+            if (event == null || event.getAction() == android.view.KeyEvent.ACTION_UP) submit();
+            return true;
+        });
         root.findViewById(R.id.demo).setOnClickListener(v -> show(Endpoint.DEMO));
         report(false, problem);
     }
@@ -118,7 +121,7 @@ public final class MainActivity extends Activity {
     }
 
     private void submit() {
-        if (checking) return;
+        if (checking || confirming) return;
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(address.getWindowToken(), 0);
         final String server;
         try {
@@ -129,7 +132,9 @@ public final class MainActivity extends Activity {
         }
         address.setText(server);
         if (server.startsWith("http://") && !server.equals(prefs.getString("origin", ""))) {
-            new AlertDialog.Builder(this).setTitle("仅在可信的家庭网络中连接")
+            confirming = true;
+            new AlertDialog.Builder(this).setOnDismissListener(dialog -> confirming = false)
+                .setTitle("仅在可信的家庭网络中连接")
                 .setMessage(server + "\n\nHTTP 不会加密账号、密码和照片。请确认地址属于你的 NAS。")
                 .setPositiveButton("确认连接", (d, w) -> check(server))
                 .setNegativeButton("取消", null).show();
