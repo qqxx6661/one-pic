@@ -16,7 +16,7 @@ def adb(*args):
 def screen(name):
     (screens / (name + '.png')).write_bytes(adb('exec-out', 'screencap', '-p'))
 
-def wait(text=None, field=None, seconds=24):
+def wait(text=None, field=None, seconds=45, system=False, contains=False):
     until = time.time() + seconds
     seen = []
     while time.time() < until:
@@ -25,14 +25,24 @@ def wait(text=None, field=None, seconds=24):
             time.sleep(1)
             continue
         tree = ET.fromstring(raw[raw.index(b'<hierarchy'):raw.index(b'</hierarchy>')+12])
-        seen = [n.attrib for n in tree.iter('node') if n.get('package') == package]
+        # The cold-booted emulator can show a launcher ANR unrelated to One Pic.
+        if any("Pixel Launcher isn't responding" in n.get('text','') for n in tree.iter('node')):
+            close = next((n for n in tree.iter('node') if n.get('text') == 'Close app'), None)
+            if close is not None:
+                tap(close.attrib)
+                time.sleep(1)
+                continue
+        seen = [n.attrib for n in tree.iter('node') if n.get('package') == package or (system and 'documentsui' in n.get('package', ''))]
         if field is not None:
             fields = [n for n in seen if n['class'].endswith('EditText')]
             if len(fields) > field:
                 return fields[field]
         elif text is not None:
             for n in seen:
-                if text in [n['text'], n['content-desc']]:
+                labels = [n['text'].strip(), n['content-desc'].strip()]
+                if text in labels or (contains and any(text in label for label in labels)):
+                    return n
+                if system and text == 'Save' and ('SAVE' in labels or n['resource-id'].endswith(':id/button1')):
                     return n
         time.sleep(.5)
     print('Visible controls:', [n['content-desc'] or n['text'] for n in seen if n['class'] != 'android.widget.EditText'][:50])
@@ -51,6 +61,39 @@ def fill(index, text):
 def key(k):
     adb('shell', 'input', 'keyevent', 'KEYCODE_' + k)
     time.sleep(.6)
+
+def save_original():
+    tap(wait('下载'))
+    save = wait('Save', system=True)
+    screen('save')
+    tap(save)
+    wait('下载')
+    files = adb('shell', 'find', '/sdcard/Download/', '-type', 'f').decode().splitlines()
+    name = next(f for f in files if 'OnePic-' in f)
+    assert adb('exec-out', 'cat', name) == Path('public/demo/0.webp').read_bytes()
+    print('Original saved via Android DocumentsUI, byte comparison OK')
+
+def upload_photo():
+    sample = '/sdcard/Download/Pick.webp'
+    adb('push', 'public/demo/1.webp', sample)
+    adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', 'file://' + sample)
+    tap(wait('待整理'))
+    time.sleep(1)
+    adb('shell', 'input', 'swipe', '400', '1190', '400', '260', '280')
+    tap(wait('上传与导入'))
+    time.sleep(.7)
+    adb('shell', 'input', 'swipe', '400', '1190', '400', '260', '280')
+    button = wait('选择照片和视频')
+    screen('upload')
+    tap(button)
+    photo = wait('Pick.webp', system=True, contains=True)
+    screen('picker')
+    tap(photo)
+    wait('已保存 1', contains=True)
+    screen('uploaded')
+    key('BACK')
+    wait('Pick.webp')
+    print('Selected an image via Android DocumentsUI and uploaded it to One Pic')
 
 def start():
     adb('shell', 'am', 'start', '-W', '-n', package + '/.MainActivity')
@@ -79,9 +122,11 @@ try:
     tap(tile)
     wait('下载')
     screen('viewer')
+    save_original()
     key('BACK')
     wait('train.webp')
     print('Authenticated gallery, viewer and back OK')
+    upload_photo()
     adb('shell', 'am', 'force-stop', package)
     start()
     wait('train.webp')

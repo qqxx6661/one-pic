@@ -28,6 +28,8 @@ if ! adb shell getprop sys.boot_completed | grep -q 1; then
     tail -50 "$RUNNER_TEMP/emu.log"
     exit 1
 fi
+adb shell wm size 720x1520
+adb shell wm density 285
 adb shell input keyevent 82
 adb shell settings put secure show_ime_with_hard_keyboard 0
 for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
