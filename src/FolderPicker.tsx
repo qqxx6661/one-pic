@@ -79,7 +79,9 @@ function FolderSettings({ store, done }: Props) {
                     </small>
                   ))}
                 </span>
-                <small>{f.mode === 'rw' ? '读写' : '只读'}</small>
+                <small>
+                  {f.mode === 'rw' ? (f.shared ? '读写 · 共享保护' : '读写') : '只读'}
+                </small>
                 <span className="sourceAction">
                   管理
                   <ChevronRight size={15} />
@@ -137,6 +139,7 @@ function Picker({ root, store, done }: Props & { root: FolderInfo }) {
   const [pending, setSelected] = useState<Choice[]>(original)
   const selected = pending
   const [mode, setMode] = useState(root.mode ?? 'ro')
+  const [shared, setShared] = useState(!!root.shared)
   const [confirmed, confirm] = useState(false)
   const [page, setPage] = useState<BrowsePage>()
   const [location, go] = useState({ relative: '', after: '' })
@@ -148,7 +151,7 @@ function Picker({ root, store, done }: Props & { root: FolderInfo }) {
     selected.length !== original.length || selected.some((c) => !original.some((o) => o.token === c.token))
   const removing = original.some((c) => !selected.some((next) => covers(next.relative, c.relative)))
   const canSave =
-    (changed || mode !== root.mode) &&
+    (changed || mode !== root.mode || shared !== !!root.shared) &&
     (selected.length > 0 || !!root.mode) &&
     (!selected.length || mode === 'ro' || confirmed) &&
     !missing &&
@@ -206,7 +209,7 @@ function Picker({ root, store, done }: Props & { root: FolderInfo }) {
   }
   async function apply() {
     if (!canSave || busy) return
-    const ok = await store.bind(root, selected, mode, confirmed, removing)
+    const ok = await store.bind(root, selected, mode, confirmed, removing, shared)
     if (ok) await done(selected.length ? '已更新文件夹并扫描图库' : '已移出图库，原件已保留')
   }
   const parent = location.relative.split('/').slice(0, -1).join('/')
@@ -328,15 +331,26 @@ function Picker({ root, store, done }: Props & { root: FolderInfo }) {
           </p>
         ))}
       {mode === 'rw' && !!selected.length && (
-        <label className="confirmWrite">
-          <input
-            type="checkbox"
-            disabled={busy}
-            checked={confirmed}
-            onChange={(e) => confirm(e.target.checked)}
-          />
-          我了解此授权允许写入，单独设为只读的相册仍受保护。删除会移走原件
-        </label>
+        <>
+          <label className="confirmWrite">
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={shared}
+              onChange={(e) => setShared(e.target.checked)}
+            />
+            共享目录保护（仅标记）：与其他图库（如 Immich）共用目录时，禁止物理移动和移入回收站
+          </label>
+          <label className="confirmWrite">
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={confirmed}
+              onChange={(e) => confirm(e.target.checked)}
+            />
+            我了解此授权允许写入，单独设为只读的相册仍受保护。删除会移走原件
+          </label>
+        </>
       )}
       {removing && (
         <p className="scopeWarning">未选中的内容将移出图库，其预览和识别索引会清理，磁盘原件保留。</p>

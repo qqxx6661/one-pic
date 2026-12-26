@@ -14,6 +14,15 @@ type IndexStatus = {
   installed: boolean
   suspended: boolean
   waiting?: boolean
+  truncated?: number
+  coverage?: {
+    eligible: number
+    complete: number
+    queued: number
+    running: number
+    failed: number
+    unindexed: number
+  }
   counts: Partial<Record<'queued' | 'running' | 'complete' | 'failed' | 'paused', number>>
 }
 type State = IndexStatus & {

@@ -1,9 +1,11 @@
 {
   "name": "one-pic",
-  "version": "0.23.2",
+  "version": "0.24.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",

@@ -175,7 +175,8 @@ export function filingStore(db, mounts, rules, changed) {
       })
   function canChange(row, scope) {
     const root = mounts.roots.find((r) => r.id === row.mount)
-    if (!root?.allowWrite || root.mode !== 'rw' || !rules.access(root, dirname(row.path), true)) return false
+    if (!root?.allowWrite || root.mode !== 'rw' || root.shared || !rules.access(root, dirname(row.path), true))
+      return false
     const l = source(root, row.path)
     return (
       (!scope || l?.owner === scope.user) &&
@@ -185,6 +186,7 @@ export function filingStore(db, mounts, rules, changed) {
   }
   function checkSource(row, scope) {
     const root = mounts.get(row.mount)
+    check(!root.shared, 403, '已开启共享目录保护（仅标记），禁止移动或移入回收站')
     check(
       root.mode === 'rw' &&
         root.allowWrite &&

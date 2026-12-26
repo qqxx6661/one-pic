@@ -93,10 +93,13 @@ export function mountStore(db, configs, database, desktop) {
   if (!Array.isArray(configs) || (!configs.length && !desktop))
     throw Error('Expected a nonempty directory list')
   db.exec(`CREATE TABLE IF NOT EXISTS mounts(id TEXT PRIMARY KEY, mode TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS mount_guards(id TEXT PRIMARY KEY, shared INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS folder_choices(id TEXT PRIMARY KEY, selection TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS trash(id TEXT PRIMARY KEY, mount TEXT NOT NULL, path TEXT NOT NULL,
       stamp TEXT NOT NULL, created INTEGER NOT NULL)`)
   const mode = db.prepare('SELECT mode FROM mounts WHERE id=?')
+  const guard = db.prepare('SELECT shared FROM mount_guards WHERE id=?')
+  const saveGuard = db.prepare('INSERT OR REPLACE INTO mount_guards VALUES (?,?)')
   const save = db.prepare('INSERT OR REPLACE INTO mounts VALUES (?,?)')
   const forget = db.prepare('DELETE FROM trash WHERE id=?')
   const choices = db.prepare('SELECT selection FROM folder_choices WHERE id=?')
@@ -142,6 +145,8 @@ export function mountStore(db, configs, database, desktop) {
       save.run(id, current)
     }
     const selection = stored ? JSON.parse(stored.selection) : current ? [{ relative: '', token: id }] : []
+    const storedGuard = adding ? undefined : guard.get(id)
+    const shared = storedGuard ? Boolean(storedGuard.shared) : Boolean(config.shared)
     const root = {
       nativeId: desktop && config.nativeId,
       capable,
@@ -150,6 +155,7 @@ export function mountStore(db, configs, database, desktop) {
       name,
       identity: identity(s),
       allowWrite,
+      shared,
       mode: selection.length ? current : null,
       selection,
     }
@@ -197,6 +203,7 @@ export function mountStore(db, configs, database, desktop) {
       ...(containerPaths ? { containerPath: root.path } : {}),
       mode: root.mode,
       allowWrite: root.allowWrite,
+      shared: root.shared,
       revision: scopeRevision(root),
       selection: root.selection.map((choice) => {
         try {
@@ -220,12 +227,14 @@ export function mountStore(db, configs, database, desktop) {
   function persist(root) {
     if (root.mode) save.run(root.id, root.mode)
     else db.prepare('DELETE FROM mounts WHERE id=?').run(root.id)
+    saveGuard.run(root.id, root.shared ? 1 : 0)
     saveChoices.run(root.id, JSON.stringify(root.selection))
   }
   function setMode(id, data) {
     const root = get(id)
     const scoped = data?.selection !== undefined
     check(data && (['ro', 'rw'].includes(data.mode) || (scoped && data.mode === null)), 400)
+    check(data.shared === undefined || typeof data.shared === 'boolean', 400)
     check(data.previous === root.mode)
     if (!scoped && data.revision !== undefined) check(data.revision === scopeRevision(root))
     const selection = scoped
@@ -237,9 +246,10 @@ export function mountStore(db, configs, database, desktop) {
       check(root.allowWrite && data.confirmWrite === true, 403)
       for (const choice of selection) accessSync(target(root, choice), constants.W_OK | constants.X_OK)
     }
-    const previous = { mode: root.mode, selection: root.selection }
+    const previous = { mode: root.mode, selection: root.selection, shared: root.shared }
     root.mode = data.mode
     root.selection = selection
+    if (data.shared !== undefined) root.shared = data.shared
     return () => {
       Object.assign(root, previous)
       // Never reopen write access after a failed downgrade.
@@ -256,6 +266,7 @@ export function mountStore(db, configs, database, desktop) {
     check(row, 404)
     const root = get(row.mount)
     check(root.allowWrite && root.mode === 'rw' && matchesScope(root, row.path), 403)
+    if (action === 'trash') check(!root.shared, 403)
     check(
       ['trash', 'restore', 'purge'].includes(action) &&
         data?.confirm === action &&

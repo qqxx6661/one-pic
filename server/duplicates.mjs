@@ -125,38 +125,65 @@ export function signature(rgb) {
   return bands
 }
 
-// Require similar color and structure. Reject near-constant images, which
-// otherwise share a hash regardless of their content.
-export function similar(rgb, bands, candidate) {
+export function meanRgb(rgb) {
+  let sum = 0
+  for (let i = 0; i < pixels; i++) sum += rgb[i]
+  return Math.round(sum / pixels)
+}
+
+function scoreMatch(rgb, bands, candidate) {
   let difference = 0
   for (const [i, k] of ['a', 'b', 'c', 'd'].entries()) {
     let bits = bands[i] ^ candidate[k]
     while (bits) {
-      if (++difference > 3) return false
+      if (++difference > 3) return null
       bits &= bits - 1
     }
   }
   let delta = 0,
-    contrast = 0
+    contrastA = 0,
+    contrastB = 0
   for (let i = 0; i < pixels; i++) {
     delta += Math.abs(rgb[i] - candidate.rgb[i])
-    if (i >= 3) contrast += Math.abs(rgb[i] - rgb[i - 3])
+    if (i >= 3) {
+      contrastA += Math.abs(rgb[i] - rgb[i - 3])
+      contrastB += Math.abs(candidate.rgb[i] - candidate.rgb[i - 3])
+    }
   }
-  return delta <= pixels * 12 && contrast >= pixels * 4
+  if (delta > pixels * 12 || contrastA < pixels * 4 || contrastB < pixels * 4) return null
+  return difference * 100000 + delta
+}
+
+// Require similar color and structure. Reject near-constant images symmetrically,
+// which otherwise share a hash regardless of their content.
+export function similar(rgb, bands, candidate) {
+  return scoreMatch(rgb, bands, candidate) !== null
 }
 
 export function createDuplicates(db, open, registry, mounts, workload) {
-  db.exec(`CREATE TABLE IF NOT EXISTS duplicate_jobs(
+  db.exec(`CREATE TABLE IF NOT EXISTS media_digests(
+    id TEXT PRIMARY KEY, version TEXT NOT NULL, digest TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS media_digests_digest ON media_digests(digest);
+    CREATE TABLE IF NOT EXISTS duplicate_jobs(
     id TEXT PRIMARY KEY, version TEXT NOT NULL, model TEXT NOT NULL, digest TEXT);
     CREATE INDEX IF NOT EXISTS duplicate_contents ON duplicate_jobs(digest);
     CREATE TABLE IF NOT EXISTS fingerprints(
       digest TEXT PRIMARY KEY, cluster TEXT NOT NULL, leader INTEGER NOT NULL,
-      a INTEGER NOT NULL,b INTEGER NOT NULL,c INTEGER NOT NULL,d INTEGER NOT NULL,rgb BLOB NOT NULL);
-    CREATE INDEX IF NOT EXISTS fingerprint_groups ON fingerprints(cluster);
+      a INTEGER NOT NULL,b INTEGER NOT NULL,c INTEGER NOT NULL,d INTEGER NOT NULL,rgb BLOB NOT NULL,
+      luma INTEGER);`)
+  const fpCols = db.prepare('PRAGMA table_info(fingerprints)').all()
+  if (!fpCols.some((c) => c.name === 'luma')) db.exec('ALTER TABLE fingerprints ADD COLUMN luma INTEGER')
+  for (const row of db.prepare('SELECT digest,rgb FROM fingerprints WHERE luma IS NULL').all())
+    db.prepare('UPDATE fingerprints SET luma=? WHERE digest=?').run(meanRgb(row.rgb), row.digest)
+  db.exec(`CREATE INDEX IF NOT EXISTS fingerprint_groups ON fingerprints(cluster);
     CREATE INDEX IF NOT EXISTS fp_a ON fingerprints(a) WHERE leader=1;
     CREATE INDEX IF NOT EXISTS fp_b ON fingerprints(b) WHERE leader=1;
     CREATE INDEX IF NOT EXISTS fp_c ON fingerprints(c) WHERE leader=1;
     CREATE INDEX IF NOT EXISTS fp_d ON fingerprints(d) WHERE leader=1;
+    CREATE INDEX IF NOT EXISTS fp_a_luma ON fingerprints(a,luma) WHERE leader=1;
+    CREATE INDEX IF NOT EXISTS fp_b_luma ON fingerprints(b,luma) WHERE leader=1;
+    CREATE INDEX IF NOT EXISTS fp_c_luma ON fingerprints(c,luma) WHERE leader=1;
+    CREATE INDEX IF NOT EXISTS fp_d_luma ON fingerprints(d,luma) WHERE leader=1;
     CREATE TRIGGER IF NOT EXISTS drop_duplicate_task AFTER DELETE ON duplicate_jobs BEGIN
       DELETE FROM tasks WHERE plugin='onepic.duplicates' AND id=OLD.id;
       DELETE FROM fingerprints WHERE digest=OLD.digest AND NOT EXISTS
@@ -178,31 +205,59 @@ export function createDuplicates(db, open, registry, mounts, workload) {
     CREATE TRIGGER IF NOT EXISTS duplicate_removed AFTER DELETE ON duplicate_jobs WHEN OLD.digest IS NOT NULL BEGIN
       UPDATE plugin_usage SET bytes=bytes-length(OLD.digest) WHERE plugin='duplicates';
     END;`)
+  let truncated = 0
   const queue = registry.register({ id: plugin, apiVersion: 1, provides: 'photo.duplicates.v1' })
-  const index = mediaIndex(db, mounts, queue, { plugin, table: 'duplicate_jobs', model, estimateBytes: 388 })
+  const index = mediaIndex(db, mounts, queue, {
+    plugin,
+    table: 'duplicate_jobs',
+    model,
+    estimateBytes: 388,
+    extra: () => ({ truncated }),
+  })
   const job = db.prepare('SELECT version FROM duplicate_jobs WHERE id=? AND model=?')
   const known = db.prepare('SELECT 1 FROM fingerprints WHERE digest=?')
-  // At most three different bits leaves one of four 16-bit bands intact.
-  // Only compare against representatives, never walk all image pairs.
-  // Give every band its own budget, even when a common band is saturated.
-  const candidates = ['a', 'b', 'c', 'd'].map((key) =>
-    db.prepare(`SELECT cluster,a,b,c,d,rgb FROM fingerprints INDEXED BY fp_${key}
-      WHERE leader=1 AND ${key}=? LIMIT 48`),
+  const storedDigest = db.prepare('SELECT digest FROM media_digests WHERE id=? AND version=?')
+  const saveDigest = db.prepare('INSERT OR REPLACE INTO media_digests VALUES (?,?,?)')
+  const pruneDigests = db.prepare(
+    'DELETE FROM media_digests WHERE NOT EXISTS(SELECT 1 FROM media WHERE media.id=media_digests.id AND media.version=media_digests.version)',
   )
-  function findGroup(rgb, bands) {
+  const motionOf = db.prepare(
+    'SELECT m2.id,m2.version,m2.bytes FROM media m1 JOIN media m2 ON m2.id=m1.motion WHERE m1.id=?',
+  )
+  const bandLimit = 256
+  // At most three different bits leaves one of four 16-bit bands intact.
+  // Triangle inequality guarantees |mean(a) - mean(b)| <= 12 whenever MAD <= 12.
+  const candidates = ['a', 'b', 'c', 'd'].map((key) =>
+    db.prepare(`SELECT cluster,a,b,c,d,rgb FROM fingerprints INDEXED BY fp_${key}_luma
+      WHERE leader=1 AND ${key}=? AND luma BETWEEN ? AND ? LIMIT ${bandLimit + 1}`),
+  )
+  function findGroup(rgb, bands, luma) {
+    let best = null
+    let bestScore = Infinity
     for (const [i, query] of candidates.entries()) {
-      const match = query.all(bands[i]).find((candidate) => similar(rgb, bands, candidate))
-      if (match) return match
+      const rows = query.all(bands[i], luma - 13, luma + 13)
+      if (rows.length > bandLimit) {
+        truncated++
+        rows.length = bandLimit
+      }
+      for (const candidate of rows) {
+        const score = scoreMatch(rgb, bands, candidate)
+        if (score !== null && score < bestScore) {
+          bestScore = score
+          best = candidate
+        }
+      }
     }
+    return best
   }
-  const insert = db.prepare('INSERT INTO fingerprints VALUES (?,?,?,?,?,?,?,?)')
+  const insert = db.prepare('INSERT INTO fingerprints VALUES (?,?,?,?,?,?,?,?,?)')
   const save = db.prepare('UPDATE duplicate_jobs SET digest=? WHERE id=? AND version=?')
   queue.connect('local', async (lease) => {
     if (lease.done) return
     const { id, signal } = lease
     const version = job.get(id, model)?.version
-    async function read(fn) {
-      const file = version && (await open(id, version))
+    async function read(fn, targetId = id, targetVersion = version) {
+      const file = targetVersion && (await open(targetId, targetVersion))
       if (!file) throw Error('Media changed')
       try {
         return await fn(file, signal)
@@ -215,8 +270,21 @@ export function createDuplicates(db, open, registry, mounts, workload) {
       signal,
       async () => {
         if (lease.yieldIfNeeded()) return
-        const hash = await read(digest)
-        if (!lease.valid()) return
+        let hash = storedDigest.get(id, version)?.digest
+        if (!hash) {
+          hash = await read(digest)
+          if (!lease.valid()) return
+          // Persist file SHA-256 independently of visual decoding so decode
+          // failures still contribute to upload deduplication.
+          saveDigest.run(id, version, hash)
+        }
+        const companion = motionOf.get(id)
+        if (companion && !storedDigest.get(companion.id, companion.version)) {
+          try {
+            const mHash = await read(digest, companion.id, companion.version)
+            if (lease.valid()) saveDigest.run(companion.id, companion.version, mHash)
+          } catch {}
+        }
         const rgb = known.get(hash) ? null : await read(thumbnail)
         if (!lease.valid()) return
         await read(() => {})
@@ -225,8 +293,9 @@ export function createDuplicates(db, open, registry, mounts, workload) {
         const saved = lease.checkpoint(0, () => {
           if (rgb) {
             const bands = signature(rgb)
-            const match = findGroup(rgb, bands)
-            insert.run(hash, match?.cluster ?? randomUUID(), Number(!match), ...bands, rgb)
+            const luma = meanRgb(rgb)
+            const match = findGroup(rgb, bands, luma)
+            insert.run(hash, match?.cluster ?? randomUUID(), Number(!match), ...bands, rgb, luma)
           }
           if (!save.run(hash, id, version).changes) throw Error('Media changed')
         })
@@ -236,6 +305,18 @@ export function createDuplicates(db, open, registry, mounts, workload) {
       lease.rank,
     )
   })
+  function classifyLive(ids) {
+    if (ids.length < 2) return 'none'
+    const motions = ids.map((id) => motionOf.get(id) ?? null)
+    const count = motions.filter(Boolean).length
+    if (!count) return 'none'
+    if (count < motions.length) return 'motion_partial'
+    const firstBytes = motions[0].bytes
+    if (motions.some((m) => m.bytes !== firstBytes)) return 'motion_differs'
+    const digests = motions.map((m) => storedDigest.get(m.id, m.version)?.digest ?? null)
+    if (digests.some((d) => !d)) return 'motion_unknown'
+    return digests.every((d) => d === digests[0]) ? 'complete_match' : 'motion_differs'
+  }
   // Exact groups contain every copy. Similar groups show just one file per
   // distinct content hash. No hashes or absolute paths leave the server.
   function groups({ kind, page = 0, offset = 0, anchor }, describe) {
@@ -251,10 +332,10 @@ export function createDuplicates(db, open, registry, mounts, workload) {
     if (anchor !== undefined) {
       if (typeof anchor?.id !== 'string' || typeof anchor.version !== 'string')
         throw Object.assign(Error(), { status: 400 })
-      const empty = { total: 0, page: 0, offset: 0, count: 0, items: [] }
+      const empty = { total: 0, page: 0, offset: 0, count: 0, items: [], liveStatus: 'none' }
       const row = db
         .prepare(
-          `SELECT digest,cluster FROM duplicate_jobs j JOIN fingerprints USING(digest)
+          `SELECT digest,cluster,rgb FROM duplicate_jobs j JOIN fingerprints USING(digest)
           JOIN media m ON j.id=m.id AND j.version=m.version
           WHERE j.id=? AND j.version=? AND j.model=? AND m.parent IS NULL`,
         )
@@ -272,18 +353,29 @@ export function createDuplicates(db, open, registry, mounts, workload) {
       if (offset >= count) offset = 0
       const rest = exact
         ? 'SELECT id FROM duplicate_jobs WHERE digest=? AND id<>? ORDER BY rowid'
-        : 'SELECT (SELECT id FROM duplicate_jobs j WHERE j.digest=f.digest ORDER BY rowid LIMIT 1) AS id FROM fingerprints f WHERE cluster=? AND digest<>? ORDER BY rowid'
+        : 'SELECT (SELECT id FROM duplicate_jobs j WHERE j.digest=f.digest ORDER BY rowid LIMIT 1) AS id, f.rgb FROM fingerprints f WHERE cluster=? AND digest<>? ORDER BY rowid'
       const rows = db
         .prepare(rest + ' LIMIT ? OFFSET ?')
         .all(key, exact ? anchor.id : row.digest, offset ? 8 : 7, Math.max(0, offset - 1))
-      if (!offset) rows.unshift({ id: anchor.id })
-      return { total: 1, page: 0, offset, count, items: rows.map((r) => describe(r.id)).filter(Boolean) }
+      if (!offset) rows.unshift({ id: anchor.id, rgb: row.rgb })
+      const items = rows.map((r) => describe(r.id)).filter(Boolean)
+      const visualExact =
+        !exact && rows.length > 1 && rows.every((r) => r.rgb && Buffer.from(r.rgb).equals(Buffer.from(rows[0].rgb)))
+      return {
+        total: 1,
+        page: 0,
+        offset,
+        count,
+        items,
+        liveStatus: classifyLive(items.map((i) => i.id)),
+        ...(exact ? {} : { visualExact, matchKind: visualExact ? 'visual_exact' : 'similar' }),
+      }
     }
     const set = exact
       ? 'SELECT digest AS k,count(*) AS n FROM duplicate_jobs WHERE digest IS NOT NULL GROUP BY digest HAVING count(*)>1'
       : 'SELECT cluster AS k,count(*) AS n FROM fingerprints GROUP BY cluster HAVING count(*)>1'
     const total = db.prepare('SELECT count(*) AS n FROM (' + set + ')').get().n
-    if (!total) return { total, page: 0, offset: 0, count: 0, items: [] }
+    if (!total) return { total, page: 0, offset: 0, count: 0, items: [], liveStatus: 'none' }
     page = Math.min(page, total - 1)
     const { k, n } = db.prepare(set + ' ORDER BY k LIMIT 1 OFFSET ?').get(page)
     offset = offset < n ? offset : 0
@@ -291,11 +383,33 @@ export function createDuplicates(db, open, registry, mounts, workload) {
       .prepare(
         exact
           ? 'SELECT id FROM duplicate_jobs WHERE digest=? ORDER BY rowid LIMIT 8 OFFSET ?'
-          : `SELECT (SELECT id FROM duplicate_jobs j WHERE j.digest=f.digest ORDER BY rowid LIMIT 1) AS id
+          : `SELECT (SELECT id FROM duplicate_jobs j WHERE j.digest=f.digest ORDER BY rowid LIMIT 1) AS id, f.rgb
       FROM fingerprints f WHERE cluster=? ORDER BY rowid LIMIT 8 OFFSET ?`,
       )
       .all(k, offset)
-    return { total, page, offset, count: n, items: rows.map((r) => describe(r.id)).filter(Boolean) }
+    const items = rows.map((r) => describe(r.id)).filter(Boolean)
+    const visualExact =
+      !exact && rows.length > 1 && rows.every((r) => r.rgb && Buffer.from(r.rgb).equals(Buffer.from(rows[0].rgb)))
+    return {
+      total,
+      page,
+      offset,
+      count: n,
+      items,
+      liveStatus: classifyLive(items.map((i) => i.id)),
+      ...(exact ? {} : { visualExact, matchKind: visualExact ? 'visual_exact' : 'similar' }),
+    }
   }
-  return { ...index, groups }
+  return {
+    ...index,
+    onScan(automatic) {
+      pruneDigests.run()
+      return index.onScan(automatic)
+    },
+    reconcile(pruned = false) {
+      if (!pruned) pruneDigests.run()
+      return index.reconcile(pruned)
+    },
+    groups,
+  }
 }

@@ -12,6 +12,7 @@ export type FolderInfo = {
   name: string
   mode: Mode | null
   allowWrite: boolean
+  shared?: boolean
   containerPath?: string
   revision?: string
   selection?: Choice[]
@@ -119,6 +120,7 @@ export function useFolders(lock: () => void, toast: (text: string) => void) {
       mode: Mode,
       confirmWrite: boolean,
       confirmRemove: boolean,
+      shared?: boolean,
     ) {
       const ok = await write(
         'folders/' + folder.id,
@@ -129,6 +131,7 @@ export function useFolders(lock: () => void, toast: (text: string) => void) {
           selection: selection.map(({ relative, token }) => ({ relative, token })),
           confirmWrite,
           confirmRemove,
+          ...(shared !== undefined && { shared }),
         },
         () => {
           simulation!.bind(folder.id, selection, mode)

@@ -10,6 +10,9 @@ export function mediaIndex(
 ) {
   const type = isVideo ? 'video' : 'image'
   const counts = db.prepare(`SELECT state,count(*) AS n FROM tasks WHERE plugin='${plugin}' GROUP BY state`)
+  const eligibleCount = db.prepare(
+    `SELECT count(*) AS n FROM media WHERE parent IS NULL AND type GLOB '${type}/*'`,
+  )
   let installed = !!db.prepare('SELECT 1 FROM plugin_installs WHERE plugin=? AND engine=?').get(plugin, model)
   let ready = false,
     closed = false
@@ -17,12 +20,27 @@ export function mediaIndex(
 
   function status() {
     const totals = Object.fromEntries(counts.all().map((r) => [r.state, r.n]))
+    const eligible = eligibleCount.get().n
+    const complete = totals.complete ?? 0
+    const queued = totals.queued ?? 0
+    const running = totals.running ?? 0
+    const failed = totals.failed ?? 0
+    const paused = totals.paused ?? 0
+    const tracked = complete + queued + running + failed + paused
     return {
       installed,
       ...(installed ? extra() : {}),
       suspended: queue.suspended,
       waiting: queue.waiting,
       counts: totals,
+      coverage: {
+        eligible,
+        complete,
+        queued,
+        running,
+        failed,
+        unindexed: Math.max(0, eligible - tracked),
+      },
       pace: queue.pace(totals),
     }
   }

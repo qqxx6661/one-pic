@@ -5,6 +5,13 @@ import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { build } from 'vite'
 import { samples } from '../src/library.ts'
 
+function extractWebp(input, ss, vf, quality, dest) {
+  const args = ['-v', 'error', '-ss', String(ss), '-i', input, '-frames:v', '1', '-threads', '1']
+  if (vf) args.push('-vf', vf)
+  args.push('-f', 'image2pipe', '-vcodec', 'png', 'pipe:1')
+  const png = execFileSync('ffmpeg', args, { maxBuffer: 16 * 1024 * 1024 })
+  execFileSync('magick', ['png:-', '-strip', '-quality', String(quality), dest], { input: png })
+}
 const out = 'dist-demo'
 const approved = new Map(
   (await readFile(new URL('demo.sha256', import.meta.url), 'utf8'))
@@ -63,49 +70,13 @@ for (const item of samples) {
     // Extract the actual first frame of each measured shot from the approved clip.
     if (item.video)
       for (const { at } of item.scenes) {
-        execFileSync('ffmpeg', [
-          '-v',
-          'error',
-          '-y',
-          '-ss',
-          String(at),
-          '-i',
-          out + '/demo/' + name,
-          '-frames:v',
-          '1',
-          '-threads',
-          '1',
-          '-vf',
-          'scale=192:-2',
-          '-c:v',
-          'libwebp',
-          '-quality',
-          '78',
-          out + '/thumbs/' + item.id + '-' + at + '.webp',
-        ])
+        extractWebp(out + '/demo/' + name, at, 'scale=192:-2', 78, out + '/thumbs/' + item.id + '-' + at + '.webp')
       }
   }
 }
 // Use a captioned frame from the verified clip for photo OCR. The original
 // thumbnail remains the smaller uncaptioned version in the similarity group.
-execFileSync('ffmpeg', [
-  '-v',
-  'error',
-  '-y',
-  '-ss',
-  '9',
-  '-i',
-  out + '/demo/2.mp4',
-  '-frames:v',
-  '1',
-  '-threads',
-  '1',
-  '-c:v',
-  'libwebp',
-  '-quality',
-  '85',
-  out + '/demo/0.webp',
-])
+extractWebp(out + '/demo/2.mp4', 9, null, 85, out + '/demo/0.webp')
 await copyFile(new URL('demo-icon.svg', import.meta.url), out + '/icon.svg')
 
 // Fail closed if the frontend accidentally starts shipping private-mode code.

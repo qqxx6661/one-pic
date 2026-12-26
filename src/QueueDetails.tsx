@@ -124,20 +124,44 @@ export function FailureList({
   )
 }
 
-type Group = { total: number; page: number; offset: number; count: number; items: Media[] }
+type LiveStatus = 'none' | 'complete_match' | 'motion_differs' | 'motion_partial' | 'motion_unknown'
+type Group = {
+  total: number
+  page: number
+  offset: number
+  count: number
+  items: Media[]
+  liveStatus?: LiveStatus
+  visualExact?: boolean
+  matchKind?: 'visual_exact' | 'similar'
+}
+const liveNote: Partial<Record<LiveStatus, string>> = {
+  complete_match: '实况整套一致（静态原片与配套视频均相同）',
+  motion_differs: '静态原片一致，但配套实况视频不同',
+  motion_partial: '静态原片一致，部分条目缺少配套实况视频',
+  motion_unknown: '含实况照片，配套视频尚未比对',
+}
 export function Comparisons({
   target,
   clearTarget,
   ocr,
   open,
+  total,
   complete,
+  unqueued,
+  pending,
+  failed,
   active,
 }: {
   ocr: Ocr
   open: (item: Media, items: Media[]) => void
   target?: { item: Media; exact: boolean }
   clearTarget: () => void
+  total: number
   complete: number
+  unqueued: number
+  pending: number
+  failed: number
   active: boolean
 }) {
   const [kind, choose] = useState(target && !target.exact ? 'similar' : 'exact')
@@ -212,9 +236,17 @@ export function Comparisons({
       </div>
       <p>
         {exact
-          ? '文件内容相同。实况照片只比对静态原片，配套视频可能不同。'
-          : '画面相近的候选照片，每种文件内容只展示一个副本。请打开原片核对。'}
+          ? '文件内容相同。实况照片会分别标注整套一致、视频不同或缺失。'
+          : '画面一致或相近的候选照片，每种文件内容只展示一个副本。请打开原片核对。'}
       </p>
+      {!target && (
+        <p className="comparisonCoverage">
+          已检测 {complete.toLocaleString()} / {total.toLocaleString()} 张照片
+          {unqueued ? ` · 未加入 ${unqueued.toLocaleString()}` : ''}
+          {pending - unqueued > 0 ? ` · 排队中 ${(pending - unqueued).toLocaleString()}` : ''}
+          {failed ? ` · 失败 ${failed.toLocaleString()}` : ''}
+        </p>
+      )}
       {error ? (
         <p role="alert">未能读取比对结果，请刷新重试。</p>
       ) : !result ? (
@@ -223,17 +255,22 @@ export function Comparisons({
         <p className="comparisonEmpty">
           {target
             ? '当前照片在此分类没有匹配，或原文件已变更。'
-            : !complete
-              ? '加入照片后可在这里查看结果。'
-              : active
-                ? '已处理的照片中暂未发现匹配。'
-                : '已处理的照片中没有匹配。'}
+            : !complete && unqueued > 0
+              ? '尚未检测历史照片。安装插件不会自动补齐旧库，请在下方按目录小批加入或一次补齐。'
+              : !complete
+                ? '加入照片后可在这里查看结果。'
+                : active
+                  ? '已检测的照片中暂未发现匹配，后台仍在处理中。'
+                  : unqueued > 0
+                    ? `已检测的 ${complete.toLocaleString()} 张照片中没有匹配，另有 ${unqueued.toLocaleString()} 张旧库照片尚未加入检测。`
+                    : `全部 ${complete.toLocaleString()} 张可检测照片均已比对，没有发现匹配。`}
         </p>
       ) : (
         <>
           <div className="row">
             <strong>
               第 {result.page + 1} / {result.total} 组 · {result.count} 张
+              {!exact && result.visualExact ? ' · 画面完全一致（仅元数据或编码不同）' : ''}
             </strong>
             {!target && (
               <div className="comparePager">
@@ -252,6 +289,9 @@ export function Comparisons({
               </div>
             )}
           </div>
+          {result.liveStatus && liveNote[result.liveStatus] && (
+            <p className="comparisonLiveNote">{liveNote[result.liveStatus]}</p>
+          )}
           <div className="comparisonGrid">
             {result.items.map((m) => (
               <button key={m.id} onClick={() => open(m, result.items)}>

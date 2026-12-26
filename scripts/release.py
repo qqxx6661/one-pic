@@ -175,15 +175,15 @@ def release_assets(version, sha, check):
                     for name in sorted(expected - {"SHA256SUMS.txt"})}
             (root / "SHA256SUMS.txt").write_text("".join(h + "  " + n + "\n" for n, h in sums.items()))
             notes = root / "notes.md"
-            notes.write_text(f"""[在线演示]({SITE}?v={version}#folders) · [升级与权限](https://github.com/{REPO}/blob/{tag}/docs/nas.md) · [整理指南](https://github.com/{REPO}/blob/{tag}/docs/filing.md)
+            notes.write_text(f"""[在线演示]({SITE}?v={version}#plugins) · [升级与权限](https://github.com/{REPO}/blob/{tag}/docs/nas.md) · [整理指南](https://github.com/{REPO}/blob/{tag}/docs/filing.md)
 
-- 修复旧版相册锁住整个文件夹的问题。已经删除旧相册的目录在首次成功扫描后自动恢复。仍有归属的影像保留在原相册，其余影像可以先整理。
-- 管理员可在「文件夹管理 → 旧版相册关联」按读写目录核对和解除关联。仅本层影像转入待整理，保留原件、媒体 ID、收藏和识别索引。[兼容与回退](https://github.com/{REPO}/blob/{tag}/docs/folder-rollout.md)
+- **上传识别历史图库**：上传完成与预检（`preflight`）现复用历史扫描图库的文件 SHA-256 摘要，按账号权限与空间严格隔离；跨相册上传保留归档意图，原件变更或同名不同内容不会误跳过，并修复并发同内容上传竞态。文件摘要持久化已与视觉解码分离，解码失败也会保留摘要。
+- **查重覆盖与实况完整性**：插件中心显式展示已检测 / 可处理总数、未加入、排队中与失败数，明确区分「尚未检测历史照片」与「已比对无匹配」。查重分组区分实况照片「整套一致」「配套视频不同」「部分缺少实况视频」，保留实况回收保护。
+- **更准确的相似候选与画面一致层**：修复低对比度判定的参数顺序依赖（完全对称）；按亮度区间联合索引与更高候选预算解决 16 位分桶拥挤截断，并在相似分组中标注「画面完全一致（仅元数据或编码不同）」。
+- **共享目录保护（仅标记）**：在「文件夹管理 → 扫描范围与系统授权」可按来源开启共享目录保护（亦支持 `ONEPIC_MOUNTS` 的 `shared: true`），与 Immich 等外部图库共用目录时禁止物理移动与移入回收站，仅保留浏览与查重标记。
 - NAS 和 Linux x86-64 使用 `ghcr.io/{REPO}:{version}`。已启用本地推理时同步更新 `ghcr.io/{REPO}:ai-{version}`。保留原配置、媒体挂载和数据目录。
 - macOS 14 起，Apple 芯片选 arm64，Intel 选 x64。Windows 10 2004 起选 x64 安装包，需 WebView2。
 - 桌面构建尚未公证或使用商业证书签名，系统可能拦截。建议先用测试目录验收，并核对 SHA256SUMS.txt。
-- 更换相册会移动原件，来源和目标都需要读写权限。已有相册在升级时不会触发移动。
-- 硬件加速需按设备验证。FFmpeg 源码包供复现构建，无需单独安装。
 """)
             clean(sha)
             require(remote_head() == sha, "Release branch changed")

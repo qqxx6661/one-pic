@@ -251,7 +251,11 @@ export function TaskCenter({
               clearTarget={clearTarget}
               ocr={ocr}
               open={open}
+              total={total}
               complete={complete}
+              unqueued={unqueued}
+              pending={pending}
+              failed={failed}
               active={tone === 'busy'}
             />
             <Batch ocr={ocr} store={store} vision={index} />

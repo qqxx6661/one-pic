@@ -1,7 +1,7 @@
 // A transfer lives inside a verified, writable managed space. Only committed
 // originals are picked up by the regular scanner, once per client batch.
 import { randomUUID, createHash } from 'node:crypto'
-import { join, extname } from 'node:path'
+import { basename, dirname, join, extname, sep } from 'node:path'
 import {
   constants,
   openSync,
@@ -32,10 +32,77 @@ export function uploads(db, filing, types, space) {
   db.exec(`CREATE TABLE IF NOT EXISTS transfers(
  id TEXT PRIMARY KEY,actor TEXT,space TEXT,album TEXT,name TEXT,bytes INTEGER,client TEXT,stamp TEXT,updated INTEGER);
  CREATE TABLE IF NOT EXISTS incoming(path TEXT PRIMARY KEY,mount TEXT,album TEXT,stamp TEXT,digest TEXT,space TEXT);
- CREATE TABLE IF NOT EXISTS received(space TEXT,digest TEXT,id TEXT,version TEXT,PRIMARY KEY(space,digest));`)
+ CREATE TABLE IF NOT EXISTS received(space TEXT,digest TEXT,id TEXT,version TEXT,PRIMARY KEY(space,digest));
+ CREATE TABLE IF NOT EXISTS media_digests(id TEXT PRIMARY KEY,version TEXT NOT NULL,digest TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS media_digests_digest ON media_digests(digest);`)
   const forget = db.prepare('DELETE FROM transfers WHERE id=?')
   const index = db.prepare('SELECT * FROM transfers WHERE actor=? AND id=?')
   const temp = (row) => '.onepic-' + row.id + '.part'
+  const within = (base, p) => p === base || p.startsWith(base + sep)
+  const hasTable = (name) =>
+    !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name)
+  function verifiedMatch(row, dst, digest, scope) {
+    const spaceRoot = row.album ? filing.destination({ space: row.space, album: null }, scope) : dst
+    const matchesTarget = (filePath) => !row.album || dirname(filePath) === dst.path
+    const verifyFile = (candidate) => {
+      if (!candidate || (scope && !scope.allows(candidate.id))) return null
+      if (!matchesTarget(candidate.path)) return null
+      try {
+        if (filing.logical(candidate.id, version(stat(candidate.path))) === candidate.version)
+          return { id: candidate.id, name: basename(candidate.path) }
+      } catch {}
+      return null
+    }
+    const prior = db
+      .prepare(
+        `SELECT m.path,m.id,m.version FROM received r JOIN media m ON m.id=r.id AND m.version=r.version WHERE r.space=? AND r.digest=?`,
+      )
+      .get(row.space, digest)
+    const verifiedPrior = verifyFile(prior)
+    if (verifiedPrior) return verifiedPrior
+    const pending = db
+      .prepare('SELECT path,stamp,album FROM incoming WHERE space=? AND digest=?')
+      .all(row.space, digest)
+    for (const other of pending) {
+      if (!matchesTarget(other.path)) continue
+      try {
+        if (version(stat(other.path)) === other.stamp) return { pending: true }
+      } catch {}
+    }
+    // Check historical scanned media in the same space and visible scope.
+    const seen = new Set()
+    const historical = []
+    for (const r of db
+      .prepare(
+        `SELECT m.id,m.mount,m.path,m.version FROM media_digests d JOIN media m ON m.id=d.id AND m.version=d.version
+         WHERE d.digest=? AND m.parent IS NULL`,
+      )
+      .all(digest)) {
+      if (!seen.has(r.id)) {
+        seen.add(r.id)
+        historical.push(r)
+      }
+    }
+    if (hasTable('duplicate_jobs')) {
+      for (const r of db
+        .prepare(
+          `SELECT m.id,m.mount,m.path,m.version FROM duplicate_jobs d JOIN media m ON m.id=d.id AND m.version=d.version
+           WHERE d.digest=? AND m.parent IS NULL`,
+        )
+        .all(digest)) {
+        if (!seen.has(r.id)) {
+          seen.add(r.id)
+          historical.push(r)
+        }
+      }
+    }
+    for (const cand of historical) {
+      if (cand.mount !== spaceRoot.root.id || !within(spaceRoot.path, cand.path)) continue
+      const ok = verifyFile(cand)
+      if (ok) return ok
+    }
+    return null
+  }
   function verify(row, dir) {
     const path = join(dir, temp(row)),
       s = stat(path)
@@ -103,6 +170,17 @@ export function uploads(db, filing, types, space) {
   }
   async function apply(data, scope, actor, valid) {
     check(valid(), 401)
+    if (data.action === 'preflight') {
+      const dst = filing.destination(data, scope)
+      check(typeof data.digest === 'string' && /^[0-9a-f]{64}$/.test(data.digest), 400)
+      const match = verifiedMatch(
+        { space: data.space, album: data.album || null },
+        dst,
+        data.digest,
+        scope,
+      )
+      return match ? { duplicate: true, ...(match.id ? { existing: match } : {}) } : { duplicate: false }
+    }
     if (data.action === 'start') return start(data, scope, actor)
     const row = index.get(actor, data.id)
     check(row, 404)
@@ -166,52 +244,62 @@ export function uploads(db, filing, types, space) {
     check(valid(), 401)
     const digest = hash.digest('hex')
     check(filing.destination(row, scope).path === dst.path)
-    const prior = db
-      .prepare(
-        `SELECT m.path,m.id,m.version FROM received r JOIN media m ON m.id=r.id AND m.version=r.version WHERE r.space=? AND r.digest=?`,
-      )
-      .get(row.space, digest)
-    const other = db
-      .prepare('SELECT path,stamp FROM incoming WHERE space=? AND digest=?')
-      .get(row.space, digest)
-    let duplicate = false
-    try {
-      duplicate = Boolean(
-        (prior &&
-          (!scope || scope.allows(prior.id)) &&
-          filing.logical(prior.id, version(stat(prior.path))) === prior.version) ||
-          (other && version(stat(other.path)) === other.stamp),
-      )
-    } catch {}
-    if (duplicate) {
+    const match = verifiedMatch(row, dst, digest, scope)
+    if (match) {
       discard(row, scope)
-      return { duplicate: true }
+      return { duplicate: true, ...(match.id ? { existing: match } : {}) }
     }
     return guarded(dst.path, (dir) => {
       const src = verify(row, dir),
         dest = join(dir, row.name)
       check(version(stat(src)) === version(s))
+      // Re-check inside a write transaction before committing so concurrent
+      // identical uploads cannot both link into the same destination.
+      db.exec('BEGIN IMMEDIATE')
+      let linked = false
       try {
-        linkSync(src, dest)
-      } catch (e) {
-        if (e.code === 'EEXIST') {
+        const raced = verifiedMatch(row, dst, digest, scope)
+        if (raced) {
+          db.exec('COMMIT')
           unlinkSync(src)
           forget.run(row.id)
-          check(false, 409, '目标已有同名文件，请改名后上传')
+          return { duplicate: true, ...(raced.id ? { existing: raced } : {}) }
+        }
+        try {
+          linkSync(src, dest)
+          linked = true
+        } catch (e) {
+          if (e.code === 'EEXIST') {
+            db.exec('ROLLBACK')
+            unlinkSync(src)
+            forget.run(row.id)
+            check(false, 409, '目标已有同名文件，请改名后上传')
+          }
+          throw e
+        }
+        check(fingerprint(stat(dest)) === row.stamp)
+        unlinkSync(src)
+        db.prepare('INSERT OR REPLACE INTO incoming VALUES(?,?,?,?,?,?)').run(
+          join(dst.path, row.name),
+          dst.root.id,
+          row.album,
+          version(stat(dest)),
+          digest,
+          row.space,
+        )
+        forget.run(row.id)
+        db.exec('COMMIT')
+      } catch (e) {
+        try {
+          db.exec('ROLLBACK')
+        } catch {}
+        if (linked) {
+          try {
+            unlinkSync(dest)
+          } catch {}
         }
         throw e
       }
-      check(fingerprint(stat(dest)) === row.stamp)
-      unlinkSync(src)
-      db.prepare('INSERT OR REPLACE INTO incoming VALUES(?,?,?,?,?,?)').run(
-        join(dst.path, row.name),
-        dst.root.id,
-        row.album,
-        version(stat(dest)),
-        digest,
-        row.space,
-      )
-      forget.run(row.id)
       return { saved: true }
     })
   }
@@ -223,6 +311,7 @@ export function uploads(db, filing, types, space) {
       .all()) {
       if (r.stamp === r.version) {
         db.prepare('INSERT OR REPLACE INTO received VALUES(?,?,?,?)').run(r.space, r.digest, r.id, r.version)
+        db.prepare('INSERT OR REPLACE INTO media_digests VALUES(?,?,?)').run(r.id, r.version, r.digest)
         if (!r.parent) filing.imported(r, r.album)
       }
       db.prepare('DELETE FROM incoming WHERE path=?').run(r.path)

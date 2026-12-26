@@ -65,7 +65,7 @@ export async function createApp({
     '; Path=/; HttpOnly; SameSite=Strict' + (external?.protocol === 'https:' ? '; Secure' : '')
   if (mounts !== undefined) {
     if (directory || !Array.isArray(mounts)) throw Error('Configure one media source list')
-    directory = mounts.map(({ path, name, allowWrite }) => ({ path, name, allowWrite }))
+    directory = mounts.map(({ path, name, allowWrite, shared }) => ({ path, name, allowWrite, shared }))
   }
   if (external && !directory) throw Error('Network access requires a private directory')
   if (
@@ -427,7 +427,7 @@ export async function createApp({
         } else {
           if (req.headers['content-type'] !== 'application/json') return send(415)
           const body = await readJson(req)
-          if (!body.data || !['start', 'finish', 'cancel', 'sync'].includes(body.data.action))
+          if (!body.data || !['preflight', 'start', 'finish', 'cancel', 'sync'].includes(body.data.action))
             return send(400)
           data = body.data
         }
