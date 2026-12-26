@@ -149,7 +149,7 @@ def photo_state(raw):
     # On this fixed viewport the welcome banner covers only the top band,
     # the landscape viewer only the middle, and the grid fills all three.
     if colorful(9, 16) < .1 and colorful(43, 53) > .25:
-        top = colorful(27, 34)
+        top = colorful(27, 31)
         if top < .05:
             return 'viewer'
         if top > .25 and colorful(55, 65) > .25:
