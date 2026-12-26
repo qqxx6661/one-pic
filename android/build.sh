@@ -22,11 +22,11 @@ test -s "$keys/onepic.p12" && test -s "$keys/password" || { echo 'Missing signin
 compiler=(java -m jdk.compiler/com.sun.tools.javac.Main)
 "${compiler[@]}" -d "$tmp/check" android/src/Endpoint.java android/tests/EndpointTest.java
 java -ea -cp "$tmp/check" io.github.qqxx6661.onepic.EndpointTest
-if [[ ${ONEPIC_REUSE_DEMO:-} != 1 ]]; then npm run build:demo; fi
+if [[ ${ONEPIC_REUSE_DEMO:-} != 1 ]]; then npm run build:demo -- --android; fi
 mkdir -p "$tmp"/{classes,dex,assets,res/drawable-nodpi}
 cp -R android/res/. "$tmp/res"
 cp -R android/assets/. "$tmp/assets"
-cp -R dist-demo "$tmp/assets/showcase"
+cp -R dist-android/showcase "$tmp/assets/showcase"
 grep '  0.webp$' scripts/demo.sha256 | (cd public/demo && sha256sum -c -)
 cp public/demo/0.webp "$tmp/res/drawable-nodpi/cover.webp"
 "$tools/aapt2" compile --dir "$tmp/res" -o "$tmp/resources.zip"

@@ -1,0 +1,8 @@
+/* Older WebViews ignore aspect-ratio. The image button is absolutely positioned. */
+@supports not (aspect-ratio: 1) {
+  .photos .tile::before {
+    content: '';
+    display: block;
+    padding-top: 100%;
+  }
+}

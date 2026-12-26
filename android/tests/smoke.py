@@ -1,5 +1,6 @@
 """Run against an isolated Android emulator with the signed APK installed."""
 import re
+import struct
 import subprocess as sp
 import time
 import xml.etree.ElementTree as ET
@@ -124,6 +125,27 @@ def upload_photo():
     screen('after-upload')
     print('Selected an image via Android DocumentsUI and uploaded it to One Pic')
 
+def wait_for_photos():
+    # Check the rendered screen, not just the HTML title or a successful navigation.
+    # Sample the photo grid area, excluding the toolbar, progress UI and bottom row.
+    for _ in range(22):
+        raw = adb('exec-out', 'screencap')
+        width, height, fmt = struct.unpack_from('<III', raw)
+        assert fmt in (1, 2, 5) and len(raw) >= width * height * 4
+        pixels = memoryview(raw)[-width * height * 4:]
+        color = total = 0
+        for y in range(height * 3 // 10, height * 6 // 10, 9):
+            for x in range(40, width - 60, 9):
+                pos = (y * width + x) * 4
+                rgb = pixels[pos:pos+3]
+                color += max(rgb) - min(rgb) > 40
+                total += 1
+        if color / total > .12:
+            return
+        time.sleep(.8)
+    raise AssertionError('Offline gallery did not paint the expected photos')
+
+
 def start():
     adb('shell', 'am', 'start', '-W', '-n', package + '/.MainActivity')
     time.sleep(1)
@@ -133,9 +155,19 @@ try:
     demo = wait('离线体验示例图库')
     screen('welcome')
     tap(demo)
-    wait('图库')
+    wait_for_photos()
     screen('offline')
     print('Bundled gallery opened')
+    if os.environ.get('API_LEVEL') == '29':
+        touch(125, 468)
+        time.sleep(1)
+        screen('offline-viewer')
+        key('BACK')
+        wait_for_photos()
+        key('BACK')
+        wait('连接图库')
+        print('Android 10 in-place upgrade, offline grid, viewer, and return passed')
+        raise SystemExit(0)
     key('BACK')
     wait('连接图库')
     fill(0, '127.0.0.1:4183')

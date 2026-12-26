@@ -36,7 +36,7 @@ export function AlbumFeature({
       <div className="featureText">
         <div className="featureIndex">
           <i /> {book.context || cover?.location || '我的相册'}{' '}
-          {cover && <time>{cover.date.replaceAll('-', '.')}</time>}
+          {cover && <time>{cover.date.replace(/-/g, '.')}</time>}
         </div>
         <button className="featureName" onClick={show}>
           {book.name}

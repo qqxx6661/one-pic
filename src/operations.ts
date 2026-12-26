@@ -6,7 +6,7 @@ export const simulation = showcase ? createDemo(samples) : undefined
 
 export async function operation(path: string, init?: RequestInit): Promise<Response> {
   if (showcase) {
-    init?.signal?.throwIfAborted()
+    if (init?.signal?.aborted) throw init.signal.reason ?? new DOMException('Aborted', 'AbortError')
     const data = typeof init?.body === 'string' ? JSON.parse(init.body) : {}
     const result = simulation!.run(path, data, init?.method)
     return new Response(JSON.stringify(result), { headers: { 'Content-Type': 'application/json' } })

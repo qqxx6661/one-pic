@@ -8,7 +8,6 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
-import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.inputmethod.InputMethodManager;
@@ -39,6 +38,7 @@ public final class MainActivity extends Activity {
     private TextView status;
     private Button connect;
     private WebView gallery;
+    private View loading;
     private ProgressBar progress;
     private View fullscreen;
     private WebChromeClient.CustomViewCallback fullscreenCallback;
@@ -222,12 +222,26 @@ public final class MainActivity extends Activity {
         });
         root.removeAllViews();
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
-        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        root.addView(progress, new FrameLayout.LayoutParams(-1, dp(4), Gravity.TOP));
+        loading = getLayoutInflater().inflate(R.layout.loading, root, false);
+        progress = loading.findViewById(R.id.loading_progress);
+        TextView label = loading.findViewById(R.id.loading_title);
+        label.setText(demo ? "正在打开离线示例图库…" : "正在打开图库…");
+        loading.findViewById(R.id.loading_cancel).setOnClickListener(v -> cancelLoading());
+        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        root.addView(loading);
         web.loadUrl(server + "/");
-        web.postDelayed(() -> {
-            if (gallery == web && progress != null) failed(web, "加载超时，请核对服务器和网络后重试。");
-        }, 25000);
+        root.postDelayed(() -> {
+            if (gallery != web || loading == null) return;
+            android.content.pm.PackageInfo provider = WebView.getCurrentWebViewPackage();
+            String version = provider == null ? "" : "（WebView " + provider.versionName + "）";
+            failed(web, (demo ? "离线示例" : "图库") + "未能显示" + version
+                    + "。请更新 Android System WebView 或 Chrome 后重试。"
+                    + (demo ? "" : "也可在手机浏览器打开相同地址。"));
+        }, demo ? 18000 : 25000);
+    }
+
+    private void cancelLoading() {
+        form(Endpoint.DEMO.equals(origin) ? prefs.getString("origin", "") : origin, "");
     }
 
     void download(String url, String mime) {
@@ -244,8 +258,34 @@ public final class MainActivity extends Activity {
 
     void ready(WebView web) {
         if (gallery != web) return;
-        if (progress != null) { root.removeView(progress); progress = null; }
         if (!Endpoint.DEMO.equals(origin)) web.evaluateJavascript(mobileScript, null);
+        if (loading != null) checkRendered(web);
+    }
+
+    // onPageFinished can also fire for a blank document after a parse error.
+    // Wait for actual, visible gallery pixels before removing the native fallback.
+    private void checkRendered(WebView web) {
+        if (gallery != web || loading == null) return;
+        String test = Endpoint.DEMO.equals(origin)
+                ? "(function(){var img=document.querySelector('.photos .openTile img');"
+                    + "return !!(img && img.naturalWidth && img.clientWidth && img.clientHeight)})()"
+                : "!!document.querySelector('#root main, #root .login')";
+        web.evaluateJavascript(test, result -> {
+            if (gallery != web || loading == null) return;
+            if (!"true".equals(result)) {
+                web.postDelayed(() -> checkRendered(web), 250);
+                return;
+            }
+            web.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+                @Override public void onComplete(long requestId) {
+                    if (gallery != web || loading == null) return;
+                    root.removeView(loading);
+                    web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+                    progress = null;
+                    loading = null;
+                }
+            });
+        });
     }
 
     private void closeVideo() {
@@ -263,6 +303,7 @@ public final class MainActivity extends Activity {
         if (gallery == null) return;
         WebView web = gallery;
         gallery = null;
+        loading = null;
         progress = null;
         root.removeView(web);
         web.destroy();
@@ -278,6 +319,7 @@ public final class MainActivity extends Activity {
             else finish();
             return;
         }
+        if (loading != null) { cancelLoading(); return; }
         web.evaluateJavascript(backScript, result -> {
             if (gallery != web || "true".equals(result) || isFinishing()) return;
             if (Endpoint.DEMO.equals(origin)) { form(prefs.getString("origin", ""), ""); return; }

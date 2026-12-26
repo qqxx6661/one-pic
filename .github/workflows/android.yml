@@ -6,6 +6,12 @@ permissions:
   contents: read
 jobs:
   device:
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 34]
+    env:
+      API_LEVEL: ${{ matrix.api }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -30,14 +36,14 @@ jobs:
           javac -d "$RUNNER_TEMP" android/src/Endpoint.java android/tests/EndpointTest.java
           java -ea -cp "$RUNNER_TEMP" io.github.qqxx6661.onepic.EndpointTest
       - run: npm ci && npm run build -- --mode nas
-      - name: Install and exercise the APK on Android 14
+      - name: Install and exercise the APK on API ${{ matrix.api }}
         run: |
           sudo setfacl -m u:"$USER":rw /dev/kvm
           bash android/tests/emulator.sh OnePic-Android.apk
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
-          name: android-screens
+          name: android-screens-${{ matrix.api }}
           path: android-screens/*.png
           if-no-files-found: ignore
           retention-days: 3

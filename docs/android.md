@@ -1,6 +1,8 @@
 # One Pic 安卓预览版
 
-[下载通用 APK](https://github.com/qqxx6661/one-pic/releases/download/android-v0.1.0/OnePic-Android-0.1.0.apk) · [校验文件和发布记录](https://github.com/qqxx6661/one-pic/releases/tag/android-v0.1.0) · [家庭 NAS 部署](nas.md)
+[下载通用 APK](https://github.com/qqxx6661/one-pic/releases/download/android-v0.1.1/OnePic-Android-0.1.1.apk) · [校验文件和发布记录](https://github.com/qqxx6661/one-pic/releases/tag/android-v0.1.1) · [家庭 NAS 部署](nas.md)
+
+**0.1.1** 修复部分旧版 Android System WebView 打开离线示例图库后白屏的问题。已安装 0.1.0 可直接覆盖安装，无需卸载、清除数据或更新 NAS。若加载失败，连接页会显示 WebView 版本和处理建议。
 
 ## 安装和连接
 

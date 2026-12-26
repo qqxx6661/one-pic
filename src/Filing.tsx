@@ -155,6 +155,7 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
   const diskMoves = useRef(new Map<string, string>())
   const [queue, order] = useState(['s0', 's2', 's4', 's5'])
   const groups: Record<string, string> = layout?.groups ?? {}
+  const demoMove = useRef(0)
   const history = useRef(new Map<string, { id: string; from: string; to: string }>())
   const pending = new Set(layout?.pending)
   const ordered = [...new Set([...queue, ...pending])].filter((id) => pending.has(id))
@@ -335,7 +336,7 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
         history.current.delete(d.token!)
         order((q) => [file, ...q.filter((i) => i !== file)])
       } else {
-        const token = crypto.randomUUID()
+        const token = 'demo-' + ++demoMove.current
         history.current.set(token, { id: file, from, to })
         checkCompletion(m.filingMount, from)
         return { undo: token }

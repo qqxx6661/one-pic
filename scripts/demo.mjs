@@ -5,7 +5,9 @@ import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { build } from 'vite'
 import { samples } from '../src/library.ts'
 
-const out = 'dist-demo'
+// The APK ships its own copy and may run on an older system WebView.
+const android = process.argv.includes('--android')
+const out = android ? 'dist-android/showcase' : 'dist-demo'
 const approved = new Map(
   (await readFile(new URL('demo.sha256', import.meta.url), 'utf8'))
     .trim()
@@ -18,7 +20,17 @@ await build({
   base: './',
   publicDir: false,
   envFile: false,
-  build: { outDir: out, emptyOutDir: true, sourcemap: false },
+  plugins: android ? [{
+    name: 'onepic-offline-webview',
+    enforce: 'pre',
+    transform(code, id) {
+      if (id.endsWith('/src/main.tsx')) return "import '../android/compat.js'\n" + code
+    },
+  }] : [],
+  build: {
+    outDir: out, emptyOutDir: true, sourcemap: false,
+    ...(android && { target: 'chrome69', cssTarget: 'chrome69' }),
+  },
 })
 const html = await readFile(out + '/index.html', 'utf8')
 const policy =

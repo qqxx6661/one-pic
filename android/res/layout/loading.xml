@@ -1,0 +1,12 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@color/paper" android:clickable="true"
+    android:gravity="center" android:orientation="vertical" android:padding="24dp">
+    <TextView android:id="@+id/loading_title" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:textSize="18sp" android:textColor="@color/ink" android:accessibilityLiveRegion="polite"/>
+    <ProgressBar android:id="@+id/loading_progress" style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="184dp" android:layout_height="wrap_content" android:layout_marginTop="14dp"/>
+    <Button android:id="@+id/loading_cancel" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_marginTop="18dp" android:minHeight="48dp" android:textColor="@color/accent"
+        android:background="?android:attr/selectableItemBackground" android:text="返回连接页"/>
+</LinearLayout>

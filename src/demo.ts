@@ -307,7 +307,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
         else user.disabled = command.action === 'disable'
       }
     }
-    return structuredClone(accounts)
+    return accounts.map((user) => ({ ...user, grants: user.grants.map((grant) => ({ ...grant })) }))
   }
 
   const policy: QueuePolicy = {
