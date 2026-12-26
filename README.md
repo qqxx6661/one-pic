@@ -2,7 +2,7 @@
 
 一个面向个人 NAS 的私有图库。目标是在没有 GPU 和外部服务时也能浏览照片、播放视频。需要时再安装插件，按画面或文字找到视频里的具体时刻，读到能跳回原片的全片总结。
 
-**0.23.2**　[文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.23.2#folders) · [试用待整理](https://qqxx6661.github.io/one-pic/?v=0.23.2#inbox) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
+**0.23.2**　[文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.23.2#folders) · [试用待整理](https://qqxx6661.github.io/one-pic/?v=0.23.2#inbox) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Android 预览版](docs/android.md) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
 
 修复旧版相册锁住整个目录的问题。已删除旧相册的目录在扫描后自动恢复。管理员可以按文件夹解除仍存在的旧关联，把本层影像转为待整理，保留原件、收藏和识别索引。[查看升级步骤](docs/folder-rollout.md)
 

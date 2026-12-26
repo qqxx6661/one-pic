@@ -5,13 +5,26 @@ export TEST_PASSWORD="x$(openssl rand -hex 8)"
 echo "::add-mask::$TEST_PASSWORD"
 image='system-images;android-34;google_apis;x86_64'
 sdkmanager --install 'platform-tools' 'emulator' "$image" > "$RUNNER_TEMP/sdk.log"
-echo no | avdmanager create avd -n gallery -k "$image" -d pixel_5
-emulator -avd gallery -no-window -no-boot-anim -no-snapshot -no-audio -gpu swiftshader_indirect -camera-back none > "$RUNNER_TEMP/emu.log" 2>&1 &
+export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+avd="$ANDROID_AVD_HOME/gallery.avd"
+echo no | avdmanager create avd -f -n gallery -k "$image" -d pixel_5 -p "$avd"
+test -s "$avd/config.ini"
+if [[ ! -f "$ANDROID_AVD_HOME/gallery.ini" ]]; then
+    printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-34\n' "$avd" > "$ANDROID_AVD_HOME/gallery.ini"
+fi
+emulator -list-avds | grep -Fx gallery
+emulator -avd gallery -no-window -no-boot-anim -no-snapshot -no-audio -gpu swiftshader -camera-back none > "$RUNNER_TEMP/emu.log" 2>&1 &
 emulator_pid=$!
 node android/tests/server.mjs &
 server_pid=$!
 trap 'kill "$server_pid" "$emulator_pid" 2>/dev/null || true' EXIT
-if ! timeout 220 bash -c 'adb wait-for-device; until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'; then
+adb start-server
+for i in {1..110}; do
+    if ! kill -0 "$emulator_pid" || adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then break; fi
+    sleep 2
+done
+if ! adb shell getprop sys.boot_completed | grep -q 1; then
     tail -50 "$RUNNER_TEMP/emu.log"
     exit 1
 fi

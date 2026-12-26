@@ -16,6 +16,8 @@ await lib.mount(lib.folders().folders[0].id, { mode:'rw', previous:null, confirm
 const code = randomUUID()
 const auth = lib.accounts({ fresh:true, password:code })
 await auth.authenticate('setup', { username:'tester', password:process.env.TEST_PASSWORD, code })
+const base = (await lib.organize({action:'state'}, undefined, 'admin')).folders[0].id
+await lib.organize({action:'space', base, name:'Phone'}, undefined, 'admin')
 lib.close()
 const app = await createApp({ mounts, database, maintenanceOptions:{containerPaths:true} })
 app.listen(4183, '127.0.0.1', () => console.log('Local test service ready'))

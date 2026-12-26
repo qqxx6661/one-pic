@@ -34,10 +34,39 @@ jobs:
         run: |
           sudo setfacl -m u:"$USER":rw /dev/kvm
           bash android/tests/emulator.sh OnePic-Android.apk
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
           name: android-screens
           path: android-screens/*.png
           if-no-files-found: ignore
           retention-days: 3
+
+  preview:
+    needs: device
+    if: >-
+      github.repository == 'qqxx6661/one-pic' && startsWith(github.event.head_commit.message, 'release: android-v')
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Attach the tested APK to an independent prerelease of its source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/.*android:versionName="\([0-9.]*\)".*/\1/p' android/AndroidManifest.xml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="android-v$version"
+          test "$(git show -s --format=%s HEAD)" = "release: $tag"
+          source=$(git rev-parse HEAD^)
+          test "$(gh api repos/$GITHUB_REPOSITORY/git/ref/heads/feat/android-preview --jq .object.sha)" = "$source"
+          apk="OnePic-Android-$version.apk"
+          mv OnePic-Android.apk "$apk"
+          sha256sum "$apk" > SHA256SUMS.txt
+          gh release create "$tag" "$apk" SHA256SUMS.txt --target "$source" --prerelease --latest=false \
+            --title "One Pic Android $version 预览版" --notes-file android/release.md
