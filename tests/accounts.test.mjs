@@ -434,7 +434,11 @@ test('related photos paginate only visible copies and never publish cluster keys
   // Pre-index a single cluster without relying on a particular FFmpeg build.
   const db = new DatabaseSync(database)
   try {
-    db.prepare('INSERT INTO fingerprints VALUES(?,?,1,0,0,0,0,?)').run('digest', 'cluster', Buffer.alloc(216))
+    db.prepare('INSERT INTO fingerprints(digest,cluster,leader,a,b,c,d,rgb) VALUES(?,?,1,0,0,0,0,?)').run(
+      'digest',
+      'cluster',
+      Buffer.alloc(216),
+    )
     db.exec(
       "UPDATE duplicate_jobs SET digest='digest';UPDATE tasks SET state='complete' WHERE plugin='onepic.duplicates'",
     )
