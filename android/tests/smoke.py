@@ -84,11 +84,17 @@ def save_original():
     screen('save')
     tap(save)
     await_event('saved')
-    time.sleep(1)
-    files = adb('shell', 'find', '/sdcard/Download/', '-type', 'f').decode().splitlines()
-    name = next(f for f in files if 'OnePic-' in f)
-    assert adb('exec-out', 'cat', name) == Path('public/demo/0.webp').read_bytes()
-    print('Original saved via Android DocumentsUI, byte comparison OK')
+    # DocumentsUI creates an empty file before the app receives its output URI.
+    # A server response alone cannot tell us when the device has finished writing.
+    expected = Path('public/demo/0.webp').read_bytes()
+    for _ in range(40):
+        files = adb('shell', 'find', '/sdcard/Download/', '-type', 'f').decode().splitlines()
+        name = next((f for f in files if 'OnePic-' in f), None)
+        if name and adb('exec-out', 'cat', name) == expected:
+            print('Original saved via Android DocumentsUI, byte comparison OK')
+            return
+        time.sleep(.5)
+    raise AssertionError('Saved original missing or different from the test photo')
 
 def upload_photo():
     sample = '/sdcard/Download/Pick.webp'
@@ -125,25 +131,37 @@ def upload_photo():
     screen('after-upload')
     print('Selected an image via Android DocumentsUI and uploaded it to One Pic')
 
-def wait_for_photos():
-    # Check the rendered screen, not just the HTML title or a successful navigation.
-    # Sample the photo grid area, excluding the toolbar, progress UI and bottom row.
-    for _ in range(22):
-        raw = adb('exec-out', 'screencap')
-        width, height, fmt = struct.unpack_from('<III', raw)
-        assert fmt in (1, 2, 5) and len(raw) >= width * height * 4
-        pixels = memoryview(raw)[-width * height * 4:]
+def photo_state(raw):
+    width, height, fmt = struct.unpack_from('<III', raw)
+    assert fmt in (1, 2, 5) and len(raw) >= width * height * 4
+    pixels = memoryview(raw)[-width * height * 4:]
+
+    def colorful(top, bottom):
         color = total = 0
-        for y in range(height * 3 // 10, height * 6 // 10, 9):
-            for x in range(40, width - 60, 9):
+        for y in range(height * top // 100, height * bottom // 100, 9):
+            for x in range(width // 10, width * 9 // 10, 9):
                 pos = (y * width + x) * 4
                 rgb = pixels[pos:pos+3]
                 color += max(rgb) - min(rgb) > 40
                 total += 1
-        if color / total > .12:
+        return color / total
+
+    # On this fixed viewport the welcome banner covers only the top band,
+    # the landscape viewer only the middle, and the grid fills all three.
+    if colorful(9, 16) < .1 and colorful(43, 53) > .25:
+        top = colorful(27, 34)
+        if top < .05:
+            return 'viewer'
+        if top > .25 and colorful(55, 65) > .25:
+            return 'grid'
+    return None
+
+def wait_for_photos(state='grid'):
+    for _ in range(22):
+        if photo_state(adb('exec-out', 'screencap')) == state:
             return
         time.sleep(.8)
-    raise AssertionError('Offline gallery did not paint the expected photos')
+    raise AssertionError('Offline gallery did not paint the expected ' + state)
 
 
 def start():
@@ -160,7 +178,7 @@ try:
     print('Bundled gallery opened')
     if os.environ.get('API_LEVEL') == '29':
         touch(125, 468)
-        time.sleep(1)
+        wait_for_photos('viewer')
         screen('offline-viewer')
         key('BACK')
         wait_for_photos()
