@@ -1,0 +1,43 @@
+name: One Pic for Android
+on:
+  push:
+    branches: [ci/android-apk]
+permissions:
+  contents: read
+jobs:
+  device:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check the signed package and source parent
+        run: |
+          test "$(git diff --name-only HEAD^ HEAD)" = "OnePic-Android.apk"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --print-certs OnePic-Android.apk | tee "$RUNNER_TEMP/cert"
+          grep -F 'Signer #1 certificate SHA-256 digest: 0d11f1ce182c539f34cd2c1202f134353f8f1ce7d89a0431c7b811c328654fe9' "$RUNNER_TEMP/cert"
+          "$tools/zipalign" -c 4 OnePic-Android.apk
+          "$tools/aapt" dump badging OnePic-Android.apk > "$RUNNER_TEMP/info"
+          grep -F "package: name='io.github.qqxx6661.onepic'" "$RUNNER_TEMP/info"
+          test "$(grep '^uses-permission:' "$RUNNER_TEMP/info")" = "uses-permission: name='android.permission.INTERNET'"
+          javac -d "$RUNNER_TEMP" android/src/Endpoint.java android/tests/EndpointTest.java
+          java -ea -cp "$RUNNER_TEMP" io.github.qqxx6661.onepic.EndpointTest
+      - run: npm ci && npm run build -- --mode nas
+      - name: Install and exercise the APK on Android 14
+        run: |
+          sudo setfacl -m u:"$USER":rw /dev/kvm
+          bash android/tests/emulator.sh OnePic-Android.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: android-screens
+          path: android-screens/*.png
+          if-no-files-found: ignore
+          retention-days: 3

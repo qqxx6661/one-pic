@@ -32,3 +32,12 @@ dist-mac/
 dist-win/
 windows/bin/
 windows/obj/
+
+# Android output and local signing material
+dist-android/
+*.apk
+*.idsig
+*.jks
+*.keystore
+*.p12
+android/local.properties

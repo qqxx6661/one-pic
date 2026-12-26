@@ -1,0 +1,18 @@
+<resources>
+    <color name="iconPaper">#FAF9F5</color>
+    <color name="paper">#FAF9F5</color>
+    <color name="ink">#24221F</color>
+    <color name="muted">#635F58</color>
+    <color name="accent">#AE4326</color>
+    <color name="field">#FFFFFF</color>
+    <color name="stroke">#D9D5CC</color>
+    <color name="actionText">#FFFFFF</color>
+    <style name="OnePic" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:statusBarColor">@color/paper</item>
+        <item name="android:navigationBarColor">@color/paper</item>
+    </style>
+</resources>

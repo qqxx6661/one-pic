@@ -1,0 +1,44 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:fillViewport="true" android:background="@color/paper">
+    <LinearLayout android:id="@+id/column" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_gravity="center_horizontal"
+        android:padding="24dp" android:gravity="center_vertical" android:orientation="vertical"
+        android:focusableInTouchMode="true">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:baselineAligned="true" android:orientation="horizontal">
+            <TextView android:text="One Pic" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:textColor="@color/ink" android:fontFamily="serif" android:textStyle="bold|italic" android:textSize="30sp"/>
+            <TextView android:text="." android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:textColor="@color/accent" android:fontFamily="serif" android:textStyle="bold|italic" android:textSize="32sp"/>
+        </LinearLayout>
+        <ImageView android:id="@+id/cover" android:layout_width="match_parent" android:layout_height="160dp"
+            android:src="@drawable/cover" android:scaleType="centerCrop" android:background="@drawable/frame"
+            android:layout_marginTop="18dp" android:importantForAccessibility="no"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="连接你的图库" android:textColor="@color/ink" android:textSize="26sp"
+            android:textStyle="bold" android:layout_marginTop="28dp"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp"
+            android:text="输入浏览器中打开 One Pic 的地址。连接家里的 NAS 时，请先接入同一局域网。"
+            android:textSize="15sp" android:lineSpacingExtra="3dp" android:textColor="@color/muted"/>
+        <TextView android:labelFor="@+id/server" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="22dp" android:text="服务器地址" android:textSize="14sp" android:textColor="@color/ink"/>
+        <EditText android:id="@+id/server" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:minHeight="54dp" android:layout_marginTop="8dp" android:background="@drawable/frame" android:padding="14dp"
+            android:singleLine="true" android:inputType="textUri|textNoSuggestions" android:imeOptions="actionGo"
+            android:hint="http://192.168.1.10:4183" android:maxLength="384" android:importantForAutofill="no"
+            android:textColor="@color/ink" android:textColorHint="@color/muted" android:textSize="16sp"/>
+        <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:visibility="gone" android:layout_marginTop="10dp" android:accessibilityLiveRegion="polite"
+            android:textSize="14sp" android:textColor="@color/accent"/>
+        <Button android:id="@+id/connect" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:minHeight="52dp" android:layout_marginTop="18dp" android:background="@drawable/action"
+            android:textColor="@color/actionText" android:textSize="16sp" android:textStyle="bold" android:text="连接图库"/>
+        <Button android:id="@+id/demo" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" android:background="?android:attr/selectableItemBackground"
+            android:minHeight="50dp" android:textColor="@color/accent" android:textSize="15sp" android:text="离线体验示例图库"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="12dp" android:gravity="center" android:text="在图库首页按返回键可切换服务器"
+            android:textColor="@color/muted" android:textSize="13sp"/>
+    </LinearLayout>
+</ScrollView>
