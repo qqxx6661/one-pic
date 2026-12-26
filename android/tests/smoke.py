@@ -16,7 +16,7 @@ def adb(*args):
 def screen(name):
     (screens / (name + '.png')).write_bytes(adb('exec-out', 'screencap', '-p'))
 
-def wait(text=None, field=None, seconds=45, system=False, contains=False):
+def wait(text=None, field=None, seconds=45, system=False):
     until = time.time() + seconds
     seen = []
     while time.time() < until:
@@ -40,7 +40,11 @@ def wait(text=None, field=None, seconds=45, system=False, contains=False):
         elif text is not None:
             for n in seen:
                 labels = [n['text'].strip(), n['content-desc'].strip()]
-                if text in labels or (contains and any(text in label for label in labels)):
+                if system and text == 'Pick.webp':
+                    if labels[0] == text:
+                        return n
+                    continue
+                if text in labels:
                     return n
                 if system and text == 'Save' and ('SAVE' in labels or n['resource-id'].endswith(':id/button1')):
                     return n
@@ -100,9 +104,19 @@ def upload_photo():
     time.sleep(1)
     screen('upload')
     touch(345, 1155)
-    photo = wait('Pick.webp', system=True, contains=True)
+    photo = wait('Pick.webp', system=True)
     screen('picker')
     tap(photo)
+    time.sleep(2)
+    # Multiple-selection DocumentsUI variants may request an extra confirmation.
+    raw = adb('exec-out', 'uiautomator', 'dump', '/dev/tty')
+    if b'<hierarchy' in raw:
+        tree = ET.fromstring(raw[raw.index(b'<hierarchy'):raw.index(b'</hierarchy>')+12])
+        for node in tree.iter('node'):
+            if ('documentsui' in node.get('package','') and
+                    node.get('text','').upper() in ['SELECT', 'OPEN', 'DONE']):
+                tap(node.attrib)
+                break
     await_event('uploaded')
     time.sleep(2)
     screen('uploaded')
