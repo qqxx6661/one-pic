@@ -2,6 +2,10 @@
 
 一个面向个人 NAS 的私有图库。目标是在没有 GPU 和外部服务时也能浏览照片、播放视频。需要时再安装插件，按画面或文字找到视频里的具体时刻，读到能跳回原片的全片总结。
 
+**0.25.0**　[查重与插件中心](https://qqxx6661.github.io/one-pic/?v=0.25.0#plugins) · [文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.25.0#folders) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
+
+架构与存储深度重构：静态照片文字识别不再在主库重复存 JPEG 缩略图，并新增独立的无 BLOB 预归一化搜索索引表 `ocr_search`（升级时自动回收旧库冗余照片 OCR 缩略图，大幅压缩 `library.sqlite` 体积与检索 I/O）。服务端将 `server/main.mjs` 拆分为鉴权、媒体/文件、插件与 HTTP 基础设施四个独立路由模块；前端从 `src/main.tsx` 拆出 `GalleryGrid`、`AlbumsView`、`SearchView`、`Tile` 与 `Modal` 模块，降低大网格重渲染开销。
+
 **0.24.1**　[查重与插件中心](https://qqxx6661.github.io/one-pic/?v=0.24.1#plugins) · [文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.24.1#folders) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
 
 修复 NAS 实测发现的插件任务失败：分离增强文字识别的模型冷启动与推理计时、放宽单核密集文字超时上限并准确归类超时；修复音频略长于视频的 MP4 在尾帧采样时误报解码失败。按完整分组计算实况查重状态并拆开静态/视频一致判定；在上传页补充历史库覆盖度与按目录补算入口，在相册「编辑设置」透出共享目录保护状态与直达入口；优化语义检索零拷贝向量读取与前端网格渲染。

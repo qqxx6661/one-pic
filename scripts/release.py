@@ -177,12 +177,10 @@ def release_assets(version, sha, check):
             notes = root / "notes.md"
             notes.write_text(f"""[在线演示]({SITE}?v={version}#plugins) · [升级与权限](https://github.com/{REPO}/blob/{tag}/docs/nas.md) · [整理指南](https://github.com/{REPO}/blob/{tag}/docs/filing.md)
 
-- **修复 NAS 实测的增强文字识别（PP-OCRv4）失败**：将推理容器的模型冷启动就绪握手与单次推理计时分离，放宽 `ocr` 在低功耗 CPU 上的单图推理预算至 90 秒（客户端 110 秒），超时返回明确 `timeout` 错误码而不再误报 `model` 异常或连带杀掉刚加载好的模型。
-- **修复 MP4 尾帧采样误报解码失败**：当视频容器时长因音轨略长于视频轨导致最后一帧 seek 触达正常 EOF 时，`onepic.ocr` 与 `onepic.video` 均正常完成采样，不再误判为 `decode` 失败。
-- **修复查重跨页实况状态与相似组误报**：改为针对完整分组（涵盖普通分页与 `anchor` 入口）计算 `liveStatus` 与 `liveSummary`（缺失数、待比对数、不同视频数），确保跨页结论一致；拆开静态一致与配套视频一致判定（相似组不再误报「实况整套一致」），9×8 画面指纹一致改为「画面指纹一致（请核对原片）」。
-- **上传覆盖提示与共享目录保护透出**：上传与导入面板现同步提示历史图库查重未覆盖数并支持按目录补算；相册「编辑设置」直接展示所属来源的共享目录保护状态、准确权限说明与直达设置入口。
-- **性能与前端模块优化**：语义检索热循环改为零拷贝 `Float32Array` 视图减少内存分配；拆分 `Tile`（`React.memo`）与 `Modal` 组件降低大网格重渲染开销。
-- NAS 和 Linux x86-64 使用 `ghcr.io/{REPO}:{version}`。已启用本地推理时同步更新 `ghcr.io/{REPO}:ai-{version}`。保留原配置、媒体挂载和数据目录。升级后可在插件中心直接「重试全部失败项」验证。
+- **主库 OCR 存储瘦身与独立搜索索引**：静态照片的文字识别命中不再在 `library.sqlite` 中重复存储 20–60 KB 的 JPEG BLOB（直接复用图库缩略图缓存，视频帧命中仍保留独立截帧）；新增轻量无 BLOB 预归一化索引表 `ocr_search` 并由触发器自动维护，升级时自动回收历史照片 OCR 冗余缩略图并同步更新插件存储用量，大幅降低主库体积与文字检索 I/O。
+- **服务端路由模块化重构**：将原 848 行单文件 `server/main.mjs` 拆分为 `route-http.mjs`、`route-auth.mjs`、`route-media.mjs` 与 `route-plugins.mjs` 四个职责清晰的无嵌套模块，保留全部鉴权、Origin/Host/Cookie 校验与跨端打包兼容。
+- **前端核心视图模块化与渲染优化**：从巨石入口 `src/main.tsx` 拆出 `GalleryGrid`（日期分组 `useMemo`）、`AlbumsView`、`SearchView`、`Tile`（`React.memo`）与 `Modal`，照片文字搜索命中直接复用前端已缓存的缩略图地址，降低大图库滚动与状态切换重渲染成本。
+- NAS 和 Linux x86-64 使用 `ghcr.io/{REPO}:{version}`。已启用本地推理时同步更新 `ghcr.io/{REPO}:ai-{version}`。保留原配置、媒体挂载和数据目录。
 - macOS 14 起，Apple 芯片选 arm64，Intel 选 x64。Windows 10 2004 起选 x64 安装包，需 WebView2。
 """)
             clean(sha)

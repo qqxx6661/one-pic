@@ -451,6 +451,9 @@ export async function library(
     CREATE TRIGGER IF NOT EXISTS ocr_bytes_add AFTER INSERT ON ocr_hits BEGIN
       UPDATE plugin_usage SET bytes=bytes+octet_length(NEW.text)+length(NEW.preview) WHERE plugin='ocr';
     END;
+    CREATE TRIGGER IF NOT EXISTS ocr_bytes_upd AFTER UPDATE OF preview ON ocr_hits BEGIN
+      UPDATE plugin_usage SET bytes=bytes+length(NEW.preview)-length(OLD.preview) WHERE plugin='ocr';
+    END;
     CREATE TRIGGER IF NOT EXISTS ocr_bytes_del AFTER DELETE ON ocr_hits BEGIN
       UPDATE plugin_usage SET bytes=bytes-octet_length(OLD.text)-length(OLD.preview) WHERE plugin='ocr';
     END;

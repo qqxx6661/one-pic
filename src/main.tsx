@@ -1,13 +1,15 @@
 import { Inbox } from 'lucide-react'
-import { useFiling, InboxView, AlbumMode, AlbumPanel, FilingLocations, type DuplicateBackfill } from './Filing'
-import { Tile } from './components/Tile'
+import { useFiling, InboxView, AlbumPanel, FilingLocations, type DuplicateBackfill } from './Filing'
 import { Modal } from './components/Modal'
+import { AlbumsView } from './components/AlbumsView'
+import { SearchView } from './components/SearchView'
+import { GalleryGrid } from './components/GalleryGrid'
 import { desktop } from './library'
 import { version as appVersion } from '../package.json'
 import { useInference, usePictureSearch } from './Inference'
 import { SyncStatus, type SyncInfo } from './Queue'
 import type { TaskPanel } from './TaskCenter'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Activity,
@@ -18,31 +20,20 @@ import {
   Search,
   Sparkles,
   Settings2,
-  LayoutGrid,
-  Grid3X3,
   PanelLeftClose,
   PanelLeftOpen,
   Menu,
   Upload,
-  MapPin,
   X,
-  ArrowDownWideNarrow,
-  Play,
-  ChevronDown,
   HardDrive,
   Folder,
   Plus,
   Check,
-  ArrowLeft,
   UserRound,
   Puzzle,
   ShieldCheck,
-  Film,
   Album as Albums,
   ChevronRight,
-  CircleDot,
-  SlidersHorizontal,
-  Ellipsis,
 } from 'lucide-react'
 import {
   containsMedia,
@@ -52,36 +43,31 @@ import {
   initialFeatures,
   localItem,
   mac,
-  modeList,
-  parts,
   read,
   samples,
   save,
   search,
   showcase,
-  time,
   type Album,
   type Features,
   type Hit,
   type Media,
   type Mode,
 } from './library'
-import { useCollections, LegacyCollections, AlbumSettings } from './Collections'
-import { ActiveFilters, GalleryFilters, type Selection } from './GalleryFilters'
+import { useCollections, AlbumSettings } from './Collections'
+import { GalleryFilters, type Selection } from './GalleryFilters'
 import { LocalFolders, useLocalFolders } from './LocalFolders'
 import { MacFolders, useMacFolders } from './MacFolders'
 import { FolderPicker } from './FolderPicker'
 import { simulation } from './operations'
 import { Trash, useFolders } from './Folders'
 import { Tasks, type TaskFilter } from './Tasks'
-import { useCatalog, DiskAlbum } from './Catalog'
+import { useCatalog } from './Catalog'
 import { Plugins, StorageNote, Switch, type PluginTab } from './Tools'
-import { Poster } from './Previews'
 import { Viewer } from './Viewer'
 import { ThemeMenu, ThemeProvider } from './Theme'
-import { AlbumFeature } from './AlbumFeature'
 import { useOcr, useTextHits } from './Ocr'
-import { Timeline, localMonths, monthName } from './Timeline'
+import { Timeline, localMonths } from './Timeline'
 import { Resources, ScanSchedule } from './Resources'
 import './styles.css'
 import './center.css'
@@ -118,14 +104,6 @@ const demoAlbums = [
 const storeKey = (name: string) => scope + name
 function persisted<T>(name: string, init: T) {
   return showcase ? init : read<T>(storeKey(name), init)
-}
-function group(items: Media[]) {
-  const m = new Map<string, Media[]>()
-  for (const item of items) {
-    if (!m.has(item.date)) m.set(item.date, [])
-    m.get(item.date)!.push(item)
-  }
-  return [...m]
 }
 function Brand() {
   return (
@@ -618,7 +596,7 @@ function App({
           scene: {
             at: hit.atMs / 1000,
             text: hit.text.split('\n').find((line) => line.includes(q.trim())) ?? hit.text,
-            image: hit.preview,
+            image: item.video ? hit.preview : (item.poster ?? hit.preview),
             tags: '',
           },
         })
@@ -1086,438 +1064,123 @@ function App({
           <Timeline months={months} loaded={visible.length} jump={jump} />
         )}
         {gallery && (
-          <>
-            <div className="heading">
-              {album && (
-                <button
-                  className="icon"
-                  title="返回相册"
-                  onClick={() => {
-                    setAlbum('')
-                    setSelection({})
-                  }}
-                >
-                  <ArrowLeft size={21} />
-                </button>
-              )}
-              <h1 className={album ? 'albumTitle' : undefined}>{current?.name || page}</h1>
-              {current && managed && <AlbumMode s={filing} id={current.id ?? current.name} />}
-              {disk && !reader && current && !filing.albums.some((a) => a.id === current.id) && (
-                <button className="icon" title="管理旧相册" onClick={() => setSheet('manage')}>
-                  <Ellipsis size={20} />
-                </button>
-              )}
-              <div className="subtle count">
-                {reading
-                  ? '正在读取…'
-                  : page === '视频'
-                    ? totalVideo + ' 个视频'
-                    : `${totalItems - totalVideo} 张照片 · ${totalVideo} 个视频`}
-              </div>
-              <div className="controls">
-                {current && visible.length > 1 && (
-                  <button
-                    className="playBook"
-                    title="播放影集"
-                    onClick={() => {
-                      open(visible[0])
-                      setInfo(false)
-                      setSlideshow(true)
-                    }}
-                  >
-                    <Play size={14} fill="currentColor" />
-                    <span>播放影集</span>
-                  </button>
-                )}
-                {managed && (
-                  <button
-                    className="filterBtn"
-                    title="筛选"
-                    aria-label="筛选"
-                    aria-pressed={filtered}
-                    onClick={() => setSheet('filter')}
-                  >
-                    <SlidersHorizontal size={17} />
-                    <span>筛选</span>
-                  </button>
-                )}
-                <button
-                  className="sort"
-                  aria-expanded={sortOpen}
-                  title="排序"
-                  onClick={() => setSortOpen(!sortOpen)}
-                >
-                  <ArrowDownWideNarrow size={17} />
-                  <span>{reverse ? '最早在前' : '最新在前'}</span>
-                  <ChevronDown size={14} />
-                </button>
-                {sortOpen && (
-                  <>
-                    <div className="backdrop" onClick={() => setSortOpen(false)} />
-                    <div className="sortMenu">
-                      {['最新在前', '最早在前'].map((option, i) => (
-                        <button
-                          key={option}
-                          onClick={() => {
-                            setReverse(!!i)
-                            setSortOpen(false)
-                          }}
-                        >
-                          {option}
-                          {reverse === !!i && <Check size={16} />}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                )}
-                <div className="seg">
-                  {[LayoutGrid, Grid3X3].map((Icon, i) => (
-                    <button
-                      key={i}
-                      title={i ? '紧凑视图' : '舒展视图'}
-                      aria-pressed={small === !!i}
-                      onClick={() => {
-                        setSmall(!!i)
-                        persist('small', !!i)
-                      }}
-                    >
-                      <Icon size={17} />
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-            {startMonth && (
-              <button className="jumpBack" onClick={() => jump('')}>
-                <ArrowLeft size={15} />
-                回到开头 · 当前从{monthName(startMonth)}开始
-              </button>
-            )}
-            {managed && filtered && (
-              <ActiveFilters value={selection} folders={store.folders} reset={() => setSelection({})} />
-            )}
-            {disk && !reader && current?.id && !filing.albums.some((a) => a.id === current.id) && (
-              <div className="fileRow">
-                <span>旧版相册保留原有记录。加入待整理后可逐项移入目录相册。</span>
-                <button
-                  className="soft"
-                  onClick={() => void filing.run({ action: 'queue', album: current.id })}
-                >
-                  加入待整理
-                </button>
-              </div>
-            )}
-            {managed && filtered && !visible.length && !reading && !catalog.error && (
-              <div className="empty">
-                <Images />
-                <h2>没有符合条件的内容</h2>
-                <p>试试扩大日期范围，或清除筛选。</p>
-                <button className="soft" onClick={() => setSheet('filter')}>
-                  调整筛选
-                </button>
-              </div>
-            )}
-            {!filtered && !visible.length && !reading && !catalog.error && (
-              <div className="empty">
-                <Images />
-                <h2>{page === '收藏' ? '还没有收藏' : album ? '相册里还没有内容' : '这里还是空的'}</h2>
-                <p>
-                  {page === '收藏'
-                    ? '点击照片或视频上的爱心即可收藏。收藏仅自己可见，不影响相册。'
-                    : album
-                      ? reader
-                        ? '相册中暂无可见内容。'
-                        : '打开照片或视频，点击文件夹图标来添加。'
-                      : managed
-                        ? reader
-                          ? '还没有可见内容，请联系管理员确认文件夹权限。'
-                          : hasFolders
-                            ? '检查已选文件夹，或点击顶部的已同步。'
-                            : '先选择一个目录，并设置原件的访问权限。'
-                        : mac
-                          ? '请在「文件夹管理」里添加目录或检查磁盘连接。'
-                          : '在「文件夹管理」中连接本机目录，或导入本地媒体。'}
-                </p>
-                {(!reader || page !== '图库') && (
-                  <button className="soft" onClick={() => (page !== '图库' ? go('图库') : go('文件夹管理'))}>
-                    {page !== '图库' ? '浏览图库' : '选择文件夹'}
-                  </button>
-                )}
-              </div>
-            )}
-            {group(visible).map(([date, items]) => {
-              const p = parts(date),
-                where = items.every((m) => m.location === items[0].location) ? items[0].location : null
-              return (
-                <section className="day" data-month={date.slice(0, 7)} key={date}>
-                  <div className="dayBar">
-                    <h2>
-                      <time dateTime={date}>
-                        {p.year} 年 {p.day.replace('月', ' 月 ').replace('日', ' 日')}
-                      </time>
-                    </h2>
-                    <span>{p.week}</span>
-                    {where && (
-                      <span className="place">
-                        <MapPin size={14} />
-                        {where}
-                      </span>
-                    )}
-                  </div>
-                  <div
-                    className={'photos ' + (small ? 'compact' : '') + (items.length >= 9 ? ' composed' : '')}
-                  >
-                    {items.map((m, i) => (
-                      <Tile
-                        lead={!small && i === 0 && items.length >= 9}
-                        key={m.id + (m.version ?? '')}
-                        item={m}
-                        saving={shared.saving}
-                        liked={liked(m)}
-                        like={() => like(m)}
-                        open={() => open(m)}
-                      />
-                    ))}
-                  </div>
-                </section>
-              )
-            })}
-            {catalog.more}
-          </>
+          <GalleryGrid
+            page={page}
+            album={album}
+            current={current}
+            disk={disk}
+            managed={managed}
+            reader={reader}
+            hasFolders={hasFolders}
+            filing={filing}
+            folders={store.folders}
+            visible={visible}
+            reading={reading}
+            catalogError={!!catalog.error}
+            totalItems={totalItems}
+            totalVideo={totalVideo}
+            filtered={filtered}
+            selection={selection}
+            startMonth={startMonth}
+            reverse={reverse}
+            sortOpen={sortOpen}
+            small={small}
+            saving={shared.saving}
+            liked={liked}
+            like={like}
+            open={(m) => open(m)}
+            onBackAlbum={() => {
+              setAlbum('')
+              setSelection({})
+            }}
+            onManageLegacy={() => setSheet('manage')}
+            onSlideshow={() => {
+              open(visible[0])
+              setInfo(false)
+              setSlideshow(true)
+            }}
+            onOpenFilter={() => setSheet('filter')}
+            onResetFilter={() => setSelection({})}
+            onJump={jump}
+            onToggleSort={() => setSortOpen(!sortOpen)}
+            onSetReverse={setReverse}
+            onSetSmall={(value) => {
+              setSmall(value)
+              persist('small', value)
+            }}
+            onNavigateEmpty={() => (page !== '图库' ? go('图库') : go('文件夹管理'))}
+            catalogMore={catalog.more}
+          />
         )}
         {bookList && (
-          <>
-            <div className="heading">
-              <h1>相册</h1>
-              {(!reader || filing.spaces.length > 0) && (
-                <button
-                  className="primary right"
-                  onClick={() => {
-                    setDraft('')
-                    setSheet('album')
-                  }}
-                >
-                  <Plus size={17} />
-                  新建相册
-                </button>
-              )}
-            </div>
-            {disk && (
-              <p className="intro">
-                {reader
-                  ? '只显示你有权查看的相册内容。'
-                  : '每项影像只归属一个相册。更换相册会移动原件，收藏仅自己可见。'}
-              </p>
-            )}
-            {disk && !reader && <LegacyCollections store={shared} compact />}
-            {books.length > 0 && (
-              <AlbumFeature
-                books={books}
-                media={all}
-                oldest={reverse}
-                generation={generation + '-' + shared.revision}
-                lock={lock}
-                open={enterAlbum}
-              />
-            )}
-            <div className="albumGrid">
-              {books.map((a) => {
-                if (disk)
-                  return (
-                    <DiskAlbum
-                      key={a.id}
-                      album={a}
-                      oldest={reverse}
-                      generation={generation + '-' + shared.revision}
-                      lock={lock}
-                      open={() => enterAlbum(a.id!)}
-                    />
-                  )
-                const contents = all.filter((m) => a.ids.includes(m.id))
-                return (
-                  <button className="album" key={a.id ?? a.name} onClick={() => enterAlbum(a.id ?? a.name)}>
-                    <span>
-                      {contents[0]?.poster ? <Poster url={contents[0].poster} /> : <Folder size={42} />}
-                    </span>
-                    <h3>{a.name}</h3>
-                    {a.context && <small className="albumContext">{a.context}</small>}
-                    <small>{contents.length} 项</small>
-                  </button>
-                )
-              })}
-            </div>
-            {!books.length && (
-              <p className="intro">{reader ? '暂无可见相册。' : '新建相册后，打开照片或视频即可添加。'}</p>
-            )}
-          </>
+          <AlbumsView
+            disk={disk}
+            reader={reader}
+            canCreate={!reader || filing.spaces.length > 0}
+            books={books}
+            all={all}
+            reverse={reverse}
+            generation={generation + '-' + shared.revision}
+            shared={shared}
+            lock={lock}
+            onCreate={() => {
+              setDraft('')
+              setSheet('album')
+            }}
+            enterAlbum={enterAlbum}
+          />
         )}
         {page === '超级搜索' && (
-          <section className="tool">
-            <div className="heading">
-              <h1>超级搜索</h1>
-              {q && !reading && <span className="subtle">{totalHits} 个结果</span>}
-            </div>
-            {!mac && (
-              <div className="filters">
-                {modeList
-                  .filter((m) => !managed || m !== '画面' || hasVision)
-                  .map((m) => (
-                    <button
-                      key={m}
-                      className={mode === m ? 'active' : ''}
-                      onClick={() => {
-                        setMode(m)
-                        input.current?.focus()
-                      }}
-                    >
-                      {m}
-                    </button>
-                  ))}
-              </div>
-            )}
-            <p className="intro">
-              {reader
-                ? '只搜索你有权查看的内容。'
-                : visual
-                  ? '用中英文描述画面，最多展示 24 项。已索引 ' +
-                    photoIndex +
-                    ' 张照片、' +
-                    videoIndex +
-                    ' 个视频。' +
-                    (ai.clips.status?.installed ? '点击视频跳到最匹配的片段。' : '')
-                  : showDemo
-                    ? showcase
-                      ? '按实测标签、识别文字、地点或文件名匹配。演示页不运行实时语义检索。'
-                      : '试试搜索画面内容或视频中的文字。点击片段可直接播放。'
-                    : disk && ocr.status?.engine && flags.ocr
-                      ? (ocr.status.photos
-                          ? '可按文件名、照片或视频中的文字搜索。已识别 '
-                          : '可按文件名或视频里的文字搜索。已识别 ') +
-                        (ocr.status.counts?.complete ?? 0) +
-                        ' / ' +
-                        (ocr.status.photos ? mediaCount + ' 项。' : videoCount + ' 个视频。')
-                      : disk
-                        ? hasVision
-                          ? '切换到「画面」可以用中英文描述搜索画面。'
-                          : '当前仅支持文件名搜索。请在插件中心查看文字识别设置。'
-                        : mac
-                          ? '按文件名搜索本机图库中的照片和视频。'
-                          : '导入的文件可按文件名搜索。'}
-              {personal.length > 0 && showDemo ? ' 个人文件仅支持文件名。' : ''}
-            </p>
-            {visual && !ai.status?.online && (
-              <p role="alert">画面检索暂时离线。已有索引会保留，连接后自动重试。</p>
-            )}
-            {visual && searchable && (
-              <label className="batchAuto searchBreadth">
-                <input type="checkbox" checked={broad} onChange={(e) => setBroad(e.target.checked)} />
-                放宽画面匹配范围{broad ? '，可能包含无关结果' : ''}
-              </label>
-            )}
-            {!reader && visual && ai.status?.online && !searchable && (
-              <button
-                className="textBtn"
-                onClick={() => {
-                  go('插件中心')
-                  selectPanel(ai.status?.installed ? 'photo' : 'video')
-                }}
-              >
-                在插件中心建立画面索引
-              </button>
-            )}
-            {pictures.loading && (
-              <p className="intro" role="status">
-                正在搜索相似画面…
-              </p>
-            )}
-            {pictures.error && <p role="alert">画面检索暂不可用，请检查本地推理服务后重试。</p>}
-            {disk && ocr.problem && <p className="intro">{ocr.problem}</p>}
-            {!reader &&
-              (managed
-                ? !flags.ocr || !ocr.status?.engine
-                : !flags.scenes || !flags.ocr || !flags.vision) && (
-                <button
-                  className="textBtn"
-                  onClick={() => {
-                    go('插件中心', managed && !ocr.status?.engine)
-                    if (ocr.status?.engine) selectPanel('text')
-                  }}
-                >
-                  {managed ? '查看文字识别插件' : '部分搜索插件已关闭，查看插件'} <ChevronRight size={15} />
-                </button>
-              )}
-            {!q.trim() && showDemo && (
-              <>
-                <h2>试试这些搜索</h2>
-                <div className="suggestions">
-                  {(mode === '文字'
-                    ? ['七里滨', '小船', '林中徒步', '江之电', '渔船']
-                    : showcase
-                      ? ['海边', '咖啡', '山峰', '狗', '日落']
-                      : ['海边', '花', '帐篷', '柴犬', '日落']
-                  ).map((word) => (
-                    <button className="soft" key={word} onClick={() => setQ(word)}>
-                      <Search size={15} />
-                      {word}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-            {lookup && matches.error && <p className="intro">无法读取识别结果，请稍后重试。</p>}
-            {lookup && matches.loading && !hits.length && <p className="intro">正在查询画面文字…</p>}
-            {q.trim() &&
-              !hits.length &&
-              !pictures.loading &&
-              !pictures.error &&
-              (!visual || searchable) &&
-              !reading &&
-              !catalog.error &&
-              !(lookup && (matches.loading || matches.error)) && (
-                <div className="empty">
-                  <Search />
-                  <h2>{visual ? '已建立的索引中没有匹配画面' : '没有匹配结果'}</h2>
-                  <p>
-                    {visual && !broad
-                      ? '可以放宽匹配范围，或尝试其他描述。'
-                      : mac
-                        ? '试试文件名中更短的关键词。'
-                        : '试试更短的关键词，或切换搜索范围。'}
-                  </p>
-                </div>
-              )}
-            <div className="results">
-              {hits.map(({ item, scene, channel, at }) => (
-                <button
-                  key={item.id + '-' + scene?.at}
-                  className="result"
-                  onClick={() => open(item, scene?.at ?? at, hitOrder)}
-                >
-                  <div className="resultPic">
-                    {scene || item.poster ? <Poster url={scene?.image ?? item.poster!} /> : <Film />}
-                    {item.video && (
-                      <span className="duration">
-                        <Play fill="white" size={12} />
-                        {scene
-                          ? time(scene.at)
-                          : at != null
-                            ? time(at)
-                            : item.seconds
-                              ? time(item.seconds)
-                              : '视频'}
-                      </span>
-                    )}
-                  </div>
-                  <h3>{scene && demoFlags(item).ocr ? scene.text : item.title}</h3>
-                  <small>
-                    {channel} · {scene ? item.title : item.date}
-                  </small>
-                </button>
-              ))}
-            </div>
-            {catalog.more}
-            {lookup && matches.more}
-          </section>
+          <SearchView
+            disk={disk}
+            managed={managed}
+            reader={reader}
+            showDemo={showDemo}
+            hasVision={hasVision}
+            visual={visual}
+            searchable={searchable}
+            broad={broad}
+            setBroad={setBroad}
+            q={q}
+            setQ={setQ}
+            mode={mode}
+            setMode={setMode}
+            focusInput={() => input.current?.focus()}
+            reading={reading}
+            totalHits={totalHits}
+            photoIndex={photoIndex}
+            videoIndex={videoIndex}
+            videoInstalled={!!ai.clips.status?.installed}
+            aiOnline={!!ai.status?.online}
+            ocrEngine={ocr.status?.engine}
+            ocrPhotos={ocr.status?.photos}
+            ocrComplete={ocr.status?.counts?.complete ?? 0}
+            ocrProblem={ocr.problem}
+            mediaCount={mediaCount}
+            videoCount={videoCount}
+            personalCount={personal.length}
+            flags={flags}
+            picturesLoading={pictures.loading}
+            picturesError={!!pictures.error}
+            lookup={lookup}
+            matchesLoading={matches.loading}
+            matchesError={!!matches.error}
+            catalogError={!!catalog.error}
+            hits={hits}
+            hitOrder={hitOrder}
+            demoFlags={demoFlags}
+            open={open}
+            openVisionSetup={() => {
+              go('插件中心')
+              selectPanel(ai.status?.installed ? 'photo' : 'video')
+            }}
+            openTextPlugin={() => {
+              go('插件中心', managed && !ocr.status?.engine)
+              if (ocr.status?.engine) selectPanel('text')
+            }}
+            catalogMore={catalog.more}
+            matchesMore={matches.more}
+          />
         )}
         {managed && !reader && page === '账号管理' && (
           <Accounts

@@ -15,6 +15,29 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
       confidence REAL NOT NULL, preview BLOB NOT NULL, PRIMARY KEY(mediaId,atMs)
     );
     CREATE INDEX IF NOT EXISTS ocr_adjacent ON ocr_hits(mediaId,lastMs);
+    CREATE TABLE IF NOT EXISTS ocr_search(
+      mediaId TEXT NOT NULL,
+      atMs INTEGER NOT NULL,
+      normalized TEXT NOT NULL,
+      PRIMARY KEY(mediaId,atMs)
+    ) WITHOUT ROWID;
+    CREATE TRIGGER IF NOT EXISTS ocr_search_ins AFTER INSERT ON ocr_hits BEGIN
+      INSERT OR REPLACE INTO ocr_search VALUES(
+        NEW.mediaId, NEW.atMs,
+        replace(replace(replace(NEW.text,' ',''),char(10),''),char(9),'')
+      );
+    END;
+    CREATE TRIGGER IF NOT EXISTS ocr_search_upd AFTER UPDATE OF text ON ocr_hits BEGIN
+      INSERT OR REPLACE INTO ocr_search VALUES(
+        NEW.mediaId, NEW.atMs,
+        replace(replace(replace(NEW.text,' ',''),char(10),''),char(9),'')
+      );
+    END;
+    CREATE TRIGGER IF NOT EXISTS ocr_search_del AFTER DELETE ON ocr_hits BEGIN
+      DELETE FROM ocr_search WHERE mediaId=OLD.mediaId AND atMs=OLD.atMs;
+    END;
+    INSERT OR IGNORE INTO ocr_search
+      SELECT mediaId,atMs,replace(replace(replace(text,' ',''),char(10),''),char(9),'') FROM ocr_hits;
     CREATE TRIGGER IF NOT EXISTS drop_ocr_task AFTER DELETE ON ocr_jobs BEGIN
       DELETE FROM tasks WHERE plugin='onepic.ocr' AND id=OLD.id;
     END;`)
@@ -59,9 +82,10 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
   const merge = db.prepare('UPDATE ocr_hits SET lastMs=? WHERE mediaId=? AND lastMs=? AND text=?')
   const add = db.prepare('INSERT INTO ocr_hits VALUES (?,?,?,?,?,?)')
   const hitQuery = (scope) =>
-    db.prepare(`SELECT mediaId,atMs,lastMs,text,confidence FROM ocr_hits
-    WHERE ${scope ? 'mediaId IN (' + scope.ids + ') AND ' : ''}(? IS NULL OR mediaId=?) AND instr(replace(replace(replace(text,' ',''),char(10),''),char(9),''),?)>0
-    ORDER BY mediaId,atMs LIMIT ? OFFSET ?`)
+    db.prepare(`SELECT h.mediaId,h.atMs,h.lastMs,h.text,h.confidence FROM ocr_search s
+    JOIN ocr_hits h ON h.mediaId=s.mediaId AND h.atMs=s.atMs
+    WHERE ${scope ? 's.mediaId IN (' + scope.ids + ') AND ' : ''}(? IS NULL OR s.mediaId=?) AND instr(s.normalized,?)>0
+    ORDER BY s.mediaId,s.atMs LIMIT ? OFFSET ?`)
   const hits = hitQuery()
   const image = db.prepare('SELECT preview FROM ocr_hits WHERE mediaId=? AND atMs=?')
   let ready = false,
@@ -80,9 +104,13 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
         preview.length > 180000
       )
         throw Error('Invalid OCR result')
-      jpeg = Buffer.from(preview, 'base64')
-      if (jpeg[0] !== 255 || jpeg[1] !== 216 || jpeg.at(-2) !== 255 || jpeg.at(-1) !== 217)
-        throw Error('Invalid JPEG')
+      if (preview === '') {
+        jpeg = Buffer.alloc(0)
+      } else {
+        jpeg = Buffer.from(preview, 'base64')
+        if (jpeg[0] !== 255 || jpeg[1] !== 216 || jpeg.at(-2) !== 255 || jpeg.at(-1) !== 217)
+          throw Error('Invalid JPEG')
+      }
     }
     if (text && !merge.run(atMs, id, atMs - engine.stepMs, text).changes)
       add.run(id, atMs, atMs, text, confidence, jpeg)
@@ -196,7 +224,9 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
     },
     reconcile() {
       db.exec(`DELETE FROM ocr_jobs WHERE NOT EXISTS
-        (SELECT 1 FROM media m WHERE m.id=ocr_jobs.id AND m.parent IS NULL AND m.bytes=ocr_jobs.bytes AND m.modified=ocr_jobs.modified)`)
+        (SELECT 1 FROM media m WHERE m.id=ocr_jobs.id AND m.parent IS NULL AND m.bytes=ocr_jobs.bytes AND m.modified=ocr_jobs.modified);
+        UPDATE ocr_hits SET preview=X'' WHERE length(preview)>256
+        AND mediaId IN (SELECT id FROM media WHERE parent IS NULL AND type GLOB 'image/*');`)
       if (installed)
         db.prepare('DELETE FROM ocr_jobs WHERE engine NOT IN (?,?) OR stepMs<>?').run(
           engine.id,
