@@ -163,6 +163,7 @@ export function folderRules(db, mounts, types, options) {
       name: root.name,
       mode: root.mode,
       allowWrite: root.allowWrite,
+      shared: !!root.shared,
       preserved,
       preferWrite: root.preferWrite,
       basePath: options.desktop || options.containerPaths ? root.path : root.name,

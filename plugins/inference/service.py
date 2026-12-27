@@ -13,6 +13,8 @@ TEMP = Path(os.environ.get("ONEPIC_SCRATCH", "/tmp/onepic"))
 CLOCK = os.sysconf("SC_CLK_TCK")
 IDLE = 45
 LIMITS = {"video": 512 * 1024, "vision": 512 * 1024, "text": 1024, "ocr": 4 * 1024**2}
+TIMEOUTS = {"video": 30, "vision": 30, "text": 30, "ocr": 90}
+STARTUP_TIMEOUT = 45
 METERS = {k: dict(cpuMs=0, busyMs=0, peakRss=0, startedAt=None, calls=0, failures=0)
           for k in ("enhanced", "vision", "video")}
 
@@ -27,6 +29,7 @@ def worker(pipe, kind, tmp):
     os.nice(10)
     from model import load
     run = load(kind, ROOT)
+    pipe.send_bytes(b"ready")
     while True:
         data = pipe.recv_bytes()
         try:
@@ -45,6 +48,7 @@ class Session:
         self.pipe, other = ctx.Pipe()
         self.process = ctx.Process(target=worker, args=(other, kind, TEMP / self.scratch), daemon=True)
         self.process.start()
+        self.ready = False
         self.last_cpu = 0
         self.busy = None
         self.last = time.monotonic()
@@ -124,10 +128,19 @@ def infer(kind, data):
             meter = METERS[session.key]
             meter["calls"] += 1
         result = None
+        timed_out = False
         try:
+            if not session.ready:
+                if not session.pipe.poll(STARTUP_TIMEOUT) or session.pipe.recv_bytes(16) != b"ready":
+                    timed_out = True
+                    raise TimeoutError("Worker startup timeout")
+                session.ready = True
             session.pipe.send_bytes(data)
-            if session.pipe.poll(30):
+            if session.pipe.poll(TIMEOUTS.get(kind, 30)):
                 result = session.pipe.recv_bytes(128 * 1024)
+            else:
+                timed_out = True
+                raise TimeoutError("Inference timeout")
             if not result or result == b"null":
                 raise ValueError("No result")
             return result
@@ -139,7 +152,7 @@ def infer(kind, data):
                 session.sample()
                 if not result or result == b"null":
                     meter["failures"] += 1
-                if not result:
+                if not result or timed_out:
                     session.close()
                     session = None
 
@@ -157,7 +170,11 @@ class Handler(socketserver.StreamRequestHandler):
                 data = self.rfile.read(n)
                 if len(data) != n:
                     return
-                result = infer(kind, data)
+                try:
+                    result = infer(kind, data)
+                except TimeoutError:
+                    self.wfile.write(b'{"error":"timeout"}')
+                    return
             else:
                 return
             self.wfile.write(result)

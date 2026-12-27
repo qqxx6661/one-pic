@@ -2,6 +2,10 @@
 
 一个面向个人 NAS 的私有图库。目标是在没有 GPU 和外部服务时也能浏览照片、播放视频。需要时再安装插件，按画面或文字找到视频里的具体时刻，读到能跳回原片的全片总结。
 
+**0.24.1**　[查重与插件中心](https://qqxx6661.github.io/one-pic/?v=0.24.1#plugins) · [文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.24.1#folders) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
+
+修复 NAS 实测发现的插件任务失败：分离增强文字识别的模型冷启动与推理计时、放宽单核密集文字超时上限并准确归类超时；修复音频略长于视频的 MP4 在尾帧采样时误报解码失败。按完整分组计算实况查重状态并拆开静态/视频一致判定；在上传页补充历史库覆盖度与按目录补算入口，在相册「编辑设置」透出共享目录保护状态与直达入口；优化语义检索零拷贝向量读取与前端网格渲染。
+
 **0.24.0**　[查重与插件中心](https://qqxx6661.github.io/one-pic/?v=0.24.0#plugins) · [文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.24.0#folders) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
 
 上传去重现已联动历史扫描图库（按空间与权限隔离，跨相册保留归档意图，并分离文件摘要与视觉解码状态）。查重界面显式展示已检测、未加入、排队中与失败覆盖，区分画面完全一致与视觉相似，并标注实况照片整套一致或视频差异。改进相似候选的对称对比度判定与亮度分桶索引，新增「共享目录保护（仅标记）」以防与外部图库共用目录时误移动或移入回收站。

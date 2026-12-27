@@ -19,12 +19,18 @@ export function FolderPicker({
   demoActions,
   ...props
 }: Props & { children: ReactNode; onTreeSave: (metadataOnly?: boolean) => void; demoActions: DemoActions }) {
+  const [focusMount, setFocusMount] = useState<string>()
   return (
-    <FolderManager saved={onTreeSave} actions={demoActions} store={props.store}>
+    <FolderManager
+      saved={onTreeSave}
+      actions={demoActions}
+      store={props.store}
+      onManageSource={(id) => setFocusMount(id)}
+    >
       {!showcase && (
-        <details className="legacyFolders">
+        <details className="legacyFolders" open={!!focusMount || undefined}>
           <summary>扫描范围与系统授权</summary>
-          <FolderSettings {...props} />
+          <FolderSettings {...props} focusMount={focusMount} clearFocus={() => setFocusMount(undefined)} />
         </details>
       )}
       {children}
@@ -32,14 +38,23 @@ export function FolderPicker({
   )
 }
 
-function FolderSettings({ store, done }: Props) {
-  const [step, setStep] = useState<Step>()
+function FolderSettings({
+  store,
+  done,
+  focusMount,
+  clearFocus,
+}: Props & { focusMount?: string; clearFocus?: () => void }) {
+  const [step, setStep] = useState<Step | undefined>(() => (focusMount ? { id: focusMount } : undefined))
+  useEffect(() => {
+    if (focusMount) setStep({ id: focusMount })
+  }, [focusMount])
   const active = store.folders.filter((f) => f.mode)
   const count = active.reduce((n, f) => n + (f.selection?.length ?? 0), 0)
   const current = store.folders.find((f) => f.id === step?.id)
   const docker = showcase || store.folders.some((f) => f.containerPath)
   function open(next?: Step) {
     setStep(next)
+    if (!next) clearFocus?.()
     window.scrollTo(0, 0)
   }
   const edit = (f: FolderInfo) => open({ id: f.id })

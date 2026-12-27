@@ -82,7 +82,11 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
               await file.handle.close()
             }
             if (!lease.valid()) return
-            if (!frame) throw Error('No preview')
+            if (isVideo && done > 0 && frame?.eof) {
+              total = done
+              return
+            }
+            if (!frame || frame.eof) throw Error('No preview')
             if (isVideo && !done) {
               row.durationMs = Math.round(frame.seconds * 1000)
               if (!Number.isSafeInteger(row.durationMs) || row.durationMs < 1 || row.durationMs > 86400000)
@@ -176,9 +180,12 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
             }
             const bytes = row.embedding
             if (bytes.byteLength !== dimension * 4) continue
-            const values = new Float32Array(
-              bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
-            )
+            const values =
+              bytes.byteOffset % 4 === 0
+                ? new Float32Array(bytes.buffer, bytes.byteOffset, dimension)
+                : new Float32Array(
+                    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+                  )
             let score = 0
             for (let i = 0; i < dimension; i++) score += values[i] * embedding[i]
             // Calibrated for this quantized SigLIP model. Cosines are not probabilities.

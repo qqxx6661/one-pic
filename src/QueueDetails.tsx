@@ -124,7 +124,21 @@ export function FailureList({
   )
 }
 
-type LiveStatus = 'none' | 'complete_match' | 'motion_differs' | 'motion_partial' | 'motion_unknown'
+type LiveStatus =
+  | 'none'
+  | 'complete_match'
+  | 'motion_match'
+  | 'motion_differs'
+  | 'motion_partial'
+  | 'motion_unknown'
+type LiveSummary = {
+  total: number
+  liveCount: number
+  missingCount: number
+  unknownCount: number
+  distinctMotions: number
+  motionStatus: Exclude<LiveStatus, 'complete_match'>
+}
 type Group = {
   total: number
   page: number
@@ -132,14 +146,28 @@ type Group = {
   count: number
   items: Media[]
   liveStatus?: LiveStatus
+  liveSummary?: LiveSummary
   visualExact?: boolean
   matchKind?: 'visual_exact' | 'similar'
 }
-const liveNote: Partial<Record<LiveStatus, string>> = {
-  complete_match: '实况整套一致（静态原片与配套视频均相同）',
-  motion_differs: '静态原片一致，但配套实况视频不同',
-  motion_partial: '静态原片一致，部分条目缺少配套实况视频',
-  motion_unknown: '含实况照片，配套视频尚未比对',
+function liveMessage(exact: boolean, status?: LiveStatus, summary?: LiveSummary) {
+  if (!status || status === 'none') return ''
+  const liveCount = summary?.liveCount ?? 0
+  const missingCount = summary?.missingCount ?? 0
+  const unknownCount = summary?.unknownCount ?? 0
+  const distinctMotions = summary?.distinctMotions ?? 0
+  const prefix = exact ? '静态原片相同，' : '静态原片文件内容不同，'
+  if (status === 'complete_match')
+    return `全组实况整套一致（静态原片与全部 ${liveCount || ''} 段配套视频均已验证相同）`
+  if (status === 'motion_match')
+    return `${prefix}全组 ${liveCount || ''} 段配套实况视频相同（请核对静态原片）`
+  if (status === 'motion_differs')
+    return `${prefix}全组配套实况视频存在差异${distinctMotions > 1 ? `（至少 ${distinctMotions} 个不同版本）` : ''}`
+  if (status === 'motion_partial')
+    return `${prefix}全组有 ${liveCount} 张含实况视频、${missingCount} 张缺少配套视频${distinctMotions > 1 ? `（实况视频至少 ${distinctMotions} 个版本）` : ''}`
+  if (status === 'motion_unknown')
+    return `${prefix}全组含 ${liveCount} 张实况照片${unknownCount ? `，其中 ${unknownCount} 段配套视频尚未完成比对` : '，配套视频尚未完成比对'}`
+  return ''
 }
 export function Comparisons({
   target,
@@ -270,7 +298,7 @@ export function Comparisons({
           <div className="row">
             <strong>
               第 {result.page + 1} / {result.total} 组 · {result.count} 张
-              {!exact && result.visualExact ? ' · 画面完全一致（仅元数据或编码不同）' : ''}
+              {!exact && result.visualExact ? ' · 画面指纹一致（请核对原片）' : ''}
             </strong>
             {!target && (
               <div className="comparePager">
@@ -289,8 +317,8 @@ export function Comparisons({
               </div>
             )}
           </div>
-          {result.liveStatus && liveNote[result.liveStatus] && (
-            <p className="comparisonLiveNote">{liveNote[result.liveStatus]}</p>
+          {liveMessage(exact, result.liveStatus, result.liveSummary) && (
+            <p className="comparisonLiveNote">{liveMessage(exact, result.liveStatus, result.liveSummary)}</p>
           )}
           <div className="comparisonGrid">
             {result.items.map((m) => (

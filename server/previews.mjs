@@ -105,7 +105,7 @@ export function createPreviews(
       await file.handle.close()
     }
     if (signal.aborted) return { status: 204 }
-    if (!frame) {
+    if (!frame || frame.eof) {
       // Broken or exceptionally large inputs shouldn't loop on every scroll.
       if (failed.size >= 256) failed.delete(failed.keys().next().value)
       failed.set(key, Date.now() + 10 * 60_000)

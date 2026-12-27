@@ -137,6 +137,10 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
           db.prepare('UPDATE ocr_jobs SET durationMs=? WHERE id=?').run(duration, id)
           continue
         }
+        if (event.eof && done > 0) {
+          total = done
+          break
+        }
         if (done >= total || event.atMs !== done * row.stepMs) throw Error('Unexpected frame')
         const stat = await file.handle.stat()
         if (!lease.valid()) return

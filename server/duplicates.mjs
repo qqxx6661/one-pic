@@ -305,18 +305,51 @@ export function createDuplicates(db, open, registry, mounts, workload) {
       lease.rank,
     )
   })
-  function classifyLive(ids) {
-    if (ids.length < 2) return 'none'
+  function classifyLive(ids, exact) {
+    const empty = {
+      liveStatus: 'none',
+      liveSummary: {
+        total: ids.length,
+        liveCount: 0,
+        missingCount: 0,
+        unknownCount: 0,
+        distinctMotions: 0,
+        motionStatus: 'none',
+      },
+    }
+    if (ids.length < 2) return empty
     const motions = ids.map((id) => motionOf.get(id) ?? null)
-    const count = motions.filter(Boolean).length
-    if (!count) return 'none'
-    if (count < motions.length) return 'motion_partial'
-    const firstBytes = motions[0].bytes
-    if (motions.some((m) => m.bytes !== firstBytes)) return 'motion_differs'
-    const digests = motions.map((m) => storedDigest.get(m.id, m.version)?.digest ?? null)
-    if (digests.some((d) => !d)) return 'motion_unknown'
-    return digests.every((d) => d === digests[0]) ? 'complete_match' : 'motion_differs'
+    const present = motions.filter(Boolean)
+    const liveCount = present.length
+    if (!liveCount) return empty
+    const missingCount = ids.length - liveCount
+    const digests = present.map((m) => storedDigest.get(m.id, m.version)?.digest ?? null)
+    const unknownCount = digests.filter((d) => !d).length
+    const distinctSizes = new Set(present.map((m) => m.bytes)).size
+    const distinctKnown = new Set(digests.filter(Boolean)).size
+    const distinctMotions = Math.max(distinctKnown, distinctSizes)
+    let motionStatus
+    if (missingCount > 0) motionStatus = 'motion_partial'
+    else if (distinctSizes > 1 || distinctKnown > 1) motionStatus = 'motion_differs'
+    else if (unknownCount > 0) motionStatus = 'motion_unknown'
+    else motionStatus = 'motion_match'
+    // Only report complete_match when static files AND all companion videos in
+    // the entire group are verified identical.
+    const liveStatus = motionStatus === 'motion_match' ? (exact ? 'complete_match' : 'motion_match') : motionStatus
+    return {
+      liveStatus,
+      liveSummary: {
+        total: ids.length,
+        liveCount,
+        missingCount,
+        unknownCount,
+        distinctMotions,
+        motionStatus,
+      },
+    }
   }
+  const allEqualRgb = (rows) =>
+    rows.length > 1 && rows.every((r) => r.rgb && Buffer.from(r.rgb).equals(Buffer.from(rows[0].rgb)))
   // Exact groups contain every copy. Similar groups show just one file per
   // distinct content hash. No hashes or absolute paths leave the server.
   function groups({ kind, page = 0, offset = 0, anchor }, describe) {
@@ -327,12 +360,13 @@ export function createDuplicates(db, open, registry, mounts, workload) {
     )
       throw Object.assign(Error(), { status: 400 })
     const exact = kind === 'exact'
+    const emptyLive = classifyLive([], exact)
     // A detail link follows the selected photo, never a mutable group number.
     // Check its revision and put that exact file first even if it has other copies.
     if (anchor !== undefined) {
       if (typeof anchor?.id !== 'string' || typeof anchor.version !== 'string')
         throw Object.assign(Error(), { status: 400 })
-      const empty = { total: 0, page: 0, offset: 0, count: 0, items: [], liveStatus: 'none' }
+      const empty = { total: 0, page: 0, offset: 0, count: 0, items: [], ...emptyLive }
       const row = db
         .prepare(
           `SELECT digest,cluster,rgb FROM duplicate_jobs j JOIN fingerprints USING(digest)
@@ -342,32 +376,32 @@ export function createDuplicates(db, open, registry, mounts, workload) {
         .get(anchor.id, anchor.version, model)
       if (!row) return empty
       const key = exact ? row.digest : row.cluster
-      const count = db
-        .prepare(
-          exact
-            ? 'SELECT count(*) AS n FROM duplicate_jobs WHERE digest=?'
-            : 'SELECT count(*) AS n FROM fingerprints WHERE cluster=?',
-        )
-        .get(key).n
+      const rest = exact
+        ? `SELECT j.id FROM duplicate_jobs j JOIN media m ON m.id=j.id AND m.version=j.version
+           WHERE j.digest=? AND j.id<>? AND m.parent IS NULL ORDER BY j.rowid`
+        : `SELECT (SELECT j.id FROM duplicate_jobs j JOIN media m ON m.id=j.id AND m.version=j.version
+           WHERE j.digest=f.digest AND m.parent IS NULL ORDER BY j.rowid LIMIT 1) AS id, f.rgb
+           FROM fingerprints f WHERE f.cluster=? AND f.digest<>? ORDER BY f.rowid`
+      const fullRows = [
+        { id: anchor.id, rgb: row.rgb },
+        ...db.prepare(rest).all(key, exact ? anchor.id : row.digest).filter((r) => r.id),
+      ]
+      const count = fullRows.length
       if (count < 2) return empty
       if (offset >= count) offset = 0
-      const rest = exact
-        ? 'SELECT id FROM duplicate_jobs WHERE digest=? AND id<>? ORDER BY rowid'
-        : 'SELECT (SELECT id FROM duplicate_jobs j WHERE j.digest=f.digest ORDER BY rowid LIMIT 1) AS id, f.rgb FROM fingerprints f WHERE cluster=? AND digest<>? ORDER BY rowid'
-      const rows = db
-        .prepare(rest + ' LIMIT ? OFFSET ?')
-        .all(key, exact ? anchor.id : row.digest, offset ? 8 : 7, Math.max(0, offset - 1))
-      if (!offset) rows.unshift({ id: anchor.id, rgb: row.rgb })
-      const items = rows.map((r) => describe(r.id)).filter(Boolean)
-      const visualExact =
-        !exact && rows.length > 1 && rows.every((r) => r.rgb && Buffer.from(r.rgb).equals(Buffer.from(rows[0].rgb)))
+      const pageRows = fullRows.slice(offset, offset + 8)
+      const items = pageRows.map((r) => describe(r.id)).filter(Boolean)
+      const visualExact = !exact && allEqualRgb(fullRows)
       return {
         total: 1,
         page: 0,
         offset,
         count,
         items,
-        liveStatus: classifyLive(items.map((i) => i.id)),
+        ...classifyLive(
+          fullRows.map((r) => r.id),
+          exact,
+        ),
         ...(exact ? {} : { visualExact, matchKind: visualExact ? 'visual_exact' : 'similar' }),
       }
     }
@@ -375,28 +409,35 @@ export function createDuplicates(db, open, registry, mounts, workload) {
       ? 'SELECT digest AS k,count(*) AS n FROM duplicate_jobs WHERE digest IS NOT NULL GROUP BY digest HAVING count(*)>1'
       : 'SELECT cluster AS k,count(*) AS n FROM fingerprints GROUP BY cluster HAVING count(*)>1'
     const total = db.prepare('SELECT count(*) AS n FROM (' + set + ')').get().n
-    if (!total) return { total, page: 0, offset: 0, count: 0, items: [], liveStatus: 'none' }
+    if (!total) return { total, page: 0, offset: 0, count: 0, items: [], ...emptyLive }
     page = Math.min(page, total - 1)
-    const { k, n } = db.prepare(set + ' ORDER BY k LIMIT 1 OFFSET ?').get(page)
-    offset = offset < n ? offset : 0
-    const rows = db
+    const { k } = db.prepare(set + ' ORDER BY k LIMIT 1 OFFSET ?').get(page)
+    const fullRows = db
       .prepare(
         exact
-          ? 'SELECT id FROM duplicate_jobs WHERE digest=? ORDER BY rowid LIMIT 8 OFFSET ?'
-          : `SELECT (SELECT id FROM duplicate_jobs j WHERE j.digest=f.digest ORDER BY rowid LIMIT 1) AS id, f.rgb
-      FROM fingerprints f WHERE cluster=? ORDER BY rowid LIMIT 8 OFFSET ?`,
+          ? `SELECT j.id FROM duplicate_jobs j JOIN media m ON m.id=j.id AND m.version=j.version
+             WHERE j.digest=? AND m.parent IS NULL ORDER BY j.rowid`
+          : `SELECT (SELECT j.id FROM duplicate_jobs j JOIN media m ON m.id=j.id AND m.version=j.version
+             WHERE j.digest=f.digest AND m.parent IS NULL ORDER BY j.rowid LIMIT 1) AS id, f.rgb
+             FROM fingerprints f WHERE f.cluster=? ORDER BY f.rowid`,
       )
-      .all(k, offset)
-    const items = rows.map((r) => describe(r.id)).filter(Boolean)
-    const visualExact =
-      !exact && rows.length > 1 && rows.every((r) => r.rgb && Buffer.from(r.rgb).equals(Buffer.from(rows[0].rgb)))
+      .all(k)
+      .filter((r) => r.id)
+    const n = fullRows.length
+    offset = offset < n ? offset : 0
+    const pageRows = fullRows.slice(offset, offset + 8)
+    const items = pageRows.map((r) => describe(r.id)).filter(Boolean)
+    const visualExact = !exact && allEqualRgb(fullRows)
     return {
       total,
       page,
       offset,
       count: n,
       items,
-      liveStatus: classifyLive(items.map((i) => i.id)),
+      ...classifyLive(
+        fullRows.map((r) => r.id),
+        exact,
+      ),
       ...(exact ? {} : { visualExact, matchKind: visualExact ? 'visual_exact' : 'similar' }),
     }
   }

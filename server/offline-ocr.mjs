@@ -112,19 +112,24 @@ export const offlineOCR = {
           if (atMs >= durationMs) return
         }
         if (atMs) frame = await sample(file, signal, atMs, kind)
-        if (!frame) throw Error('Missing frame')
+        if (atMs && frame?.eof) return { eof: true }
+        if (!frame || frame.eof) throw Error('Missing frame')
         const result = inference
           ? await inference.run('ocr', frame.jpeg, signal)
           : await (this.recognize ?? recognize)(frame.jpeg, signal)
         let preview
         if (result.text) {
           const thumb = frame.jpeg.length > 60000 ? await sample(file, signal, atMs, 'sample') : frame
-          if (!thumb) throw Error('Missing OCR preview')
+          if (!thumb || thumb.eof) throw Error('Missing OCR preview')
           preview = thumb.jpeg.toString('base64')
         }
         return { atMs, ...result, preview }
       })
       if (atMs === done * this.stepMs) yield { durationMs }
+      if (event?.eof) {
+        yield { eof: true }
+        break
+      }
       if (event) yield event
     }
   },

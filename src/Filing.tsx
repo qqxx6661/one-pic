@@ -650,7 +650,18 @@ async function transferKey(f: File) {
   )
   return String(f.lastModified) + '-' + btoa(bytes.map((b) => String.fromCharCode(...b)).join(''))
 }
-function Intake({ s }: { s: Store }) {
+export type DuplicateBackfill = {
+  eligible: number
+  complete: number
+  unindexed: number
+  scopes: { key: string; label: string; scope: 'all' | { mount: string; relative: string; token: string } }[]
+  start: (scope: 'all' | { mount: string; relative: string; token: string }) => Promise<number>
+  open: () => void
+}
+function Intake({ s, duplicateBackfill }: { s: Store; duplicateBackfill?: DuplicateBackfill }) {
+  const [backfillScope, setBackfillScope] = useState('all')
+  const [backfilling, setBackfilling] = useState(false)
+  const [backfillMsg, setBackfillMsg] = useState('')
   const [target, choose] = useState(''),
     [dest, select] = useState(''),
     [range, pick] = useState('')
@@ -812,6 +823,52 @@ function Intake({ s }: { s: Store }) {
               </button>
             )}
           </div>
+          {duplicateBackfill && duplicateBackfill.unindexed > 0 && (
+            <div className="fileRow" role="status">
+              <small>
+                历史库查重覆盖：已检测 {duplicateBackfill.complete.toLocaleString()} /{' '}
+                {duplicateBackfill.eligible.toLocaleString()} 张照片，另有{' '}
+                {duplicateBackfill.unindexed.toLocaleString()} 张未建立摘要（上传暂无法识别未覆盖的历史照片）。
+              </small>
+              <select
+                aria-label="选择补算目录"
+                disabled={backfilling}
+                value={backfillScope}
+                onChange={(e) => setBackfillScope(e.target.value)}
+              >
+                {duplicateBackfill.scopes.map((opt) => (
+                  <option key={opt.key} value={opt.key}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="soft"
+                disabled={backfilling}
+                onClick={async () => {
+                  const chosen =
+                    duplicateBackfill.scopes.find((o) => o.key === backfillScope)?.scope ?? 'all'
+                  setBackfilling(true)
+                  setBackfillMsg('')
+                  try {
+                    const added = await duplicateBackfill.start(chosen)
+                    setBackfillMsg(added ? `已加入 ${added} 项查重任务` : '所选范围暂无待补算照片')
+                  } catch {
+                    setBackfillMsg('未能加入补算任务，请稍后重试')
+                  } finally {
+                    setBackfilling(false)
+                  }
+                }}
+              >
+                {backfilling ? '正在加入…' : '补算查重摘要'}
+              </button>
+              <button type="button" className="textBtn" onClick={duplicateBackfill.open}>
+                前往查重插件
+              </button>
+              {backfillMsg && <small>{backfillMsg}</small>}
+            </div>
+          )}
         </>
       ) : (
         <p>请先在「文件夹管理」中新建可写图库，或联系管理员分配。</p>
@@ -837,12 +894,14 @@ export function InboxView({
   liked,
   like,
   create,
+  duplicateBackfill,
 }: {
   s: Store
   paused: boolean
   liked: (m: Media) => boolean
   like: (m: Media) => void
   create: () => void
+  duplicateBackfill?: DuplicateBackfill
 }) {
   // Pause before the next source so a shortcut cannot affect another folder.
   const [item, next] = s.completed ? [] : s.items
@@ -1154,7 +1213,7 @@ export function InboxView({
             </div>
           </section>
         )}
-        {!s.completed && <Intake s={s} />}
+        {!s.completed && <Intake s={s} duplicateBackfill={duplicateBackfill} />}
       </section>
     </section>
   )

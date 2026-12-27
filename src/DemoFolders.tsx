@@ -62,6 +62,7 @@ type Props = {
   children: ReactNode
   saved: (metadataOnly?: boolean) => void
   actions: DemoActions
+  onManageSource?: (id: string) => void
 }
 type Edit = { root: FolderInfo; path: string; role: Role; remove?: boolean; associate?: boolean }
 type Draft = {
@@ -347,7 +348,7 @@ function FolderRow({
   )
 }
 
-export function FolderManager({ children, saved, actions, store }: Props) {
+export function FolderManager({ children, saved, actions, store, onManageSource }: Props) {
   const demo = simulation!
   const [query, search] = useState('')
   const [data, update] = useState<Inventory>()
@@ -444,6 +445,14 @@ export function FolderManager({ children, saved, actions, store }: Props) {
         roots={roots}
         store={store}
         target={editing}
+        manageSource={
+          onManageSource
+            ? (id) => {
+                onManageSource(id)
+                open('settings')
+              }
+            : undefined
+        }
         close={(message) => {
           open('list')
           if (message) {
@@ -662,10 +671,12 @@ function Wizard({
   close,
   roots,
   store,
+  manageSource,
 }: {
   roots: FolderInfo[]
   store: Props['store']
   target?: Edit
+  manageSource?: (id: string) => void
   close: (message?: string) => void
 }) {
   const demo = simulation!
@@ -993,10 +1004,24 @@ function Wizard({
       </div>
       {albums.length > 0 && (
         <p className="mountHint">
-          {access === 'rw'
-            ? '允许在这些相册中移动和删除原件。'
-            : '只读相册可浏览和收藏，无法移动或删除原件。'}
+          {Boolean(root.shared || store.folders.find((f) => f.id === root.id)?.shared)
+            ? `来源「${root.name}」已开启共享目录保护（仅标记）：当前禁止移动原件和移入回收站，仅保留浏览、收藏与查重标记。`
+            : access === 'rw'
+              ? '允许在这些相册中移动和删除原件。'
+              : '只读相册可浏览和收藏，无法移动或删除原件。'}
         </p>
+      )}
+      {!showcase && manageSource && (root.allowWrite || root.shared || store.folders.find((f) => f.id === root.id)?.shared) && (
+        <div className="mountHint">
+          {Boolean(root.shared || store.folders.find((f) => f.id === root.id)?.shared)
+            ? '共享目录保护已开启。'
+            : `来源「${root.name}」未开启共享目录保护；如与 Immich 等外部图库共用此目录，建议开启。`}{' '}
+          <button className="textBtn" type="button" onClick={() => manageSource(root.id)}>
+            {Boolean(root.shared || store.folders.find((f) => f.id === root.id)?.shared)
+              ? '调整来源共享保护'
+              : '前往开启共享保护'}
+          </button>
+        </div>
       )}
       {changed && (
         <p className="mountWarning">

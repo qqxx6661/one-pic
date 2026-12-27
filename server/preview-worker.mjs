@@ -234,6 +234,7 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
     if (motion)
       return output.toString('ascii', 4, 8) === 'ftyp' && output.includes('mdat') ? { mp4: output } : null
     if (fingerprint && !heif) return output.length === 216 ? { pixels: output } : null
+    if (video && atMs > 0 && output.length === 0) return { eof: true }
     const jpeg = output
     if (jpeg[0] !== 255 || jpeg[1] !== 216 || jpeg.at(-2) !== 255 || jpeg.at(-1) !== 217) return null
     const match = video && info.match(/^  Duration: (\d{2,5}):(\d\d):(\d\d\.\d+)/m)

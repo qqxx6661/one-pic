@@ -1,5 +1,7 @@
 import { Inbox } from 'lucide-react'
-import { useFiling, InboxView, AlbumMode, AlbumPanel, FilingLocations } from './Filing'
+import { useFiling, InboxView, AlbumMode, AlbumPanel, FilingLocations, type DuplicateBackfill } from './Filing'
+import { Tile } from './components/Tile'
+import { Modal } from './components/Modal'
 import { desktop } from './library'
 import { version as appVersion } from '../package.json'
 import { useInference, usePictureSearch } from './Inference'
@@ -130,117 +132,6 @@ function Brand() {
     <span className="brand">
       One Pic<span>.</span>
     </span>
-  )
-}
-function Tile({
-  item,
-  lead,
-  liked,
-  saving,
-  open,
-  like,
-}: {
-  item: Media
-  lead: boolean
-  liked: boolean
-  saving: boolean
-  open: () => void
-  like: () => void
-}) {
-  const preview = useRef<HTMLVideoElement>(null)
-  useEffect(() => {
-    const video = preview.current
-    if (!video) return
-    const load = () => {
-      video.src = item.url + '#t=0.1'
-    }
-    if (!('IntersectionObserver' in window)) return load()
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          load()
-          observer.disconnect()
-        }
-      },
-      { rootMargin: '160px' },
-    )
-    observer.observe(video)
-    return () => observer.disconnect()
-  }, [item.url, item.version])
-  const [duration, setDuration] = useState(item.seconds)
-  const [broken, setBroken] = useState(false)
-  return (
-    <div className="tile">
-      <button className="openTile" aria-label={item.title} onClick={open}>
-        {broken ? (
-          <span className="broken">{item.title}</span>
-        ) : item.poster ? (
-          <Poster
-            alt={item.title}
-            url={
-              showcase && lead && !item.video
-                ? item.id === 's0'
-                  ? './thumbs/cover.webp'
-                  : item.url
-                : item.poster
-            }
-            onError={() => setBroken(true)}
-            onDuration={setDuration}
-          />
-        ) : (
-          <video
-            preload="metadata"
-            ref={preview}
-            muted
-            playsInline
-            onError={() => setBroken(true)}
-            onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
-          />
-        )}
-        {item.live && (
-          <span className="duration">
-            <CircleDot size={13} />
-            实况
-          </span>
-        )}
-        {item.video && (
-          <span className="duration">
-            <Play size={11} fill="currentColor" strokeWidth={0} />
-            {duration && Number.isFinite(duration) ? time(duration) : '视频'}
-          </span>
-        )}
-      </button>
-      <button
-        title={liked ? '取消收藏' : '收藏'}
-        disabled={saving}
-        aria-pressed={liked}
-        className={'like ' + (liked ? 'liked' : '')}
-        onClick={like}
-      >
-        <Heart size={18} fill={liked ? 'white' : 'none'} />
-      </button>
-    </div>
-  )
-}
-function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
-  return (
-    <div className="mask" onClick={close}>
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        className="modal"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="row">
-          <h2>{title}</h2>
-          <button className="icon" aria-label="关闭" onClick={close}>
-            <X size={20} />
-          </button>
-        </div>
-        {children}
-      </section>
-    </div>
   )
 }
 const links: Record<Page, string> = {
@@ -1157,6 +1048,38 @@ function App({
             liked={liked}
             like={like}
             create={() => setSheet('album')}
+            duplicateBackfill={
+              !reader && ai.duplicates.status?.installed && ai.duplicates.status.coverage
+                ? {
+                    eligible: ai.duplicates.status.coverage.eligible,
+                    complete: ai.duplicates.status.coverage.complete,
+                    unindexed: ai.duplicates.status.coverage.unindexed,
+                    scopes: [
+                      { key: 'all', label: '全部未检测照片', scope: 'all' },
+                      ...store.folders.flatMap((f) =>
+                        f.mode
+                          ? (f.selection ?? [])
+                              .filter((c) => !c.unavailable && c.token)
+                              .map((c) => ({
+                                key: f.id + '/' + c.relative,
+                                label: [f.name, c.relative].filter(Boolean).join(' / '),
+                                scope: { mount: f.id, relative: c.relative, token: c.token! },
+                              }))
+                          : [],
+                      ),
+                    ],
+                    start: async (scope) => {
+                      const res = await ai.duplicates.batch({ action: 'start', scope })
+                      return res.added
+                    },
+                    open: () => {
+                      setPluginTab('已安装')
+                      setTaskPanel('duplicates')
+                      go('插件中心')
+                    },
+                  }
+                : undefined
+            }
           />
         )}
         {gallery && months && months.length > 1 && (

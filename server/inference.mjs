@@ -9,8 +9,8 @@ export function localInference(socket = '/run/onepic-ai/worker.sock') {
       const chunks = []
       let bytes = 0
       const timer = setTimeout(
-        () => client.destroy(Error('Inference timeout')),
-        kind === 'status' ? 1200 : 40000,
+        () => client.destroy(Object.assign(Error('Inference timeout'), { code: 'ETIMEDOUT' })),
+        kind === 'status' ? 1200 : kind === 'ocr' ? 110000 : 40000,
       )
       client.once('connect', () => {
         client.write(kind + ' ' + data.length + '\n')
@@ -24,7 +24,12 @@ export function localInference(socket = '/run/onepic-ai/worker.sock') {
       client.once('close', () => {
         clearTimeout(timer)
         try {
-          resolve(JSON.parse(Buffer.concat(chunks).toString()))
+          const parsed = JSON.parse(Buffer.concat(chunks).toString())
+          if (parsed && typeof parsed === 'object' && parsed.error === 'timeout') {
+            reject(Object.assign(Error('Inference timeout'), { code: 'ETIMEDOUT' }))
+            return
+          }
+          resolve(parsed)
         } catch {
           reject(Error('Inference unavailable'))
         }
