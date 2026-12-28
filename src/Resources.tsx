@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import type { Ocr } from './Ocr'
 import { Disclosure } from './Disclosure'
+import { PreviewSettings } from './Previews'
 
 type Size = { used: number; total: number }
 type Meter = { cpu: number | null; memory: Size | null; cores?: number }
@@ -455,7 +456,20 @@ export function Resources({ ocr, folders }: { ocr: Ocr; folders: () => void }) {
       <Meters data={data} />
       <Trends data={data} points={data.history ?? []} />
       <Storage data={data} folders={folders} />
-      <h2>插件资源占用</h2>
+      {previews && (
+        <Disclosure
+          title="缩略图缓存（核心内置）"
+          icon={Images}
+          color="blue"
+          status={previews.paused ? '已暂停' : '核心内置'}
+          tone={previews.paused ? 'warn' : 'quiet'}
+          summary={previews.count + ' 张缓存 · ' + bytes(previews.bytes)}
+        >
+          <p>缩略图是浏览图库的基础设施，内置于主服务，不可卸载，可在下方暂停或清空缓存。</p>
+          <PreviewSettings refresh={ocr.refresh} />
+        </Disclosure>
+      )}
+      <h2>插件与核心资源占用</h2>
       <p>CPU 100% 表示一个逻辑核。展开可查看运行时间、峰值内存、临时文件和推理调用。横线表示暂无采样。</p>
       <div className="pluginMeters">
         {data.vision && (
@@ -466,7 +480,7 @@ export function Resources({ ocr, folders }: { ocr: Ocr; folders: () => void }) {
         )}
         {previews && (
           <Work
-            name="缩略图"
+            name="缩略图（核心内置）"
             icon={Images}
             source={desktop ? '本机 · 照片缩略图与视频封面' : '主容器 · 照片缩略图与视频封面'}
             installed={previews.installed}
@@ -476,7 +490,7 @@ export function Resources({ ocr, folders }: { ocr: Ocr; folders: () => void }) {
             storage={previews.bytes}
             note={
               !previews.installed
-                ? '缩略图已卸载'
+                ? '缩略图未启用'
                 : previews.paused
                   ? '缩略图已暂停'
                   : previews.count + ' 张缓存'

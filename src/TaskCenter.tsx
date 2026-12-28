@@ -225,7 +225,7 @@ export function TaskCenter({
         )}
         <Priorities plugin={plugin} ocr={ocr} ai={ai} store={store} />
         {!!unqueued && (!index || index.status?.configured) && (
-          <p>待处理中有 {unqueued.toLocaleString()} 项尚未入队，可按文件夹加入或一次补齐。</p>
+          <p>待处理中有 {unqueued.toLocaleString()} 项尚未入队，点击「补齐未处理」即可为整个图库入队。</p>
         )}
         {index && !index.status?.configured ? (
           <p>请在部署时启用本地推理容器，原有索引和队列已保留。</p>

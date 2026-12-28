@@ -2,6 +2,10 @@
 
 一个面向个人 NAS 的私有图库。目标是在没有 GPU 和外部服务时也能浏览照片、播放视频。需要时再安装插件，按画面或文字找到视频里的具体时刻，读到能跳回原片的全片总结。
 
+**0.26.0**　[插件中心](https://qqxx6661.github.io/one-pic/?v=0.26.0#plugins) · [资源监控](https://qqxx6661.github.io/one-pic/?v=0.26.0#resources) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
+
+精简插件交互并将缩略图升级为内置核心能力：各插件展开后默认面向「整个图库」，主操作栏仅保留「补齐未处理」「暂停/恢复队列」「重新索引全部」及失败重试，按文件夹范围、媒体类型、清理索引和单条文件列表统一折叠至「高级选项」；将「缩略图」移出插件中心避免误卸载影响浏览体验，缓存设置（空闲自动生成、暂停/恢复、清空缓存）移至「资源监控 → 缩略图缓存（核心内置）」。
+
 **0.25.0**　[查重与插件中心](https://qqxx6661.github.io/one-pic/?v=0.25.0#plugins) · [文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.25.0#folders) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
 
 架构与存储深度重构：静态照片文字识别不再在主库重复存 JPEG 缩略图，并新增独立的无 BLOB 预归一化搜索索引表 `ocr_search`（升级时自动回收旧库冗余照片 OCR 缩略图，大幅压缩 `library.sqlite` 体积与检索 I/O）。服务端将 `server/main.mjs` 拆分为鉴权、媒体/文件、插件与 HTTP 基础设施四个独立路由模块；前端从 `src/main.tsx` 拆出 `GalleryGrid`、`AlbumsView`、`SearchView`、`Tile` 与 `Modal` 模块，降低大网格重渲染开销。

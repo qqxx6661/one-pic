@@ -1,9 +1,8 @@
 import { desktop } from './library'
 import { operation } from './operations'
 import { Disclosure } from './Disclosure'
-import { PreviewSettings } from './Previews'
 import { TaskCenter, type QueueOptions, type TaskPanel } from './TaskCenter'
-import { useState, useEffect, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { EnhancedText, VisionPlugin, type Inference } from './Inference'
 import { ScanFace, ScanText, Images, Sparkles, Film, ShieldCheck, Plug } from 'lucide-react'
 import { initialFeatures, showcase, type Feature, type Features, type Media } from './library'
@@ -36,7 +35,7 @@ const capabilities = [
     key: 'summary',
     title: '视频总结',
     icon: Sparkles,
-    description: '计划用关键帧和识别文字生成全片概述与章节。优先支持自有 GPU 加速，具体配置待实测。',
+    description: '结合关键帧和文字生成全片概述与章节。纯大模型方案需较高显存或独立 GPU，低功耗无显卡 NAS 仅适合轻量时间轴汇总。',
     color: 'orange',
   },
 ] as const
@@ -156,7 +155,6 @@ function TextPlugin({
   )
 }
 
-type Utilities = { thumbnails?: boolean }
 export type PluginTab = '已安装' | '未安装' | '规划中'
 type PluginProps = {
   tab: PluginTab
@@ -177,58 +175,8 @@ function OfflinePlugins({ ai, queues, tab, choose, show, toggle, children }: Off
   function textPlugin() {
     return <TextPlugin ai={ai} ocr={ocr} show={show} toggle={toggle} changed={changed('text')} />
   }
-  const [state, update] = useState<Utilities>()
   const [busy, setBusy] = useState(false)
   const [problem, fail] = useState('')
-  const [clear, setClear] = useState(false)
-  useEffect(() => {
-    const ctl = new AbortController()
-    operation('utilities', { signal: ctl.signal })
-      .then(async (r) => {
-        if (r.status === 401) return ocr.lock()
-        if (!r.ok) throw Error()
-        const values = await r.json()
-        if (!ctl.signal.aborted) update(values)
-      })
-      .catch(() => {
-        if (!ctl.signal.aborted) fail('无法加载插件状态。')
-      })
-    return () => ctl.abort()
-  }, [ocr.lock])
-  async function toggleThumbnails() {
-    if (busy || !state) return
-    const plugin = 'thumbnails'
-    const removing = state.thumbnails
-    const discard = !!removing && clear
-    if (
-      removing &&
-      !window.confirm(
-        '卸载缩略图？浏览时会直接读取原片。' +
-          (discard ? '同时清空缩略图缓存，原件保留。' : '缓存保留，重新安装后可复用。'),
-      )
-    )
-      return
-    setBusy(true)
-    fail('')
-    const action = removing ? 'uninstall' : 'install'
-    try {
-      const r = await operation('utilities', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, plugin, confirm: action, discard, confirmDiscard: discard }),
-      })
-      if (r.status === 401) return ocr.lock()
-      if (!r.ok) throw Error()
-      update(await r.json())
-      setClear(false)
-      ocr.refresh()
-      window.dispatchEvent(new CustomEvent('preview-change', { detail: removing ? 'pause' : 'resume' }))
-    } catch {
-      fail('未能更新插件，请刷新重试。')
-    } finally {
-      setBusy(false)
-    }
-  }
   const installed = tab === '已安装'
   const ocrOn = !!ocr.status?.engine
   const visionOn = ai.status?.installed
@@ -236,49 +184,8 @@ function OfflinePlugins({ ai, queues, tab, choose, show, toggle, children }: Off
   const sceneOn = ai.scenes.status?.installed
   const duplicateOn = ai.duplicates.status?.installed
   const gpu = ai.status?.hardware
-  const total = [gpu?.enabled, state?.thumbnails, ocrOn, visionOn, videoOn, sceneOn, duplicateOn].filter(
-    (v) => v !== undefined,
-  )
+  const total = [gpu?.enabled, ocrOn, visionOn, videoOn, sceneOn, duplicateOn].filter((v) => v !== undefined)
   const count = total.filter(Boolean).length
-  function thumbnails() {
-    const mode = ocr.status?.sync?.previews
-    const status = !installed ? '可安装' : mode === 'paused' ? '已暂停' : '已启用'
-    const method = mode === 'idle' ? ' · 空闲时生成' : mode === 'demand' ? ' · 按需生成' : ''
-    return (
-      <Disclosure
-        title="缩略图"
-        icon={Images}
-        color="blue"
-        summary={'照片小图与视频封面' + (installed ? method : '')}
-        status={status}
-        tone={!installed ? 'quiet' : mode === 'paused' ? 'warn' : 'good'}
-      >
-        <div className="offlinePlugin">
-          <p>
-            {desktop ? '本机' : '主容器'}使用 CPU
-            生成预览。缓存独立保存在应用数据目录，不写入原片文件夹。卸载后直接读取原片，首次浏览可能变慢，HEIC
-            详情转换仍可使用。
-          </p>
-          {installed && <PreviewSettings refresh={ocr.refresh} />}
-          <div className="pluginActions">
-            {installed && (
-              <label className="batchAuto uninstallOption">
-                <input type="checkbox" checked={clear} onChange={(e) => setClear(e.target.checked)} />
-                卸载时清空小图缓存
-              </label>
-            )}
-            <button
-              className={installed ? 'soft' : 'primary'}
-              disabled={busy}
-              onClick={() => void toggleThumbnails()}
-            >
-              {installed ? '卸载缩略图' : '安装缩略图'}
-            </button>
-          </div>
-        </div>
-      </Disclosure>
-    )
-  }
   const planned = [
     ...capabilities.filter((c) => c.key === 'summary'),
     {
@@ -286,7 +193,7 @@ function OfflinePlugins({ ai, queues, tab, choose, show, toggle, children }: Off
       title: '人物分组',
       icon: ScanFace,
       color: 'green',
-      description: '在本地识别相似人脸，建议分组，由你确认和命名。照片和人脸特征均不外发。',
+      description: '在本地 CPU 识别相似人脸并自动分组，由你确认和命名，无需 GPU。照片和人脸特征均不外发。',
     },
   ]
   return (
@@ -302,7 +209,6 @@ function OfflinePlugins({ ai, queues, tab, choose, show, toggle, children }: Off
             aria-pressed={tab === name}
             onClick={() => {
               choose(name)
-              setClear(false)
             }}
           >
             {name}
@@ -406,14 +312,8 @@ function OfflinePlugins({ ai, queues, tab, choose, show, toggle, children }: Off
               )}
             </>
           )}
-          {state?.thumbnails === installed && (
-            <>
-              <h2>图库浏览</h2>
-              {thumbnails()}
-            </>
-          )}
           {!ai.status && <p className="intro">正在检查本地推理服务…</p>}
-          {state && ai.status && total.every((v) => v !== installed) && (
+          {ai.status && total.every((v) => v !== installed) && (
             <p className="pluginEmpty">
               {installed ? '尚未安装插件，可以切换到「未安装」选择需要的功能。' : '当前可用的插件都已安装。'}
             </p>

@@ -175,11 +175,11 @@ def release_assets(version, sha, check):
                     for name in sorted(expected - {"SHA256SUMS.txt"})}
             (root / "SHA256SUMS.txt").write_text("".join(h + "  " + n + "\n" for n, h in sums.items()))
             notes = root / "notes.md"
-            notes.write_text(f"""[在线演示]({SITE}?v={version}#plugins) · [升级与权限](https://github.com/{REPO}/blob/{tag}/docs/nas.md) · [整理指南](https://github.com/{REPO}/blob/{tag}/docs/filing.md)
+            notes.write_text(f"""[在线演示]({SITE}?v={version}#plugins) · [资源监控]({SITE}?v={version}#resources) · [升级与权限](https://github.com/{REPO}/blob/{tag}/docs/nas.md)
 
-- **主库 OCR 存储瘦身与独立搜索索引**：静态照片的文字识别命中不再在 `library.sqlite` 中重复存储 20–60 KB 的 JPEG BLOB（直接复用图库缩略图缓存，视频帧命中仍保留独立截帧）；新增轻量无 BLOB 预归一化索引表 `ocr_search` 并由触发器自动维护，升级时自动回收历史照片 OCR 冗余缩略图并同步更新插件存储用量，大幅降低主库体积与文字检索 I/O。
-- **服务端路由模块化重构**：将原 848 行单文件 `server/main.mjs` 拆分为 `route-http.mjs`、`route-auth.mjs`、`route-media.mjs` 与 `route-plugins.mjs` 四个职责清晰的无嵌套模块，保留全部鉴权、Origin/Host/Cookie 校验与跨端打包兼容。
-- **前端核心视图模块化与渲染优化**：从巨石入口 `src/main.tsx` 拆出 `GalleryGrid`（日期分组 `useMemo`）、`AlbumsView`、`SearchView`、`Tile`（`React.memo`）与 `Modal`，照片文字搜索命中直接复用前端已缓存的缩略图地址，降低大图库滚动与状态切换重渲染成本。
+- **插件详情交互大幅精简**：所有已安装插件展开后默认面向「整个图库」，主操作区仅保留「补齐未处理」「暂停/恢复队列」「重新索引全部」（以及存在失败项时的重试入口），不再铺陈大量目录/类型下拉框；按目录筛选、媒体类型、轻量转增强覆盖、清空索引以及「画面文字」的单条文件列表统一收进「高级选项」折叠面板。
+- **缩略图升级为内置核心基础设施**：将「缩略图」从插件中心移出并移除卸载入口，防止误卸载导致浏览时直接加载大原件；缩略图缓存控制（空闲自动生成、暂停/恢复、清空缓存与空间进度）移至「资源监控 → 缩略图缓存（核心内置）」，资源占用列表同步标注为「缩略图（核心内置）」。
+- **规划中插件的硬件定位更清晰**：在插件中心「规划中」明确标注「人物分组」可完全基于本地 CPU 运行无需 GPU，而「视频总结」的纯大模型方案需独立 GPU/高显存、低功耗无显卡 NAS 仅适合轻量时间轴汇总。
 - NAS 和 Linux x86-64 使用 `ghcr.io/{REPO}:{version}`。已启用本地推理时同步更新 `ghcr.io/{REPO}:ai-{version}`。保留原配置、媒体挂载和数据目录。
 - macOS 14 起，Apple 芯片选 arm64，Intel 选 x64。Windows 10 2004 起选 x64 安装包，需 WebView2。
 """)

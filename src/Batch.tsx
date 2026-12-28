@@ -158,146 +158,19 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
   }
   return (
     <div className="batch">
-      <div className="batchFields">
-        <label>
-          {vision?.scene
-            ? '视频分段范围'
-            : vision?.duplicate
-              ? '查重范围'
-              : vision
-                ? vision.video
-                  ? '视频索引范围'
-                  : '照片索引范围'
-                : '识别范围'}
-          <select
-            disabled={pending}
-            value={folder?.token ?? ''}
-            onChange={(e) => select(roots.filter((f) => f.token === e.target.value))}
-          >
-            <option value="">整个图库</option>
-            {roots.map((f) => (
-              <option key={f.token} value={f.token}>
-                {name(f)}
-              </option>
-            ))}
-            {trail.length > 1 && folder && <option value={folder.token}>{name(folder)}</option>}
-          </select>
-        </label>
-        {folder && children.length > 0 && (
-          <label>
-            缩小范围
-            <select
-              aria-label={vision ? (vision.video ? '视频索引子文件夹' : '照片索引子文件夹') : '选择子文件夹'}
-              value=""
-              disabled={pending}
-              onChange={(e) => {
-                const child = children.find((c) => c.token === e.target.value)
-                if (child?.token)
-                  select([...trail, { mount: folder.mount, relative: child.relative, token: child.token }])
-              }}
-            >
-              <option value="">包含所有子文件夹</option>
-              {children.map((c) => (
-                <option key={c.relative} value={c.token} disabled={!c.token}>
-                  {c.relative.split('/').at(-1)}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {photos && !vision && (
-          <label>
-            媒体类型
-            <select
-              disabled={pending}
-              value={kind}
-              onChange={(e) => {
-                setAgain(false)
-                setPlan(undefined)
-                choose(e.target.value as Rule['kind'])
-                report('')
-              }}
-            >
-              {Object.entries(kinds).map(([v, label]) => (
-                <option key={v} value={v}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-      </div>
-      {folder && (
-        <div className="scopeLine">
-          <span>{name(folder)} · 包含子文件夹</span>
-          {trail.length > 1 && (
-            <button className="textBtn" disabled={pending} onClick={() => select(trail.slice(0, -1))}>
-              上一级
-            </button>
-          )}
-          {more && (
-            <button className="textBtn" disabled={pending} onClick={() => setAfter(more)}>
-              更多文件夹
-            </button>
-          )}
-        </div>
-      )}
-      {folderError && <p role="alert">无法读取子目录，请检查文件夹。</p>}
-      {!vision && ocr.status?.enhanced && kind === 'photo' && (
-        <label className="batchAuto">
-          <input
-            type="checkbox"
-            checked={upgrade}
-            disabled={pending}
-            onChange={(e) => {
-              setAgain(e.target.checked)
-              report('')
-              setPlan(undefined)
-            }}
-          />
-          只重新识别已用轻量模式完成的照片
-        </label>
-      )}
-      {plan && plan.count > 0 && (
-        <small className="estimate">
-          {vision ? (
-            vision.scene ? (
-              'CPU 分段，只保存时间点，不生成视频副本。'
-            ) : vision.video ? (
-              '每 5 秒采样一次，每分钟视频约增加 36 KiB 索引。'
-            ) : (
-              (vision.duplicate ? '照片指纹预计最多增加 ' : '画面索引预计增加 ') +
-              size(plan.estimateBytes) +
-              '。'
-            )
-          ) : (
-            <>
-              {plan.estimateBytes > 0 ? '照片按每张 24 KiB 估算，约 ' + size(plan.estimateBytes) + '。' : ''}
-              {!!plan.videos &&
-                '视频共 ' + plan.videos + ' 个，按每分钟 30 个不同文字画面估算约 720 KiB / 分钟。'}
-            </>
-          )}{' '}
-          不含数据库开销。
-        </small>
-      )}
       <div className="batchStart">
-        <button
-          className="primary"
-          disabled={pending || count === undefined || !count || folderError}
-          onClick={() => start()}
-        >
-          <Play size={15} />
-          {pending
-            ? '正在提交…'
-            : count === 0
-              ? plan?.pending
+        {(count === undefined || count > 0 || !!plan?.pending) && (
+          <button
+            className="primary"
+            disabled={pending || count === undefined || !count || folderError}
+            onClick={() => start()}
+          >
+            <Play size={15} />
+            {pending
+              ? '正在提交…'
+              : count === 0
                 ? '已在队列中'
-                : '没有新项目'
-              : (upgrade ? '增强重识别' : '加入队列') + (count !== undefined ? ' · ' + count + ' 项' : '')}
-        </button>
-        {folder && !upgrade && plan && (plan.count > 0 || plan.pending > 0) && (
-          <button className="soft prioritize" disabled={pending || folderError} onClick={() => start(true)}>
-            优先处理此文件夹
+                : (upgrade ? '增强重识别' : '补齐未处理') + (count !== undefined ? ' · ' + count + ' 项' : '')}
           </button>
         )}
         {(suspended || !!queued || !!counts?.running) && (
@@ -307,50 +180,179 @@ export function Batch({ ocr, store, vision }: { ocr: Ocr; store: Store; vision?:
             onClick={() => (vision ? vision.change(suspended ? 'resume' : 'pause') : ocr.suspend(!suspended))}
           >
             {suspended ? <Play size={15} /> : <Pause size={15} />}
-            {suspended ? '恢复此队列' : '暂停此队列'}
+            {suspended ? '恢复队列' : '暂停队列'}
           </button>
         )}
-        <small>
-          排队 {queued} · 已调度 {counts?.running ?? 0}
-          {!!counts?.paused && ' · 单项暂停 ' + counts.paused}
-        </small>
+        {!upgrade && !!plan?.stored && (
+          <button
+            className="soft"
+            disabled={pending || folderError || (!!vision && !vision.status?.online)}
+            onClick={() => manage('rebuild')}
+          >
+            {folder ? '重新索引此目录' : '重新索引全部'}
+          </button>
+        )}
+        {(!!queued || !!counts?.running || !!counts?.paused) && (
+          <small>
+            排队 {queued} · 运行中 {counts?.running ?? 0}
+            {!!counts?.paused && ' · 单项暂停 ' + counts.paused}
+          </small>
+        )}
       </div>
-      {!upgrade && !!plan?.stored && (
-        <details className="manageIndex">
-          <summary>管理当前范围的索引 · {plan.stored} 项</summary>
-          <p>
-            {name(scope)} · {vision ? kinds[mediaKind] : kinds[kind]}
-            。包含子文件夹和未完成任务，保留媒体原件。清理后数据库会复用空间。
-          </p>
-          <div className="batchStart">
-            <button
-              className="soft"
-              disabled={pending || folderError || (!!vision && !vision.status?.online)}
-              onClick={() => manage('rebuild')}
+      {folder && (
+        <div className="scopeLine">
+          <span>当前范围：{name(folder)} · 包含子文件夹</span>
+          <button className="textBtn" disabled={pending} onClick={() => select([])}>
+            恢复整个图库
+          </button>
+        </div>
+      )}
+      {waiting && !suspended && <small role="status">等待本地推理服务，连接后自动继续。</small>}
+      {message && <small role="status">{message}</small>}
+      <details className="manageIndex">
+        <summary>
+          高级选项 · 按目录范围与索引清理
+          {folder ? `（当前：${name(folder)}）` : ''}
+        </summary>
+        <div className="batchFields">
+          <label>
+            {vision?.scene
+              ? '视频分段范围'
+              : vision?.duplicate
+                ? '查重范围'
+                : vision
+                  ? vision.video
+                    ? '视频索引范围'
+                    : '照片索引范围'
+                  : '识别范围'}
+            <select
+              disabled={pending}
+              value={folder?.token ?? ''}
+              onChange={(e) => select(roots.filter((f) => f.token === e.target.value))}
             >
-              重新建立 · {plan.total} 项
+              <option value="">整个图库</option>
+              {roots.map((f) => (
+                <option key={f.token} value={f.token}>
+                  {name(f)}
+                </option>
+              ))}
+              {trail.length > 1 && folder && <option value={folder.token}>{name(folder)}</option>}
+            </select>
+          </label>
+          {folder && children.length > 0 && (
+            <label>
+              缩小范围
+              <select
+                aria-label={vision ? (vision.video ? '视频索引子文件夹' : '照片索引子文件夹') : '选择子文件夹'}
+                value=""
+                disabled={pending}
+                onChange={(e) => {
+                  const child = children.find((c) => c.token === e.target.value)
+                  if (child?.token)
+                    select([...trail, { mount: folder.mount, relative: child.relative, token: child.token }])
+                }}
+              >
+                <option value="">包含所有子文件夹</option>
+                {children.map((c) => (
+                  <option key={c.relative} value={c.token} disabled={!c.token}>
+                    {c.relative.split('/').at(-1)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {photos && !vision && (
+            <label>
+              媒体类型
+              <select
+                disabled={pending}
+                value={kind}
+                onChange={(e) => {
+                  setAgain(false)
+                  setPlan(undefined)
+                  choose(e.target.value as Rule['kind'])
+                  report('')
+                }}
+              >
+                {Object.entries(kinds).map(([v, label]) => (
+                  <option key={v} value={v}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+        {folder && (
+          <div className="scopeLine">
+            <span>{name(folder)} · 包含子文件夹</span>
+            {trail.length > 1 && (
+              <button className="textBtn" disabled={pending} onClick={() => select(trail.slice(0, -1))}>
+                上一级
+              </button>
+            )}
+            {more && (
+              <button className="textBtn" disabled={pending} onClick={() => setAfter(more)}>
+                更多文件夹
+              </button>
+            )}
+          </div>
+        )}
+        {folderError && <p role="alert">无法读取子目录，请检查文件夹。</p>}
+        {!vision && ocr.status?.enhanced && kind === 'photo' && (
+          <label className="batchAuto">
+            <input
+              type="checkbox"
+              checked={upgrade}
+              disabled={pending}
+              onChange={(e) => {
+                setAgain(e.target.checked)
+                report('')
+                setPlan(undefined)
+              }}
+            />
+            只重新识别已用轻量模式完成的照片
+          </label>
+        )}
+        {plan && plan.count > 0 && (
+          <small className="estimate">
+            {vision ? (
+              vision.scene ? (
+                'CPU 分段，只保存时间点，不生成视频副本。'
+              ) : vision.video ? (
+                '每 5 秒采样一次，每分钟视频约增加 36 KiB 索引。'
+              ) : (
+                (vision.duplicate ? '照片指纹预计最多增加 ' : '画面索引预计增加 ') +
+                size(plan.estimateBytes) +
+                '。'
+              )
+            ) : (
+              <>
+                {plan.estimateBytes > 0 ? '照片文字按每张估算，约 ' + size(plan.estimateBytes) + '。' : ''}
+                {!!plan.videos &&
+                  '视频共 ' + plan.videos + ' 个，按每分钟 30 个不同文字画面估算约 720 KiB / 分钟。'}
+              </>
+            )}{' '}
+            不含数据库开销。
+          </small>
+        )}
+        <div className="batchStart">
+          {folder && !upgrade && plan && (plan.count > 0 || plan.pending > 0) && (
+            <button className="soft prioritize" disabled={pending || folderError} onClick={() => start(true)}>
+              优先处理此文件夹
             </button>
+          )}
+          {!upgrade && !!plan?.stored && (
             <button
               className="textBtn removeIndex"
               disabled={pending || folderError}
               onClick={() => manage('clear')}
             >
-              清除索引和进度
+              清除当前范围索引（{plan.stored} 项）
             </button>
-          </div>
-        </details>
-      )}
-      {waiting && !suspended && <small role="status">等待本地推理服务，连接后自动继续。</small>}
-      <small role="status">
-        {message ||
-          (vision
-            ? vision.status?.online
-              ? '只加入尚未建立索引的' + (vision.video ? '视频' : '照片') + '。'
-              : '推理服务离线，连接后自动继续。'
-            : upgrade
-              ? '有新文字后才替换原结果。'
-              : '只加入未识别的项目，已完成、已暂停和失败的任务不会重复加入。')}
-      </small>
+          )}
+        </div>
+      </details>
     </div>
   )
 }

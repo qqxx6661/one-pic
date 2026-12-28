@@ -84,7 +84,9 @@ export function Tasks({ store, focused, items, open, plugins, enabled, ocr, medi
     <section className="tool tasks">
       <div className="taskSummary">
         {ocr ? (
-          <p>{instructions()}</p>
+          ocr.status?.suspended ? (
+            <p>{instructions()}</p>
+          ) : null
         ) : (
           <div className="taskIntro">
             <div className="symbol blue">
@@ -137,6 +139,56 @@ export function Tasks({ store, focused, items, open, plugins, enabled, ocr, medi
               : '图库里还没有视频。'
             : '开启示例图库后，可体验视频处理。'}
         </p>
+      ) : ocr ? (
+        <details className="manageIndex">
+          <summary>按单条文件查看与管理 · {total} 项</summary>
+          <div className="filters">
+            {filters.map((label) => (
+              <button
+                key={label}
+                onClick={() => {
+                  setFilter(label)
+                  onFilter?.(label)
+                }}
+                className={filter === label ? 'active' : ''}
+                aria-pressed={filter === label}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {visible.map(({ item }) => (
+            <div key={item.id} className="taskRow" data-task={item.id}>
+              <button className="taskMedia" onClick={() => open(item)}>
+                {item.poster ? (
+                  <Poster url={item.poster} />
+                ) : (
+                  <span className="symbol">
+                    <Film size={21} />
+                  </span>
+                )}
+                <span>
+                  <strong>{item.title}</strong>
+                  <small>
+                    {item.location ?? item.date}
+                    {item.seconds ? ' · ' + time(item.seconds) : ''}
+                  </small>
+                </span>
+              </button>
+              {ocr.status?.engine &&
+                (jobs.has(item.id) ? (
+                  <OcrActions ocr={ocr} item={item} job={jobs.get(item.id)} enabled={enabled} />
+                ) : (
+                  <small>未识别</small>
+                ))}
+            </div>
+          ))}
+          {!visible.length && (
+            <p className="emptyLine">
+              {filter === '已完成' ? '完成的项目会出现在这里。' : '所有项目均已处理。'}
+            </p>
+          )}
+        </details>
       ) : (
         <>
           <div className="filters">
@@ -157,7 +209,7 @@ export function Tasks({ store, focused, items, open, plugins, enabled, ocr, medi
           {visible.map(({ item, i, complete }) => {
             const current = i === Math.floor(demo)
             return (
-              <div key={item.id} className="taskRow" data-task={ocr ? item.id : undefined}>
+              <div key={item.id} className="taskRow">
                 <button className="taskMedia" onClick={() => open(item)}>
                   {item.poster ? (
                     <Poster url={item.poster} />
@@ -174,32 +226,23 @@ export function Tasks({ store, focused, items, open, plugins, enabled, ocr, medi
                     </small>
                   </span>
                 </button>
-                {ocr ? (
-                  ocr.status?.engine &&
-                  (jobs.has(item.id) ? (
-                    <OcrActions ocr={ocr} item={item} job={jobs.get(item.id)} enabled={enabled} />
+                <button className="taskState" onClick={() => open(item)} aria-label={'查看' + item.title}>
+                  {complete ? (
+                    <span className="done">
+                      <CheckCircle2 size={16} />
+                      已完成
+                    </span>
+                  ) : current && running ? (
+                    <span className="working">识别中 · {Math.floor((demo - i) * 100)}%</span>
+                  ) : current && demo > 0 ? (
+                    '已暂停'
+                  ) : running ? (
+                    '排队中'
                   ) : (
-                    <small>未识别</small>
-                  ))
-                ) : (
-                  <button className="taskState" onClick={() => open(item)} aria-label={'查看' + item.title}>
-                    {complete ? (
-                      <span className="done">
-                        <CheckCircle2 size={16} />
-                        已完成
-                      </span>
-                    ) : current && running ? (
-                      <span className="working">识别中 · {Math.floor((demo - i) * 100)}%</span>
-                    ) : current && demo > 0 ? (
-                      '已暂停'
-                    ) : running ? (
-                      '排队中'
-                    ) : (
-                      '待处理'
-                    )}
-                    <ChevronRight size={17} />
-                  </button>
-                )}
+                    '待处理'
+                  )}
+                  <ChevronRight size={17} />
+                </button>
               </div>
             )
           })}
