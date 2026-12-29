@@ -984,6 +984,10 @@
   font-size: 11px !important;
   font-weight: 500;
 }
+.sourceTag.importing {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
 .batchImportBanner {
   margin: 0 0 20px;
   padding: 16px 18px;

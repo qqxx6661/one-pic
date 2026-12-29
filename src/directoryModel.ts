@@ -55,6 +55,8 @@ export type BatchImportJob = {
   startedAt: number
   finishedAt: number | null
   errors: { label: string; error: string }[]
+  pendingTargets?: { mount: string; relative: string; label: string }[]
+  pendingMounts?: string[]
 }
 export function fromDisk(info: Remote, preview?: Preview): Folder {
   const rows = preview?.rows ?? info.rows

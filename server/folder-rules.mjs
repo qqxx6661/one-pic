@@ -454,7 +454,7 @@ export function folderRules(db, mounts, types, options) {
           check(
             typeof c.name === 'string' &&
               c.name.trim() &&
-              c.name.length <= 60 &&
+              c.name.length <= 100 &&
               !/[\x00-\x1f\x7f]/.test(c.name),
             400,
             '请填写相册名称',
@@ -591,6 +591,30 @@ export function folderRules(db, mounts, types, options) {
     )
     return { ok: true }
   }
+  function upgradeNestedAlbumNames() {
+    const nested = db
+      .prepare("SELECT mount,relative,album,label FROM directory_rules WHERE kind='album' AND relative<>''")
+      .all()
+    if (!nested.length) return 0
+    const updRule = db.prepare('UPDATE directory_rules SET label=? WHERE mount=? AND relative=?')
+    const updLoc = db.prepare("UPDATE locations SET name=? WHERE id=? AND base='directory' AND name=?")
+    let changed = 0
+    transaction(db, () => {
+      for (const row of nested) {
+        const root = mounts.roots.find((r) => r.id === row.mount)
+        if (!root) continue
+        const leaf = basename(row.relative)
+        if (row.label !== leaf) continue
+        const qualified = [root.name, ...row.relative.split('/').filter(Boolean)].join(' - ').slice(0, 100)
+        if (!qualified || qualified === row.label) continue
+        updRule.run(qualified, row.mount, row.relative)
+        if (row.album) updLoc.run(qualified, row.album, leaf)
+        changed++
+      }
+      if (changed) bump()
+    })
+    return changed
+  }
   function notices() {
     return db
       .prepare('SELECT mount,relative FROM directory_rules WHERE notice=1')
@@ -627,6 +651,7 @@ export function folderRules(db, mounts, types, options) {
     scan,
     configure,
     reconcile,
+    upgradeNestedAlbumNames,
     albumDeleted,
     detachLegacy,
     completion,

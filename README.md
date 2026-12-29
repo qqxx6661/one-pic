@@ -2,6 +2,10 @@
 
 一个面向个人 NAS 的私有图库。目标是在没有 GPU 和外部服务时也能浏览照片、播放视频。需要时再安装插件，按画面或文字找到视频里的具体时刻，读到能跳回原片的全片总结。
 
+**0.27.2**　[插件中心](https://qqxx6661.github.io/one-pic/?v=0.27.2#plugins) · [文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.27.2#folders) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
+
+优化批量导入并发与嵌套子目录相册命名：`directories` 与 `previewFolders` 读接口解除对全局写锁的排队等待，进入后台导入队列的来源与子目录提前打标「导入中」并防重锁定；嵌套子文件夹生成相册时默认命名为「外层目录 - 子目录」（支持多级，上限放宽至 100 字），启动时自动将此前裸子目录名的嵌套相册升级为带父目录前缀的名称。
+
 **0.27.1**　[插件中心](https://qqxx6661.github.io/one-pic/?v=0.27.1#plugins) · [文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.27.1#folders) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
 
 批量导入文件夹升级为服务端后台队列：一次提交几十个来源或子目录后立即返回，后台逐个扫描提交，刷新页面或切换浏览均不会中断，且绝不修改磁盘原件；「文件夹管理」顶部实时展示进度条、已完成/总计、当前扫描目录、已新增相册与影像计数，并支持安全停止后续导入。

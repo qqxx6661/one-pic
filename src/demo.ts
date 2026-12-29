@@ -391,7 +391,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
       if (c.access === 'rw' && (!canWrite(id, c.path) || watch.prompts.has(c.path)))
         throw Error('此来源仅可读取')
       if (c.role === 'inbox' && c.access !== 'rw') throw Error('待整理文件夹需要读写权限')
-      if (c.role === 'album' && c.name !== undefined && (!c.name.trim() || c.name.trim().length > 60))
+      if (c.role === 'album' && c.name !== undefined && (!c.name.trim() || c.name.trim().length > 100))
         throw Error('请填写相册名称')
     }
     for (const path of remove) {

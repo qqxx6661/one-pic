@@ -120,6 +120,7 @@ export async function library(
   const filing = filingStore(db, mounts, rules, () => {
     backgroundRevision = ++revision
   })
+  rules.upgradeNestedAlbumNames()
   const incoming = uploads(db, filing, types, space)
   let lastScan,
     syncedAt = null,
@@ -498,25 +499,41 @@ export async function library(
   }
   let closed = false
   let batchImport = null
-  const batchSnapshot = () =>
-    batchImport
-      ? {
-          id: batchImport.id,
-          running: batchImport.running,
-          cancelled: batchImport.cancelled,
-          total: batchImport.total,
-          done: batchImport.done,
-          addedTargets: batchImport.addedTargets,
-          addedFolders: batchImport.addedFolders,
-          addedMedia: batchImport.addedMedia,
-          skipped: batchImport.skipped,
-          failed: batchImport.failed,
-          current: batchImport.current,
-          startedAt: batchImport.startedAt,
-          finishedAt: batchImport.finishedAt,
-          errors: batchImport.errors.slice(0, 20),
-        }
-      : null
+  const overlapsQueued = (mountId, rel = '') => {
+    if (!batchImport?.running) return false
+    const pending = batchImport.pending.slice(batchImport.done)
+    return pending.some(
+      (p) =>
+        p.mount === mountId &&
+        (!p.relative ||
+          !rel ||
+          p.relative === rel ||
+          rel.startsWith(p.relative + '/') ||
+          p.relative.startsWith(rel + '/')),
+    )
+  }
+  const batchSnapshot = () => {
+    if (!batchImport) return null
+    const pending = batchImport.running ? batchImport.pending.slice(batchImport.done) : []
+    return {
+      id: batchImport.id,
+      running: batchImport.running,
+      cancelled: batchImport.cancelled,
+      total: batchImport.total,
+      done: batchImport.done,
+      addedTargets: batchImport.addedTargets,
+      addedFolders: batchImport.addedFolders,
+      addedMedia: batchImport.addedMedia,
+      skipped: batchImport.skipped,
+      failed: batchImport.failed,
+      current: batchImport.current,
+      startedAt: batchImport.startedAt,
+      finishedAt: batchImport.finishedAt,
+      errors: batchImport.errors.slice(0, 20),
+      pendingTargets: pending,
+      pendingMounts: [...new Set(pending.filter((p) => !p.relative).map((p) => p.mount))],
+    }
+  }
 
   async function runBatchImport(job, items, kind) {
     try {
@@ -549,12 +566,14 @@ export async function library(
             }
             const changes = inv.rows.map((r) => {
               const role = r.canWrite ? kind : 'album'
-              const leaf = r.path ? r.path.split('/').at(-1) : inv.root.name
+              const qualified = r.path
+                ? [inv.root.name, ...r.path.split('/').filter(Boolean)].join(' - ')
+                : inv.root.name
               return {
                 path: r.path,
                 token: r.token,
                 role,
-                name: (leaf || inv.root.name).slice(0, 60),
+                name: qualified.slice(0, 100),
                 access: !r.canWrite ? 'ro' : role === 'inbox' ? 'rw' : 'ro',
               }
             })
@@ -773,33 +792,40 @@ export async function library(
           startedAt: Date.now(),
           finishedAt: null,
           errors: [],
+          pending: items.map((it) => ({
+            mount: it.mount,
+            relative: it.base?.relative ?? '',
+            label: it.label,
+          })),
         }
         batchImport = job
         void runBatchImport(job, items, kind)
         return { job: batchSnapshot() }
+      }
+      if (data.action === 'directories' || data.action === 'previewFolders') {
+        check(valid(), 401)
+        check(!scope, 403)
+        if (!ready) await prepare(true)
+        if (data.action === 'directories') return { ...rules.list(), scannedAt: syncedAt }
+        if (overlapsQueued(data.mount, data.base?.relative ?? ''))
+          throw Object.assign(Error('该目录正在后台导入队列中，请等待完成'), { status: 409 })
+        const result = await rules.preview(data)
+        check(valid(), 401)
+        return result
       }
       await prepare(true)
       return exclusive(async () => {
         check(valid(), 401)
         filing.recover()
         if (
-          [
-            'directories',
-            'previewFolders',
-            'saveFolders',
-            'dismissFolder',
-            'removeEmpty',
-            'detachLegacy',
-          ].includes(data.action)
+          ['saveFolders', 'dismissFolder', 'removeEmpty', 'detachLegacy'].includes(data.action)
         ) {
           check(!scope, 403)
-          if (data.action === 'directories') return { ...rules.list(), scannedAt: syncedAt }
-          if (data.action === 'previewFolders') {
-            const result = await rules.preview(data)
-            check(valid(), 401)
-            return result
+          if (data.action === 'saveFolders') {
+            if (overlapsQueued(data.mount, data.base?.relative ?? ''))
+              throw Object.assign(Error('该目录正在后台导入队列中，请等待完成'), { status: 409 })
+            return rules.configure(data, valid, scan)
           }
-          if (data.action === 'saveFolders') return rules.configure(data, valid, scan)
           if (data.action === 'dismissFolder') return rules.dismiss(data)
           const result =
             data.action === 'detachLegacy' ? rules.detachLegacy(data) : await rules.removeEmpty(data, valid)

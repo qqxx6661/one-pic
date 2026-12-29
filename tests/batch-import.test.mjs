@@ -24,8 +24,9 @@ test('server-side background batchImportStart imports multiple mounts asynchrono
   const state = join(dir, 'state')
   for (const d of [m1, m2, m3, state]) mkdirSync(d)
   writeFileSync(join(m1, 'p1.jpg'), Buffer.from('a1'))
+  mkdirSync(join(m2, '毕业照'))
   writeFileSync(join(m2, 'p2.jpg'), Buffer.from('b1'))
-  writeFileSync(join(m2, 'p3.jpg'), Buffer.from('b2'))
+  writeFileSync(join(m2, '毕业照', 'p3.jpg'), Buffer.from('b2'))
   writeFileSync(join(m3, 'p4.jpg'), Buffer.from('c1'))
 
   const lib = await library(
@@ -54,6 +55,18 @@ test('server-side background batchImportStart imports multiple mounts asynchrono
   )
   assert.equal(started.job.total, 3)
   assert.equal(started.job.running, true)
+  assert.equal(started.job.pendingTargets.length, 3)
+  assert.equal(started.job.pendingMounts.length, 3)
+
+  // Non-blocking directories read returns immediately while batch import runs
+  const liveInv = await lib.organize({ action: 'directories' }, null, 'admin')
+  assert.equal(liveInv.roots.length, 3)
+
+  // Previewing a queued mount is rejected cleanly with 409
+  await assert.rejects(
+    lib.organize({ action: 'previewFolders', mount: roots[2].id }, null, 'admin'),
+    { status: 409 },
+  )
 
   // Concurrent start is rejected cleanly with 409
   await assert.rejects(
@@ -75,14 +88,17 @@ test('server-side background batchImportStart imports multiple mounts asynchrono
 
   assert.equal(finalJob.done, 3)
   assert.equal(finalJob.addedTargets, 3)
-  assert.equal(finalJob.addedFolders, 3)
+  assert.equal(finalJob.addedFolders, 4)
   assert.equal(finalJob.addedMedia, 4)
   assert.equal(finalJob.failed, 0)
   assert.equal(finalJob.skipped, 0)
 
-  // All 3 albums are now registered and visible in directories
+  // All 3 mounts registered, and nested subfolder album uses "Outer - Inner" naming!
   const inv = await lib.organize({ action: 'directories' }, null, 'admin')
   assert.equal(inv.roots.filter((r) => r.rows.length > 0).length, 3)
+  const m2Root = inv.roots.find((r) => r.name === '相册B')
+  const nestedRow = m2Root.rows.find((r) => r.path === '毕业照')
+  assert.equal(nestedRow.name, '相册B - 毕业照')
 
   // Dismiss completed banner
   const dismissed = await lib.organize({ action: 'batchImportDismiss' }, null, 'admin')

@@ -11,6 +11,7 @@ export function DirectorySource({
   kind,
   pick,
   store,
+  batchJob,
   resumed,
 }: {
   resumed: (message?: string) => void
@@ -18,6 +19,7 @@ export function DirectorySource({
   kind: Role
   pick: (root: Folder, paths: string[]) => void
   store: ReturnType<typeof useFolders>
+  batchJob?: BatchImportJob | null
 }) {
   const [restore, setRestore] = useState<Preview>()
   const [busy, wait] = useState(false)
@@ -97,15 +99,27 @@ export function DirectorySource({
     resumed(`已启动后台批量导入（共 ${targets.length} 处来源），刷新页面不会中断`)
   }
 
+  const pendingTargets = batchJob?.running ? (batchJob.pendingTargets ?? []) : []
+  const isRootQueued = (root: Folder) =>
+    pendingTargets.some((t) => t.mount === root.id && !t.relative)
+  const isSubQueued = (root: Folder, rel: string) =>
+    pendingTargets.some(
+      (t) =>
+        t.mount === root.id &&
+        (!t.relative || t.relative === rel || rel.startsWith(t.relative + '/')),
+    )
   const isRootAdded = (root: Folder) => !!root.disk?.info.selection.some((c) => !c.relative)
   const isLocked = (root: Folder) => kind === 'inbox' && (!root.allowWrite || root.mode === 'ro')
 
   const term = query.trim().toLowerCase()
   const sortedRoots = [...roots]
-    .sort((a, b) => Number(isRootAdded(a)) - Number(isRootAdded(b)))
+    .sort((a, b) => {
+      const rank = (r: Folder) => (isRootAdded(r) ? 2 : isRootQueued(r) ? 1 : 0)
+      return rank(a) - rank(b)
+    })
     .filter((root) => !term || root.name.toLowerCase().includes(term) || pathFor(root).toLowerCase().includes(term))
 
-  const eligibleUnadded = sortedRoots.filter((r) => !isRootAdded(r) && !isLocked(r))
+  const eligibleUnadded = sortedRoots.filter((r) => !isRootAdded(r) && !isRootQueued(r) && !isLocked(r))
 
   function toggleSub(c: Choice) {
     setCheckedSubs((old) => {
@@ -122,6 +136,12 @@ export function DirectorySource({
 
   return (
     <div className="mountOptions">
+      {batchJob?.running && (
+        <p role="status" className="mountHint">
+          后台正在批量导入（{batchJob.done} / {batchJob.total}
+          {batchJob.current ? ` · 当前：${batchJob.current}` : ''}），队列中的目录已标记为「导入中」并自动锁定。
+        </p>
+      )}
       {busy && <p role="status">{progress || '正在读取文件夹…'}</p>}
       {error && (
         <p role="alert" className="mountWarning">
@@ -190,27 +210,33 @@ export function DirectorySource({
             <label className="batchAuto">
               <input
                 type="checkbox"
-                disabled={busy}
+                disabled={busy || !!batchJob?.running}
                 checked={
-                  browser.page.entries.length > 0 &&
-                  browser.page.entries.every((e) => e.unavailable || checkedSubs.has(e.relative))
+                  browser.page.entries.some((e) => !e.unavailable && !isSubQueued(browser.root, e.relative)) &&
+                  browser.page.entries.every(
+                    (e) => e.unavailable || isSubQueued(browser.root, e.relative) || checkedSubs.has(e.relative),
+                  )
                 }
                 onChange={(e) => {
                   if (e.target.checked) {
                     const next = new Map<string, Choice>()
-                    for (const item of browser.page.entries) if (!item.unavailable) next.set(item.relative, item)
+                    for (const item of browser.page.entries)
+                      if (!item.unavailable && !isSubQueued(browser.root, item.relative))
+                        next.set(item.relative, item)
                     setCheckedSubs(next)
                   } else {
                     setCheckedSubs(new Map())
                   }
                 }}
               />
-              全选当前页子目录（{browser.page.entries.length}）
+              全选当前页可选子目录（
+              {browser.page.entries.filter((e) => !e.unavailable && !isSubQueued(browser.root, e.relative)).length}
+              ）
             </label>
             {checkedSubs.size > 0 && (
               <button
                 className="primary"
-                disabled={busy}
+                disabled={busy || (checkedSubs.size > 1 && !!batchJob?.running)}
                 onClick={() => {
                   const chosen = [...checkedSubs.values()]
                   if (chosen.length === 1) {
@@ -232,26 +258,32 @@ export function DirectorySource({
               </button>
             )}
           </div>
-          {browser.page.entries.map((c) => (
-            <div key={c.relative} className="subDirRow">
-              <input
-                type="checkbox"
-                aria-label={'选择子目录 ' + (leafName(c.relative) || c.relative)}
-                disabled={busy || c.unavailable}
-                checked={checkedSubs.has(c.relative)}
-                onChange={() => toggleSub(c)}
-              />
-              <button
-                className="mountOption"
-                disabled={busy || c.unavailable}
-                onClick={() => void run(() => openFolder(browser.root, c.relative, '', c))}
-              >
-                <FolderOpen size={18} />
-                <span>{leafName(c.relative) || c.relative}</span>
-                <ChevronRight size={14} />
-              </button>
-            </div>
-          ))}
+          {browser.page.entries.map((c) => {
+            const subQueued = isSubQueued(browser.root, c.relative)
+            return (
+              <div key={c.relative} className="subDirRow">
+                <input
+                  type="checkbox"
+                  aria-label={'选择子目录 ' + (leafName(c.relative) || c.relative)}
+                  disabled={busy || c.unavailable || subQueued}
+                  checked={checkedSubs.has(c.relative)}
+                  onChange={() => toggleSub(c)}
+                />
+                <button
+                  className="mountOption"
+                  disabled={busy || c.unavailable || subQueued}
+                  onClick={() => void run(() => openFolder(browser.root, c.relative, '', c))}
+                >
+                  <FolderOpen size={18} />
+                  <span>
+                    {leafName(c.relative) || c.relative}
+                    {subQueued && <small className="sourceTag importing">导入中</small>}
+                  </span>
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            )
+          })}
           {browser.page.after && (
             <button
               className="soft"
@@ -286,7 +318,7 @@ export function DirectorySource({
           {(roots.length > 6 || eligibleUnadded.length > 1) && (
             <div className="sourceToolbar">
               {roots.length > 6 && <DirectorySearch query={query} search={setQuery} />}
-              {eligibleUnadded.length > 1 && (
+              {eligibleUnadded.length > 1 && !batchJob?.running && (
                 <button
                   className={batchRoots ? 'primary' : 'soft'}
                   disabled={busy}
@@ -335,11 +367,12 @@ export function DirectorySource({
           {sortedRoots.map((root) => {
             const locked = isLocked(root)
             const added = isRootAdded(root)
+            const queued = isRootQueued(root)
             const accessLabel = root.allowWrite ? '读写' : '只读'
-            const canBatch = batchRoots && !locked && !added
+            const canBatch = batchRoots && !batchJob?.running && !locked && !added && !queued
             return (
-              <div className={batchRoots ? 'subDirRow' : 'sourceChoices'} key={root.id}>
-                {batchRoots && (
+              <div className={batchRoots && !batchJob?.running ? 'subDirRow' : 'sourceChoices'} key={root.id}>
+                {batchRoots && !batchJob?.running && (
                   <input
                     type="checkbox"
                     aria-label={'选择来源 ' + root.name}
@@ -350,7 +383,7 @@ export function DirectorySource({
                 )}
                 <button
                   className="mountOption"
-                  disabled={busy || locked}
+                  disabled={busy || locked || queued}
                   onClick={() => {
                     if (canBatch) {
                       toggleRoot(root.id)
@@ -364,6 +397,7 @@ export function DirectorySource({
                     <strong>
                       {root.name}
                       {added && <small className="sourceTag">已添加</small>}
+                      {!added && queued && <small className="sourceTag importing">导入中</small>}
                     </strong>
                     <small>
                       {pathFor(root)} ·{' '}

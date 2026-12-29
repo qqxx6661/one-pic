@@ -74,7 +74,9 @@ type Draft = {
   labels: Map<string, string>
 }
 const titleFor = (root: FolderInfo, path: string) => leafName(path) || root.name
-const display = (d: Draft, path: string) => d.labels.get(path) ?? titleFor(d.root, path)
+const albumNameFor = (root: FolderInfo, path: string) =>
+  path ? [root.name, ...path.split('/').filter(Boolean)].join(' - ').slice(0, 100) : root.name
+const display = (d: Draft, path: string) => d.labels.get(path) ?? albumNameFor(d.root, path)
 function draftFor(root: FolderInfo, paths: string[], role: Role, editing = false): Draft {
   const tree = treeFor(root)
   const access = (
@@ -361,7 +363,7 @@ export function FolderManager({ children, saved, actions, store, onManageSource 
     location.hash === '#folder-tree' ? 'wizard' : 'list',
   )
   useEffect(() => {
-    if (showcase || screen !== 'list') return
+    if (showcase || screen === 'settings') return
     let cancelled = false
     let timer: number | undefined
     let prevDone = -1
@@ -479,6 +481,7 @@ export function FolderManager({ children, saved, actions, store, onManageSource 
         roots={roots}
         store={store}
         target={editing}
+        batchJob={batchJob}
         manageSource={
           onManageSource
             ? (id) => {
@@ -772,11 +775,13 @@ function Wizard({
   close,
   roots,
   store,
+  batchJob,
   manageSource,
 }: {
   roots: FolderInfo[]
   store: Props['store']
   target?: Edit
+  batchJob?: BatchImportJob | null
   manageSource?: (id: string) => void
   close: (message?: string) => void
 }) {
@@ -873,6 +878,7 @@ function Wizard({
             kind={kind}
             roots={roots}
             store={store}
+            batchJob={batchJob}
             pick={(root, paths) => {
               set(draftFor(root, paths, kind))
               go(paths.length > 1 ? 'assign' : 'review')
@@ -1004,13 +1010,13 @@ function Wizard({
   const access = albums.length ? (canEditAccess ? d.access : 'ro') : 'rw'
   const changed = target && !target.associate && tree.roles[single] !== target.role
   const valid =
-    albums.every((path) => display(d, path).trim() && display(d, path).length <= 60) &&
+    albums.every((path) => display(d, path).trim() && display(d, path).length <= 100) &&
     !(pending && !root.allowWrite)
   function nameField(path: string) {
     return (
       <input
         type="text"
-        maxLength={60}
+        maxLength={100}
         placeholder="输入相册名称"
         aria-label={multi ? (path || root.name) + ' 的相册名称' : '相册名称'}
         value={display(d, path)}
@@ -1131,7 +1137,7 @@ function Wizard({
       )}
       {(!valid || error) && (
         <p className="mountWarning" role="alert">
-          {error || '请填写 1 至 60 个字符的相册名称。'}
+          {error || '请填写 1 至 100 个字符的相册名称。'}
         </p>
       )}
       <div className="mountNext">
