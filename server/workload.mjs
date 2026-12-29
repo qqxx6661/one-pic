@@ -112,6 +112,7 @@ export function createWorkload(
   const localTask = (kind) => kind === 'ocr' || kind === 'duplicates' || kind === 'scenes'
   const usesModel = (kind) => grouped(kind) || kind === 'query'
   let preferredRun = 0
+  let previewStreak = 0
   let modelBusy = false,
     recent,
     streak = 0,
@@ -173,16 +174,30 @@ export function createWorkload(
         const delay = background
           ? last.ocr + target.ocrMs - now
           : kind === 'preview'
-            ? last.preview + target.previewMs - now
+            ? last.preview + Math.min(target.previewMs, 60) - now
             : 0
         if (delay > 0) {
           wait = Math.min(wait, delay)
           continue
         }
-        // Reserve first choice for detail views. Age a waiting OCR frame
-        // ahead of thumbnails so continuous scrolling can't starve it.
+        // Always prioritize interactive detail views and searches, then browsing
+        // thumbnails ahead of background AI queues. Only yield one fair-share turn
+        // to aged background jobs after 6 consecutive interactive thumbnails so
+        // tens of thousands of queued AI tasks never starve gallery/folder covers.
         const rank = ranks[i]
-        const score = kind === 'detail' || kind === 'query' ? 0 : background ? (aged ? 1 : 3) : 2
+        const fairTurn = aged && previewStreak >= 6
+        const score =
+          kind === 'detail' || kind === 'query'
+            ? 0
+            : kind === 'preview'
+              ? fairTurn
+                ? 2
+                : 1
+              : background
+                ? fairTurn
+                  ? 1
+                  : 2
+                : 1
         if (grouped(kind) && recent) {
           const rotate = streak >= 12 || now - since >= 15000
           const other = pending.some((p, j) => ranks[j] === rank && grouped(p.kind) && p.kind !== kind)
@@ -198,8 +213,12 @@ export function createWorkload(
       item.detach()
       // After twelve preferred slots give the oldest eligible waiter a turn,
       // even when all three plugins have a positive rank.
-      if (grouped(item.kind) || localTask(item.kind))
+      if (grouped(item.kind) || localTask(item.kind)) {
         preferredRun = ranks[best] > 0 && preferredRun < 12 ? preferredRun + 1 : 0
+        previewStreak = 0
+      } else if (item.kind === 'preview') {
+        previewStreak = aged ? previewStreak + 1 : 0
+      }
       if (usesModel(item.kind)) modelBusy = true
       if (grouped(item.kind)) {
         if (item.kind !== recent || streak >= 12 || now - since >= 15000) {

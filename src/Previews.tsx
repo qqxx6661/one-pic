@@ -23,6 +23,8 @@ function pump() {
 type Props = {
   url: string
   alt?: string
+  style?: React.CSSProperties
+  onLoad?: (e: React.SyntheticEvent<HTMLImageElement>) => void
   onError?: () => void
   onDuration?: (seconds: number) => void
 }
@@ -32,11 +34,18 @@ export function Poster(props: Props) {
     (props.url.startsWith(api + '/') || props.url.startsWith('/api/v1/video-frame/')) ? (
     <PrivatePoster key={props.url} {...props} />
   ) : (
-    <img loading="lazy" src={props.url} alt={props.alt ?? ''} onError={props.onError} />
+    <img
+      loading="lazy"
+      src={props.url}
+      alt={props.alt ?? ''}
+      style={props.style}
+      onLoad={props.onLoad}
+      onError={props.onError}
+    />
   )
 }
 
-function PrivatePoster({ url, alt, onDuration }: Props) {
+function PrivatePoster({ url, alt, style, onLoad, onDuration }: Props) {
   const ref = useRef<HTMLImageElement>(null)
   const [label, setLabel] = useState('')
   useEffect(() => {
@@ -126,7 +135,14 @@ function PrivatePoster({ url, alt, onDuration }: Props) {
   }, [url, onDuration])
   return (
     <>
-      <img ref={ref} className="previewImage" alt={alt ?? ''} decoding="async" />
+      <img
+        ref={ref}
+        className="previewImage"
+        alt={alt ?? ''}
+        decoding="async"
+        style={style}
+        onLoad={onLoad}
+      />
       {label && <small className="previewLabel">{label}</small>}
     </>
   )

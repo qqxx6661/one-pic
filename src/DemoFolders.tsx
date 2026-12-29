@@ -46,6 +46,7 @@ import {
   type Inventory,
 } from './directoryModel'
 import { DirectorySource } from './DirectorySource'
+import { Poster } from './Previews'
 import './demoTree.css'
 
 const choices = {
@@ -102,10 +103,9 @@ function Cover({ ids }: { ids: string[] }) {
           .slice(0, 2)
           .reverse()
           .map((id) => (
-            <img
-              loading="lazy"
+            <Poster
               key={id}
-              src={showcase ? simulation!.poster(id) : '/api/v1/previews/' + id}
+              url={(showcase ? simulation!.poster(id) : '/api/v1/previews/' + id) ?? ''}
               alt=""
             />
           ))

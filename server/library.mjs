@@ -637,16 +637,11 @@ export async function library(
   )
   let preparing
   function prepare(cached = false) {
-    if (cached && ready && scanning) {
-      // The scheduled walk only modifies staging tables until its atomic commit.
+    if (cached && ready) {
+      // Never block interactive gallery/folder reads behind exclusive write scans.
       for (const root of mounts.roots) if (root.mode) mounts.verify(root)
       return Promise.resolve()
     }
-    if (cached && ready)
-      return exclusive(async () => {
-        if (!ready) return scan()
-        for (const root of mounts.roots) if (root.mode) mounts.verify(root)
-      })
     if (!preparing) {
       preparing = exclusive(scan).finally(() => {
         preparing = undefined

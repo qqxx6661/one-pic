@@ -308,6 +308,34 @@ test('full speed releases spare capacity without overriding hard limits or missi
   assert.equal(workloadPlan(stats, 'full').state, 'fallback')
 })
 
+test('aged background AI queue never starves interactive browsing previews', async (t) => {
+  const { workload, data, advance } = fixture(t)
+  // Force single slot so contention between preview and aged background AI is strict.
+  workload.set('eco')
+  assert.equal(workload.plan().slots, 1)
+  const order = []
+  const gate = Promise.withResolvers()
+  const running = workload.run('ocr', new AbortController().signal, async () => {
+    order.push('ocr-initial')
+    await gate.promise
+  })
+  // Queue a background job and age it past 2 seconds.
+  const bg = workload.run('ocr', new AbortController().signal, () => {
+    order.push('ocr-aged')
+  })
+  advance(3000)
+  // Interactive browsing preview arrives while aged background job is waiting.
+  const preview = workload.run('preview', new AbortController().signal, () => {
+    order.push('preview')
+  })
+  gate.resolve()
+  await running
+  advance(500)
+  workload.set('eco')
+  await Promise.all([preview, bg])
+  assert.deepEqual(order, ['ocr-initial', 'preview', 'ocr-aged'])
+})
+
 test('fresh ranks beat model affinity, respect pressure, and let waiting ordinary work through', async (t) => {
   const { workload, data, advance } = fixture(t)
   data.host.memory = memory(8192, 7970)

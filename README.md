@@ -2,6 +2,10 @@
 
 一个面向个人 NAS 的私有图库。目标是在没有 GPU 和外部服务时也能浏览照片、播放视频。需要时再安装插件，按画面或文字找到视频里的具体时刻，读到能跳回原片的全片总结。
 
+**0.27.3**　[插件中心](https://qqxx6661.github.io/one-pic/?v=0.27.3#plugins) · [文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.27.3#folders) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
+
+大图库与高并发浏览性能优化：「文件夹管理」封面与「人物」头像统一接入 `Poster` 视口懒加载与 3 并发上限（切页立即中止未完成请求，始终预留浏览器连接给图库/目录接口）；修复海量后台 AI 队列反超饿死前台缩略图的调度优先级倒挂（前台缩略图优先于后台 AI，每连续 6 张才让出 1 个公平槽位）；`prepare(true)` 解除读锁排队，服务启动后自动后台预热扫描，跳过无旧版相册时的冗余联表查询。
+
 **0.27.2**　[插件中心](https://qqxx6661.github.io/one-pic/?v=0.27.2#plugins) · [文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.27.2#folders) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
 
 优化批量导入并发与嵌套子目录相册命名：`directories` 与 `previewFolders` 读接口解除对全局写锁的排队等待，进入后台导入队列的来源与子目录提前打标「导入中」并防重锁定；嵌套子文件夹生成相册时默认命名为「外层目录 - 子目录」（支持多级，上限放宽至 100 字），启动时自动将此前裸子目录名的嵌套相册升级为带父目录前缀的名称。

@@ -90,10 +90,8 @@ export function FaceAvatar({
   }
   return (
     <span className="faceAvatar" style={{ width: size, height: size }}>
-      <img
-        loading="lazy"
-        decoding="async"
-        src={poster}
+      <Poster
+        url={poster}
         alt={alt}
         style={style}
         onLoad={(e) => {

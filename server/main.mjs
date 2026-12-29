@@ -145,6 +145,7 @@ export async function createApp({
     trends?.close()
     catalog?.close()
   })
+  app.warm = () => catalog?.prepare(true)
   return app
 }
 
@@ -192,9 +193,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   })
   process.once('SIGTERM', () => app.close())
   const port = Number(process.env.PORT || 4173)
-  app.listen(port, origin ? '0.0.0.0' : '127.0.0.1', () =>
+  app.listen(port, origin ? '0.0.0.0' : '127.0.0.1', () => {
     console.log(
       `One Pic · ${directory || mounts ? '私人图库' : '示例模式'} · ${origin || 'http://127.0.0.1:' + port}`,
-    ),
-  )
+    )
+    void app.warm?.()?.catch(() => {})
+  })
 }

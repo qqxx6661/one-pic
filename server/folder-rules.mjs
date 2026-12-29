@@ -179,7 +179,7 @@ export function folderRules(db, mounts, types, options) {
     }
   }
   function list() {
-    const legacy = legacyGroups()
+    const legacy = hasLegacyAlbum.get() ? legacyGroups() : new Map()
     const stats = new Map()
     for (const m of db
       .prepare(
