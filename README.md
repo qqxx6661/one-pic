@@ -2,6 +2,10 @@
 
 一个面向个人 NAS 的私有图库。目标是在没有 GPU 和外部服务时也能浏览照片、播放视频。需要时再安装插件，按画面或文字找到视频里的具体时刻，读到能跳回原片的全片总结。
 
+**0.27.1**　[插件中心](https://qqxx6661.github.io/one-pic/?v=0.27.1#plugins) · [文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.27.1#folders) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
+
+批量导入文件夹升级为服务端后台队列：一次提交几十个来源或子目录后立即返回，后台逐个扫描提交，刷新页面或切换浏览均不会中断，且绝不修改磁盘原件；「文件夹管理」顶部实时展示进度条、已完成/总计、当前扫描目录、已新增相册与影像计数，并支持安全停止后续导入。
+
 **0.27.0**　[插件中心](https://qqxx6661.github.io/one-pic/?v=0.27.0#plugins) · [文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.27.0#folders) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
 
 新增纯 CPU 本地「人脸识别」插件与「添加文件夹」交互升级：`onepic-ai` 推理容器内置 MIT 许可 YuNet 与 Apache 2.0 许可 SFace 离线模型（无需 GPU、不外发原片，空闲自动释放内存），支持照片人脸检测、保守增量聚类、独立「人物」页、头像实时裁切、命名/合并/拆分/隐藏及账号级权限隔离，并在照片详情直达人物照片。「添加文件夹」移除列表外层冗余的「选择子目录」文字，无子目录的挂载直达确认，有子目录的挂载点进后支持逐级浏览与批量勾选子目录，并支持多来源搜索与批量添加。

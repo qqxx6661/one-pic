@@ -42,6 +42,7 @@ import {
   sourceFor,
   configure,
   request,
+  type BatchImportJob,
   type Inventory,
 } from './directoryModel'
 import { DirectorySource } from './DirectorySource'
@@ -354,6 +355,42 @@ export function FolderManager({ children, saved, actions, store, onManageSource 
   const [data, update] = useState<Inventory>()
   const [failure, setFailure] = useState('')
   const [revision, reload] = useState(0)
+  const [batchJob, setBatchJob] = useState<BatchImportJob | null>(null)
+  const [stoppingBatch, setStoppingBatch] = useState(false)
+  const [screen, setScreen] = useState<'list' | 'settings' | 'wizard'>(() =>
+    location.hash === '#folder-tree' ? 'wizard' : 'list',
+  )
+  useEffect(() => {
+    if (showcase || screen !== 'list') return
+    let cancelled = false
+    let timer: number | undefined
+    let prevDone = -1
+    let wasRunning = false
+    async function pollBatch() {
+      try {
+        const res = await request<{ job: BatchImportJob | null }>('batchImportStatus')
+        if (cancelled) return
+        const job = res.job
+        setBatchJob(job)
+        if (job) {
+          if ((prevDone >= 0 && job.done > prevDone) || (wasRunning && !job.running)) {
+            reload((n) => n + 1)
+            saved(true)
+          }
+          prevDone = job.done
+          wasRunning = job.running
+          if (job.running) timer = window.setTimeout(() => void pollBatch(), 1500)
+        }
+      } catch {
+        if (!cancelled && wasRunning) timer = window.setTimeout(() => void pollBatch(), 3000)
+      }
+    }
+    void pollBatch()
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [screen])
   useEffect(() => {
     if (showcase || actions.scanning) return
     let cancelled = false
@@ -415,9 +452,6 @@ export function FolderManager({ children, saved, actions, store, onManageSource 
         .map((r) => ({ root, path: r.path, readonly: r.kind === 'prompt', count: r.count })),
     )
   const allMounted = showcase && demo.folders.every((f) => !demo.available(f.id).length)
-  const [screen, setScreen] = useState<'list' | 'settings' | 'wizard'>(() =>
-    location.hash === '#folder-tree' ? 'wizard' : 'list',
-  )
   const [editing, edit] = useState<Edit>()
   const [expanded, expand] = useState<string>()
   const [status, notify] = useState('')
@@ -493,6 +527,73 @@ export function FolderManager({ children, saved, actions, store, onManageSource 
           </button>
         </div>
       </div>
+      {batchJob && (
+        <section
+          className={'batchImportBanner' + (batchJob.running ? ' running' : '')}
+          aria-label="批量导入进度"
+          role="status"
+        >
+          <div className="batchImportHead">
+            <strong>
+              {batchJob.running
+                ? `正在后台批量导入 · ${batchJob.done} / ${batchJob.total}（${Math.round(
+                    (batchJob.done * 100) / Math.max(1, batchJob.total),
+                  )}%）`
+                : batchJob.cancelled
+                  ? `已停止批量导入 · 已处理 ${batchJob.done} / ${batchJob.total}`
+                  : `批量导入已完成 · 共处理 ${batchJob.done} / ${batchJob.total}`}
+            </strong>
+            {batchJob.running ? (
+              <button
+                className="soft"
+                disabled={stoppingBatch || batchJob.cancelled}
+                onClick={() => {
+                  setStoppingBatch(true)
+                  void request<{ job: BatchImportJob | null }>('batchImportCancel')
+                    .then((res) => setBatchJob(res.job))
+                    .finally(() => setStoppingBatch(false))
+                }}
+              >
+                {batchJob.cancelled ? '正在等待当前目录结束…' : '停止后续导入'}
+              </button>
+            ) : (
+              <button
+                className="soft"
+                onClick={() =>
+                  void request('batchImportDismiss').then(() => {
+                    setBatchJob(null)
+                    reload((n) => n + 1)
+                  })
+                }
+              >
+                关闭提示
+              </button>
+            )}
+          </div>
+          <progress value={batchJob.done} max={Math.max(1, batchJob.total)} aria-label="批量导入进度" />
+          <p className="batchImportStats">
+            {batchJob.running && batchJob.current ? `当前扫描：${batchJob.current} · ` : ''}
+            已新增 {batchJob.addedFolders} 个文件夹、{batchJob.addedMedia.toLocaleString()} 项影像
+            {batchJob.skipped > 0 ? ` · 跳过 ${batchJob.skipped} 处` : ''}
+            {batchJob.failed > 0 ? ` · 失败 ${batchJob.failed} 处` : ''}
+          </p>
+          {batchJob.running && (
+            <small>后台持续执行，刷新页面或切换到图库/人物页面均不会中断，且绝不修改磁盘原件。</small>
+          )}
+          {batchJob.errors.length > 0 && (
+            <details>
+              <summary>查看未成功项（{batchJob.errors.length}）</summary>
+              <ul>
+                {batchJob.errors.map((e, i) => (
+                  <li key={i}>
+                    {e.label}：{e.error}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      )}
       {failure && (
         <p role="alert" className="mountWarning">
           {failure} <button onClick={() => reload((v) => v + 1)}>重试</button>

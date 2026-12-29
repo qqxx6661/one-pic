@@ -40,6 +40,22 @@ export type Folder = FolderInfo & {
 }
 export type Inventory = { roots: Remote[]; scannedAt: number }
 export type Preview = { resume?: boolean; root: Remote; rows: Row[]; base: Choice; protectedRows: string[] }
+export type BatchImportJob = {
+  id: number
+  running: boolean
+  cancelled: boolean
+  total: number
+  done: number
+  addedTargets: number
+  addedFolders: number
+  addedMedia: number
+  skipped: number
+  failed: number
+  current: string | null
+  startedAt: number
+  finishedAt: number | null
+  errors: { label: string; error: string }[]
+}
 export function fromDisk(info: Remote, preview?: Preview): Folder {
   const rows = preview?.rows ?? info.rows
   const tree = {

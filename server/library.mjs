@@ -497,6 +497,100 @@ export async function library(
     uploadTimer.unref()
   }
   let closed = false
+  let batchImport = null
+  const batchSnapshot = () =>
+    batchImport
+      ? {
+          id: batchImport.id,
+          running: batchImport.running,
+          cancelled: batchImport.cancelled,
+          total: batchImport.total,
+          done: batchImport.done,
+          addedTargets: batchImport.addedTargets,
+          addedFolders: batchImport.addedFolders,
+          addedMedia: batchImport.addedMedia,
+          skipped: batchImport.skipped,
+          failed: batchImport.failed,
+          current: batchImport.current,
+          startedAt: batchImport.startedAt,
+          finishedAt: batchImport.finishedAt,
+          errors: batchImport.errors.slice(0, 20),
+        }
+      : null
+
+  async function runBatchImport(job, items, kind) {
+    try {
+      for (const item of items) {
+        if (closed || job.cancelled) break
+        job.current = item.label
+        try {
+          await exclusive(async () => {
+            if (closed || job.cancelled) return
+            const inv = await rules.preview({ mount: item.mount, base: item.base })
+            if (inv.resume) {
+              await rules.configure(
+                {
+                  mount: inv.root.id,
+                  revision: inv.root.version,
+                  base: inv.base,
+                  resume: true,
+                  changes: [],
+                },
+                () => !closed,
+                scan,
+              )
+              job.addedTargets++
+              job.addedMedia += lastScan?.added ?? 0
+              return
+            }
+            if (!inv.rows.length || (kind === 'inbox' && inv.rows.every((r) => !r.canWrite))) {
+              job.skipped++
+              return
+            }
+            const changes = inv.rows.map((r) => {
+              const role = r.canWrite ? kind : 'album'
+              const leaf = r.path ? r.path.split('/').at(-1) : inv.root.name
+              return {
+                path: r.path,
+                token: r.token,
+                role,
+                name: (leaf || inv.root.name).slice(0, 60),
+                access: !r.canWrite ? 'ro' : role === 'inbox' ? 'rw' : 'ro',
+              }
+            })
+            await rules.configure(
+              {
+                mount: inv.root.id,
+                base: inv.base,
+                revision: inv.root.version,
+                confirmRemove: false,
+                confirmWrite: changes.some((c) => c.access === 'rw'),
+                changes,
+              },
+              () => !closed,
+              scan,
+            )
+            job.addedTargets++
+            job.addedFolders += inv.rows.length
+            job.addedMedia += lastScan?.added ?? 0
+          })
+        } catch (err) {
+          job.failed++
+          if (job.errors.length < 20)
+            job.errors.push({ label: item.label, error: err?.message || '导入失败' })
+        } finally {
+          job.done++
+        }
+        // Yield briefly so interactive requests (page browsing, status checks) stay responsive.
+        await sleep(10)
+      }
+    } finally {
+      job.running = false
+      job.current = null
+      job.finishedAt = Date.now()
+    }
+  }
+
   function exclusive(fn) {
     const result = tail.then(() => {
       if (closed) throw Error('Library closed')
@@ -632,6 +726,58 @@ export async function library(
       })
     },
     async organize(data, scope, actor, valid = () => true) {
+      if (
+        ['batchImportStatus', 'batchImportCancel', 'batchImportDismiss', 'batchImportStart'].includes(
+          data.action,
+        )
+      ) {
+        check(valid(), 401)
+        check(!scope, 403)
+        if (data.action === 'batchImportStatus') return { job: batchSnapshot() }
+        if (data.action === 'batchImportCancel') {
+          if (batchImport?.running) batchImport.cancelled = true
+          return { job: batchSnapshot() }
+        }
+        if (data.action === 'batchImportDismiss') {
+          if (batchImport && !batchImport.running) batchImport = null
+          return { job: batchSnapshot() }
+        }
+        if (batchImport?.running) throw Object.assign(Error('已有批量导入任务正在进行'), { status: 409 })
+        const kind = data.kind === 'inbox' ? 'inbox' : 'album'
+        check(Array.isArray(data.items) && data.items.length > 0 && data.items.length <= 500, 400)
+        const items = data.items.map((item) => {
+          check(item && typeof item.mount === 'string' && item.mount.length > 0, 400)
+          const label =
+            typeof item.label === 'string' && item.label.trim() ? item.label.trim().slice(0, 80) : item.mount
+          return {
+            mount: item.mount,
+            base:
+              item.base && typeof item.base.relative === 'string' && typeof item.base.token === 'string'
+                ? { relative: item.base.relative, token: item.base.token }
+                : undefined,
+            label,
+          }
+        })
+        const job = {
+          id: Date.now(),
+          running: true,
+          cancelled: false,
+          total: items.length,
+          done: 0,
+          addedTargets: 0,
+          addedFolders: 0,
+          addedMedia: 0,
+          skipped: 0,
+          failed: 0,
+          current: items[0].label,
+          startedAt: Date.now(),
+          finishedAt: null,
+          errors: [],
+        }
+        batchImport = job
+        void runBatchImport(job, items, kind)
+        return { job: batchSnapshot() }
+      }
       await prepare(true)
       return exclusive(async () => {
         check(valid(), 401)

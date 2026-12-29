@@ -3,7 +3,7 @@ import { ArrowUp, CheckSquare, ChevronRight, FolderOpen, FolderPlus, LockKeyhole
 import { desktop } from './library'
 import type { Choice, BrowsePage, useFolders } from './Folders'
 import { leafName, type Role } from './demoTree'
-import { configure, fromDisk, pathFor, request, type Folder, type Preview } from './directoryModel'
+import { fromDisk, pathFor, request, type BatchImportJob, type Folder, type Preview } from './directoryModel'
 import { DirectorySearch } from './DemoFolderTree'
 
 export function DirectorySource({
@@ -85,60 +85,16 @@ export function DirectorySource({
 
   async function batchAddTargets(targets: Array<{ root: Folder; base?: Choice; label: string }>) {
     if (!targets.length) return
-    let addedTargets = 0
-    let addedFolders = 0
-    const skipped: string[] = []
-    for (let i = 0; i < targets.length; i++) {
-      const item = targets[i]
-      setProgress(`正在添加 (${i + 1} / ${targets.length})：${item.label}…`)
-      try {
-        const result = await request<Preview>('previewFolders', {
-          mount: item.root.id,
-          base: item.base,
-        })
-        if (result.resume) {
-          await request('saveFolders', {
-            mount: result.root.id,
-            revision: result.root.version,
-            base: result.base,
-            resume: true,
-            changes: [],
-          })
-          addedTargets++
-          continue
-        }
-        if (!result.rows.length) {
-          skipped.push(item.label)
-          continue
-        }
-        if (kind === 'inbox' && result.rows.every((r) => !r.canWrite)) {
-          skipped.push(item.label)
-          continue
-        }
-        const diskRoot = fromDisk(result.root, result)
-        await configure(
-          diskRoot,
-          result.rows.map((r) => {
-            const role: Role = r.canWrite ? kind : 'album'
-            return {
-              path: r.path,
-              role,
-              name: leafName(r.path) || diskRoot.name,
-              access: !r.canWrite ? 'ro' : role === 'inbox' ? 'rw' : 'ro',
-            }
-          }),
-        )
-        addedTargets++
-        addedFolders += result.rows.length
-      } catch {
-        skipped.push(item.label)
-      }
-    }
-    if (!addedTargets) throw Error('所选目录没有可新添加的文件夹，或权限不满足要求。')
-    resumed(
-      `已批量添加 ${addedTargets} 处来源${addedFolders ? `（共 ${addedFolders} 个文件夹）` : ''}` +
-        (skipped.length ? `，跳过 ${skipped.length} 处` : ''),
-    )
+    setProgress(`正在提交 ${targets.length} 处来源到后台导入队列…`)
+    await request<{ job: BatchImportJob }>('batchImportStart', {
+      kind,
+      items: targets.map((item) => ({
+        mount: item.root.id,
+        base: item.base,
+        label: item.label,
+      })),
+    })
+    resumed(`已启动后台批量导入（共 ${targets.length} 处来源），刷新页面不会中断`)
   }
 
   const isRootAdded = (root: Folder) => !!root.disk?.info.selection.some((c) => !c.relative)
