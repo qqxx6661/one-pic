@@ -10,18 +10,20 @@ import {
   Film,
   Images,
   Play,
+  ScanFace,
   ScanText,
   Clapperboard,
 } from 'lucide-react'
 import { Batch } from './Batch'
 import { Disclosure } from './Disclosure'
+import { PeoplePanel } from './People'
 import type { useFolders } from './Folders'
 import type { Inference } from './Inference'
 import type { Ocr } from './Ocr'
 import { Priorities } from './Queue'
 import { remaining, queueRows, type QueueRow, type Plugin } from './queueSummary'
 
-export type TaskPanel = 'text' | 'photo' | 'video' | 'duplicates' | 'scenes'
+export type TaskPanel = 'text' | 'photo' | 'video' | 'duplicates' | 'scenes' | 'faces'
 export type QueueOptions = {
   open: (item: Media, items: Media[]) => void
   photos: number
@@ -33,6 +35,7 @@ export type QueueOptions = {
   panel?: TaskPanel
   select: (key?: TaskPanel) => void
   search: () => void
+  openPeople?: (personId?: number) => void
 }
 type Props = QueueOptions & {
   ai: Inference
@@ -52,12 +55,15 @@ export function TaskCenter({
   clearTarget,
   select,
   search,
+  openPeople,
   settings,
   children,
 }: Props) {
   const [resuming, busy] = useState(false)
   const [resumeError, report] = useState('')
-  const indexes = [ai, ai.clips, ai.duplicates, ai.scenes].filter((control) => control.status?.installed)
+  const indexes = [ai, ai.clips, ai.faces, ai.duplicates, ai.scenes].filter(
+    (control) => control.status?.installed,
+  )
   const text = !!ocr.status?.engine
   const paused = indexes.filter((control) => control.status?.configured && control.status.suspended)
   const resumeText = text && ocr.status?.suspended
@@ -169,11 +175,13 @@ export function TaskCenter({
             ? Clapperboard
             : index?.duplicate
               ? Copy
-              : index
-                ? index.video
-                  ? Film
-                  : Images
-                : ScanText
+              : index?.face
+                ? ScanFace
+                : index
+                  ? index.video
+                    ? Film
+                    : Images
+                  : ScanText
         }
         color={index ? 'blue' : 'green'}
         status={status}
@@ -241,6 +249,11 @@ export function TaskCenter({
                   ' 秒'
                 : ''}
             </p>
+            <Batch ocr={ocr} store={store} vision={index} />
+          </div>
+        ) : index?.face ? (
+          <div className="indexTasks">
+            <PeoplePanel open={open} compact onOpenFullPage={openPeople} />
             <Batch ocr={ocr} store={store} vision={index} />
           </div>
         ) : index?.duplicate ? (

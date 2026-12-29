@@ -4,6 +4,7 @@ import { Modal } from './components/Modal'
 import { AlbumsView } from './components/AlbumsView'
 import { SearchView } from './components/SearchView'
 import { GalleryGrid } from './components/GalleryGrid'
+import { PeoplePanel } from './People'
 import { desktop } from './library'
 import { version as appVersion } from '../package.json'
 import { useInference, usePictureSearch } from './Inference'
@@ -30,6 +31,7 @@ import {
   Plus,
   Check,
   UserRound,
+  ScanFace,
   Puzzle,
   ShieldCheck,
   Album as Albums,
@@ -79,6 +81,7 @@ import './journal.css'
 const primary = [
   ['图库', Images],
   ['相册', Albums],
+  ['人物', ScanFace],
   ['视频', Video],
   ['收藏', Heart],
 ] as const
@@ -118,6 +121,7 @@ const links: Record<Page, string> = {
   收藏: '#favorites',
   待整理: '#inbox',
   相册: '#albums',
+  人物: '#people',
   文件夹管理: '#folders',
   超级搜索: '#search',
   资源监控: '#resources',
@@ -130,6 +134,7 @@ const panelLinks: Record<TaskPanel, string> = {
   video: '#video-index',
   duplicates: '#duplicates',
   scenes: '#scenes',
+  faces: '#faces',
 }
 function demoPanel(): TaskPanel | undefined {
   if (!showcase) return
@@ -168,6 +173,7 @@ function App({
 }) {
   const reader = user?.role === 'reader'
   const [accessUser, setAccessUser] = useState<string>()
+  const [selectedPersonId, setSelectedPersonId] = useState<number>()
   const [folderVisit, resetFolders] = useState(0)
   const [page, setPage] = useState<Page>(() =>
     device && !device.sources.some((s) => s.items.length) ? '文件夹管理' : demoPage(),
@@ -812,7 +818,10 @@ function App({
     setAlbum(id)
     window.scrollTo(0, 0)
   }
-  const tabs = [...primary, ...(managed ? [['待整理', Inbox] as const] : [])].map(([name, Icon]) => (
+  const tabs = [
+    ...primary.filter(([name]) => name !== '人物' || !!ai.faces.status?.installed),
+    ...(managed ? [['待整理', Inbox] as const] : []),
+  ].map(([name, Icon]) => (
     <button key={name} aria-current={page === name ? 'page' : undefined} onClick={() => go(name)}>
       <Icon size={20} />
       {name}
@@ -946,10 +955,12 @@ function App({
         <nav aria-label="全部功能">
           {nav
             .filter(([name]) =>
-              reader
-                ? ['图库', '视频', '收藏', '相册', '待整理', '超级搜索'].includes(name)
-                : managed ||
-                  ((!mac || name !== '插件中心') && !['资源监控', '账号管理', '待整理'].includes(name)),
+              name === '人物'
+                ? !!ai.faces.status?.installed
+                : reader
+                  ? ['图库', '视频', '收藏', '相册', '待整理', '超级搜索'].includes(name)
+                  : managed ||
+                    ((!mac || name !== '插件中心') && !['资源监控', '账号管理', '待整理'].includes(name)),
             )
             .map(([name, Icon]) => (
               <div key={name}>
@@ -1241,6 +1252,13 @@ function App({
               </div>
             </FolderPicker>
           ))}
+        {page === '人物' && managed && (
+          <PeoplePanel
+            open={(item, items) => open(item, 0, items)}
+            selectedPersonId={selectedPersonId}
+            onSelectPerson={setSelectedPersonId}
+          />
+        )}
         {managed && !reader && page === '资源监控' && (
           <section className="tool">
             <div className="heading">
@@ -1274,6 +1292,10 @@ function App({
                     search: () => {
                       go('超级搜索')
                       setMode('画面')
+                    },
+                    openPeople: (personId) => {
+                      setSelectedPersonId(personId)
+                      go('人物')
                     },
                   }
                 : undefined
@@ -1325,6 +1347,15 @@ function App({
                   selectPanel('duplicates')
                   setCompareTarget({ item, exact })
                 }
+          }
+          openPerson={
+            managed
+              ? (personId) => {
+                  setFocus(null)
+                  setSelectedPersonId(personId)
+                  go('人物')
+                }
+              : undefined
           }
           related={(item) => {
             // Keep the current browsing context, even when the match is outside this album.

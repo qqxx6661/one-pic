@@ -6,6 +6,7 @@ import {
   Cpu,
   MemoryStick,
   HardDrive,
+  ScanFace,
   ScanText,
   Film,
   Clapperboard,
@@ -100,15 +101,24 @@ export type Report = {
     counts: { complete?: number; queued?: number; running?: number }
   }
   videoVision?: Report['vision']
+  faces?: Report['vision']
   duplicates?: Report['vision']
   scenes?: Report['vision']
   splitVideo?: boolean
-  pluginBytes: { ocr: number; vision: number; video?: number; duplicates?: number; scenes?: number }
+  pluginBytes: {
+    ocr: number
+    vision: number
+    video?: number
+    faces?: number
+    duplicates?: number
+    scenes?: number
+  }
   workers: {
     previews: Worker
     ocr: Worker
     vision?: Worker
     video?: Worker
+    faces?: Worker
     duplicates?: Worker
     scenes?: Worker
   }
@@ -517,6 +527,7 @@ export function Resources({ ocr, folders }: { ocr: Ocr; folders: () => void }) {
           [
             ['照片画面检索', Images, data.vision, workers.vision, data.pluginBytes.vision],
             ['视频画面检索', Film, data.videoVision, workers.video, data.pluginBytes.video],
+            ['人脸识别', ScanFace, data.faces, workers.faces, data.pluginBytes.faces],
             ['视频智能分段', Clapperboard, data.scenes, workers.scenes, data.pluginBytes.scenes],
             ['重复与相似照片', Copy, data.duplicates, workers.duplicates, data.pluginBytes.duplicates],
           ] as const
@@ -535,13 +546,15 @@ export function Resources({ ocr, folders }: { ocr: Ocr; folders: () => void }) {
                     ? (desktop ? '本机' : '主容器') + ' · CPU 镜头检测与预览'
                     : name === '重复与相似照片'
                       ? (desktop ? '本机' : '主容器') + ' · CPU 文件指纹和画面特征'
-                      : name === '视频画面检索'
-                        ? desktop
-                          ? '本机 · 抽帧与画面编码'
-                          : '主容器抽帧 · AI 容器编码'
-                        : desktop
-                          ? '本机 · 照片和查询文字编码'
-                          : 'AI 容器 · 照片和查询文字编码'
+                      : name === '人脸识别'
+                        ? (desktop ? '本机' : 'AI 容器') + ' · CPU 人脸检测与特征提取'
+                        : name === '视频画面检索'
+                          ? desktop
+                            ? '本机 · 抽帧与画面编码'
+                            : '主容器抽帧 · AI 容器编码'
+                          : desktop
+                            ? '本机 · 照片和查询文字编码'
+                            : 'AI 容器 · 照片和查询文字编码'
                 }
                 meter={meter ?? emptyWorker}
                 storage={storage ?? 0}

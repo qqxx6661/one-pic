@@ -100,7 +100,14 @@ test('failed OCR items are paged, survive restart and retry only failed rows whi
   await open()
   assert.deepEqual(lib.queuePolicy(), {
     automatic: false,
-    order: ['onepic.video', 'onepic.ocr', 'onepic.vision', 'onepic.duplicates', 'onepic.scenes'],
+    order: [
+      'onepic.video',
+      'onepic.ocr',
+      'onepic.vision',
+      'onepic.duplicates',
+      'onepic.scenes',
+      'onepic.faces',
+    ],
   })
   const again = await failures('list')
   assert.equal(again.items[0].cause, 'legacy')

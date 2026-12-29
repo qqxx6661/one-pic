@@ -1,9 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ScanText, Images, Copy, ChevronDown, ChevronRight, type LucideIcon } from 'lucide-react'
+import { ScanFace, ScanText, Images, Copy, ChevronDown, ChevronRight, type LucideIcon } from 'lucide-react'
 import { operation } from './operations'
 import type { Media } from './library'
 import { OcrActions, type Ocr } from './Ocr'
 import { Poster } from './Previews'
+import { FaceAvatar } from './People'
 import './insights.css'
 
 const states = {
@@ -32,6 +33,15 @@ export type Insights = {
   timeline?: { previous: number | null; next: number | null }
   vision?: Results<{ atMs: number; labels: string[] }>
   related?: Results<{ item: Media; exact: boolean }>
+  faces?: Results<{
+    faceId: number
+    personId: number | null
+    name: string
+    hidden: boolean
+    box: [number, number, number, number]
+    score: number
+    poster: string
+  }>
 }
 
 function Block({
@@ -66,10 +76,11 @@ type Props = {
   jump: (at: number) => void
   related: (m: Media) => void
   compare?: (exact: boolean) => void
+  openPerson?: (personId: number) => void
   enabled: boolean
 }
 type Cursor = 'textAfter' | 'frameAfter' | 'offset'
-export function PluginDetails({ item, ocr, pos, duration, jump, related, compare, enabled }: Props) {
+export function PluginDetails({ item, ocr, pos, duration, jump, related, compare, openPerson, enabled }: Props) {
   const [lane, setLane] = useState<Lane>('all')
   const [cursor, setCursor] = useState(() => Math.floor(pos * 1000))
   const [pages, setPages] = useState<Record<Cursor, number[]>>({ textAfter: [], frameAfter: [], offset: [] })
@@ -105,7 +116,7 @@ export function PluginDetails({ item, ocr, pos, duration, jump, related, compare
         setData(result)
         setError('')
         if (
-          [result.text, result.related, result.vision, result.scenes].some(
+          [result.text, result.related, result.vision, result.scenes, result.faces].some(
             (r) => r?.state === 'running' || r?.state === 'queued',
           )
         )
@@ -136,7 +147,7 @@ export function PluginDetails({ item, ocr, pos, duration, jump, related, compare
       </p>
     )
   if (!data) return <p role="status">正在读取插件结果…</p>
-  const { text, vision, related: matches } = data
+  const { text, vision, related: matches, faces } = data
   function pager(name: Cursor, next: number | null) {
     const history = pages[name]
     if (!history.length && next === null) return null
@@ -218,6 +229,26 @@ export function PluginDetails({ item, ocr, pos, duration, jump, related, compare
             return <div key={frame.atMs}>{tags}</div>
           })}
           {pager('frameAfter', vision.next)}
+        </Block>
+      )}
+      {faces && (
+        <Block icon={ScanFace} title="人脸识别" state={faces.state}>
+          {faces.state === 'complete' && !faces.entries.length && <p>未检测到人脸</p>}
+          {!!faces.entries.length && (
+            <div className="faceChips">
+              {faces.entries.map((f) => (
+                <button
+                  key={f.faceId}
+                  className="faceChip"
+                  disabled={!f.personId || !openPerson}
+                  onClick={() => f.personId && openPerson?.(f.personId)}
+                >
+                  <FaceAvatar poster={f.poster} box={f.box} size={32} alt={f.name || '未命名人物'} />
+                  <span>{f.name || (f.personId ? `未命名 #${f.personId}` : '未分组')}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </Block>
       )}
       {matches && (

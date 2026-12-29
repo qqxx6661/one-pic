@@ -26,7 +26,7 @@ function labels(bytes) {
     .map((x) => x.label)
 }
 
-export function createInsights(db, ocr) {
+export function createInsights(db, ocr, faces) {
   const installed = db.prepare('SELECT engine FROM plugin_installs WHERE plugin=?')
   const task = db.prepare(
     `SELECT state,suspended FROM tasks LEFT JOIN plugin_settings USING(plugin) WHERE plugin=? AND id=?`,
@@ -81,7 +81,7 @@ export function createInsights(db, ocr) {
   function page(rows, map) {
     return { entries: rows.slice(0, 8).map(map), next: rows.length > 8 ? rows[7].atMs : null }
   }
-  return function insights(item, data, scope, describe, thumbnails) {
+  return function insights(item, data, scope, describe, thumbnails, owner = '') {
     const { id, video, version } = item
     const {
       textAfter = -1,
@@ -169,6 +169,13 @@ export function createInsights(db, ocr) {
         state: state('onepic.duplicates', id),
         entries,
         next: rows.length > 6 ? offset + 6 : null,
+      }
+    }
+    if (!video && faces?.enabled()) {
+      result.faces = {
+        state: state('onepic.faces', id),
+        entries: faces.mediaFaces(owner, scope, id, version, thumbnails) ?? [],
+        next: null,
       }
     }
     return result

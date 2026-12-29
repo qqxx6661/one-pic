@@ -147,7 +147,7 @@ export async function handleMediaRoutes(ctx) {
       return send(400), true
     await catalog.prepare(true)
     if (!valid()) return send(401), true
-    const result = await catalog.insights(data, scope)
+    const result = await catalog.insights(data, scope, session.user.id)
     if (!valid()) return send(401), true
     result ? json(result) : send(404)
     return true

@@ -375,6 +375,7 @@ export function resourceReport(database, sample = loadSampler(), ai) {
       if (ai) {
         workers.vision = combine('vision', remote?.vision)
         workers.video = combine('video', remote?.video)
+        workers.faces = combine('faces', remote?.faces)
       }
       if (workersStarted('scenes')) workers.scenes = combine('scenes')
       if (workersStarted('duplicates')) workers.duplicates = combine('duplicates')

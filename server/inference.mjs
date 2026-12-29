@@ -10,14 +10,14 @@ export function localInference(socket = '/run/onepic-ai/worker.sock') {
       let bytes = 0
       const timer = setTimeout(
         () => client.destroy(Object.assign(Error('Inference timeout'), { code: 'ETIMEDOUT' })),
-        kind === 'status' ? 1200 : kind === 'ocr' ? 110000 : 40000,
+        kind === 'status' ? 1200 : kind === 'ocr' ? 110000 : kind === 'faces' ? 60000 : 40000,
       )
       client.once('connect', () => {
         client.write(kind + ' ' + data.length + '\n')
         if (data.length) client.write(data)
       })
       client.on('data', (chunk) => {
-        if ((bytes += chunk.length) > 128 * 1024) client.destroy(Error('Oversized result'))
+        if ((bytes += chunk.length) > 256 * 1024) client.destroy(Error('Oversized result'))
         else chunks.push(chunk)
       })
       client.on('error', reject)

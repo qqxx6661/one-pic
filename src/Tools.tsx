@@ -4,7 +4,7 @@ import { Disclosure } from './Disclosure'
 import { TaskCenter, type QueueOptions, type TaskPanel } from './TaskCenter'
 import { useState, type ReactNode } from 'react'
 import { EnhancedText, VisionPlugin, type Inference } from './Inference'
-import { ScanFace, ScanText, Images, Sparkles, Film, ShieldCheck, Plug } from 'lucide-react'
+import { ScanText, Images, Sparkles, Film, ShieldCheck, Plug } from 'lucide-react'
 import { initialFeatures, showcase, type Feature, type Features, type Media } from './library'
 import { Colab } from './Colab'
 import type { Ocr } from './Ocr'
@@ -181,21 +181,15 @@ function OfflinePlugins({ ai, queues, tab, choose, show, toggle, children }: Off
   const ocrOn = !!ocr.status?.engine
   const visionOn = ai.status?.installed
   const videoOn = ai.clips.status?.installed
+  const faceOn = ai.faces.status?.installed
   const sceneOn = ai.scenes.status?.installed
   const duplicateOn = ai.duplicates.status?.installed
   const gpu = ai.status?.hardware
-  const total = [gpu?.enabled, ocrOn, visionOn, videoOn, sceneOn, duplicateOn].filter((v) => v !== undefined)
+  const total = [gpu?.enabled, ocrOn, visionOn, videoOn, faceOn, sceneOn, duplicateOn].filter(
+    (v) => v !== undefined,
+  )
   const count = total.filter(Boolean).length
-  const planned = [
-    ...capabilities.filter((c) => c.key === 'summary'),
-    {
-      key: 'faces',
-      title: '人物分组',
-      icon: ScanFace,
-      color: 'green',
-      description: '在本地 CPU 识别相似人脸并自动分组，由你确认和命名，无需 GPU。照片和人脸特征均不外发。',
-    },
-  ]
+  const planned = [...capabilities.filter((c) => c.key === 'summary')]
   return (
     <section className="tool pluginPage">
       <div className="heading">
@@ -294,10 +288,11 @@ function OfflinePlugins({ ai, queues, tab, choose, show, toggle, children }: Off
             </TaskCenter>
           ) : (
             <>
-              {(!ocrOn || visionOn === false || videoOn === false) && <h2>画面与文字识别</h2>}
+              {(!ocrOn || visionOn === false || videoOn === false || faceOn === false) && <h2>画面与文字识别</h2>}
               {!ocrOn && textPlugin()}
               {visionOn === false && <VisionPlugin ai={ai} changed={changed('photo')} />}
               {videoOn === false && <VisionPlugin ai={ai.clips} changed={changed('video')} />}
+              {faceOn === false && <VisionPlugin ai={ai.faces} changed={changed('faces')} />}
               {sceneOn === false && (
                 <>
                   <h2>视频</h2>

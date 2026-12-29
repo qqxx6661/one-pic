@@ -5,6 +5,10 @@ const inferenceRoutes = new Set([
   '/api/v1/duplicates/groups',
   '/api/v1/duplicates/batch',
   '/api/v1/scenes/batch',
+  '/api/v1/faces/batch',
+  '/api/v1/faces/people',
+  '/api/v1/faces/media',
+  '/api/v1/faces/manage',
   '/api/v1/inference',
   '/api/v1/search/vision',
   '/api/v1/vision/batch',
@@ -24,6 +28,7 @@ export async function handlePluginRoutes(ctx) {
     database,
     maintenanceOptions,
     reader,
+    session,
     scope,
     permitted,
     valid,
@@ -113,6 +118,7 @@ export async function handlePluginRoutes(ctx) {
       schedule: catalog.schedule.status(),
       pluginBytes: catalog.pluginBytes(),
       vision: ai ? catalog.vision.status() : undefined,
+      faces: ai ? catalog.faces.status() : undefined,
       duplicates: catalog.duplicates.status(),
       scenes: catalog.scenes.status(),
       videoVision: ai ? catalog.vision.video.status() : undefined,
@@ -131,6 +137,7 @@ export async function handlePluginRoutes(ctx) {
       enhanced: ocr.enhanced,
       ...vision.status(),
       video: vision.video.status(),
+      faces: catalog.faces.status(),
       duplicates: catalog.duplicates.status(),
       scenes: catalog.scenes.status(),
     })
@@ -145,6 +152,7 @@ export async function handlePluginRoutes(ctx) {
           online: info.online,
           ...visible(info),
           video: visible(info.video),
+          faces: visible(info.faces),
         }),
         true
       )
@@ -153,7 +161,7 @@ export async function handlePluginRoutes(ctx) {
     if (req.headers['content-type'] !== 'application/json') return send(415), true
     const { data, error } = await readJson(req, 32 * 1024)
     if (error || !data || typeof data !== 'object') return send(error || 400), true
-    if (data.target !== undefined && !['photo', 'video', 'duplicates', 'scenes'].includes(data.target))
+    if (data.target !== undefined && !['photo', 'video', 'duplicates', 'scenes', 'faces'].includes(data.target))
       return send(400), true
     await catalog.prepare(true)
     if (!valid()) return send(401), true
@@ -161,6 +169,13 @@ export async function handlePluginRoutes(ctx) {
       if (path === '/api/v1/duplicates/groups') return json(catalog.duplicateGroups(data)), true
       if (path === '/api/v1/duplicates/batch') return json(await catalog.duplicateBatch(data)), true
       if (path === '/api/v1/scenes/batch') return json(await catalog.sceneBatch(data)), true
+      if (path === '/api/v1/faces/people')
+        return json(catalog.facePeople(session.user.id, scope, data)), true
+      if (path === '/api/v1/faces/media')
+        return json(catalog.facePersonMedia(session.user.id, scope, data)), true
+      if (path === '/api/v1/faces/manage')
+        return json(await catalog.faceManage(session.user.id, scope, data)), true
+      if (path === '/api/v1/faces/batch') return json(await catalog.faceBatch(data)), true
       const local =
         data.target === 'scenes'
           ? catalog.scenes
@@ -212,12 +227,20 @@ export async function handlePluginRoutes(ctx) {
         if (data.target === 'video' || !ocr.setEnhanced(data.enabled)) return send(400), true
       } else {
         if (data.discard && (data.action !== 'uninstall' || data.confirm !== 'discard')) return send(400), true
-        if (!(data.target === 'video' ? vision.video : vision).configure(data.action, data.discard))
+        if (
+          !(
+            data.target === 'video'
+              ? vision.video
+              : data.target === 'faces'
+                ? catalog.faces
+                : vision
+          ).configure(data.action, data.discard)
+        )
           return send(400), true
       }
       return json(await state()), true
     } catch (err) {
-      send([400, 403, 409].includes(err.status) ? err.status : 503)
+      send([400, 403, 404, 409].includes(err.status) ? err.status : 503)
       return true
     }
   }

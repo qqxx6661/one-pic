@@ -933,6 +933,57 @@
 .sourceChoices .textBtn {
   margin: 10px 0 6px;
 }
+.sourceToolbar,
+.subBrowserHead,
+.subBatchBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-bottom: 10px;
+}
+.subBrowserHead {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--pale);
+}
+.subBrowserHead strong {
+  display: block;
+  font-size: 16px;
+}
+.subBrowserHead small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 2px;
+}
+.subDirRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.subDirRow > input[type='checkbox'] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+.subDirRow .mountOption {
+  flex: 1;
+  min-width: 0;
+}
+.sourceTag {
+  display: inline-block !important;
+  margin: 0 !important;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--pale);
+  color: var(--secondary);
+  font-size: 11px !important;
+  font-weight: 500;
+}
 
 .mountSource small.oldAlbumNote {
   color: var(--accent);

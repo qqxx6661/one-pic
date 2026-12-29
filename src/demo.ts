@@ -312,15 +312,23 @@ export function createDemo(samples: Media[], clock = Date.now) {
 
   const policy: QueuePolicy = {
     automatic: true,
-    order: ['onepic.ocr', 'onepic.vision', 'onepic.video', 'onepic.duplicates', 'onepic.scenes'],
+    order: [
+      'onepic.ocr',
+      'onepic.vision',
+      'onepic.video',
+      'onepic.duplicates',
+      'onepic.scenes',
+      'onepic.faces',
+    ],
   }
-  const queue = (): Queue => ({ installed: true, suspended: false, jobs: new Map() })
+  const queue = (installed = true): Queue => ({ installed, suspended: false, jobs: new Map() })
   const queues: Record<Plugin, Queue> = {
     'onepic.ocr': queue(),
     'onepic.vision': queue(),
     'onepic.video': queue(),
     'onepic.duplicates': queue(),
     'onepic.scenes': queue(),
+    'onepic.faces': queue(),
   }
   const text = queues['onepic.ocr']
   const video = queues['onepic.video']
@@ -620,6 +628,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
       online: true,
       enhanced,
       video: status('onepic.video'),
+      faces: status('onepic.faces'),
       duplicates: status('onepic.duplicates'),
       scenes: status('onepic.scenes'),
     }
@@ -753,7 +762,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
         modelFailures: 0,
       }
     }
-    const { video: videoVision, duplicates, scenes, ...vision } = inference(),
+    const { video: videoVision, faces, duplicates, scenes, ...vision } = inference(),
       recognized = status('onepic.ocr').counts.complete
     return {
       startedAt,
@@ -802,12 +811,14 @@ export function createDemo(samples: Media[], clock = Date.now) {
       previews: preview(),
       vision,
       videoVision,
+      faces,
       duplicates,
       scenes,
       pluginBytes: {
         ocr: recognized * 19400,
         vision: vision.counts.complete * 3072,
         video: videoVision.counts.complete * 12288,
+        faces: faces.counts.complete * 608,
         duplicates: duplicates.counts.complete * 388,
         scenes: scenes.counts.complete * 32,
       },
@@ -815,6 +826,7 @@ export function createDemo(samples: Media[], clock = Date.now) {
         ocr: worker('onepic.ocr', recognized, 83),
         vision: worker('onepic.vision', vision.counts.complete, 322),
         video: worker('onepic.video', videoVision.counts.complete, 351),
+        faces: worker('onepic.faces', faces.counts.complete, 160),
         duplicates: worker('onepic.duplicates', duplicates.counts.complete, 28),
         scenes: worker('onepic.scenes', scenes.counts.complete, 48),
         previews: worker('previews', cached, 50),
@@ -947,17 +959,28 @@ export function createDemo(samples: Media[], clock = Date.now) {
     }
     if (path === 'tasks/failures') return failures(d)
     if (path === 'duplicates/groups') return groups(String(d.kind), d.page, d.anchor)
+    if (path === 'faces/people')
+      return {
+        installed: queues['onepic.faces'].installed,
+        people: [],
+        summary: { named: 0, unnamed: 0, hidden: 0, totalFaces: 0 },
+      }
+    if (path === 'faces/media') return { person: { id: 1, name: '', hidden: false }, entries: [], next: null }
+    if (path === 'faces/manage') return { ok: true }
     const p =
       d.target === 'scenes'
         ? 'onepic.scenes'
         : d.target === 'duplicates'
           ? 'onepic.duplicates'
-          : d.target === 'video'
-            ? 'onepic.video'
-            : 'onepic.vision'
+          : d.target === 'faces'
+            ? 'onepic.faces'
+            : d.target === 'video'
+              ? 'onepic.video'
+              : 'onepic.vision'
     if (path === 'ocr/batch') return batch('onepic.ocr', d)
     if (path === 'scenes/batch') return batch('onepic.scenes', d)
     if (path === 'duplicates/batch') return batch('onepic.duplicates', d)
+    if (path === 'faces/batch') return batch('onepic.faces', d)
     if (path === 'vision/batch') return batch(p, d)
     if (path === 'ocr/status') return ocr()
     if (path.startsWith('ocr/')) {

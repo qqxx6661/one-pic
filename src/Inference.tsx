@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import { showcase, type Media } from './library'
 import type { Ocr, Scope, Manage } from './Ocr'
 import type { Pace } from './queueSummary'
-import { Images, Film, Copy, Clapperboard } from 'lucide-react'
+import { Images, Film, Copy, Clapperboard, ScanFace } from 'lucide-react'
 
 type IndexStatus = {
   stepMs?: number
@@ -33,6 +33,7 @@ type State = IndexStatus & {
   online: boolean
   enhanced: boolean
   video: IndexStatus
+  faces?: IndexStatus
   duplicates?: IndexStatus
   scenes?: IndexStatus
 }
@@ -72,7 +73,9 @@ export function useInference(enabled: boolean, ocr: Ocr) {
               data.scenes?.counts.queued ||
               data.scenes?.counts.running ||
               data.duplicates?.counts.queued ||
-              data.duplicates?.counts.running
+              data.duplicates?.counts.running ||
+              data.faces?.counts.queued ||
+              data.faces?.counts.running
               ? 2500
               : 10000,
           )
@@ -97,17 +100,20 @@ export function useInference(enabled: boolean, ocr: Ocr) {
     if (!r.ok) throw Error()
     return r.json()
   }
-  function controls(target: 'scenes' | 'duplicates' | 'video' | 'photo') {
+  function controls(target: 'scenes' | 'duplicates' | 'video' | 'photo' | 'faces') {
     const scene = target === 'scenes'
     const duplicate = target === 'duplicates'
+    const face = target === 'faces'
     const video = scene || target === 'video'
     const title = scene
       ? '视频智能分段'
       : duplicate
         ? '重复与相似照片'
-        : video
-          ? '视频画面检索'
-          : '照片画面检索'
+        : face
+          ? '人脸识别'
+          : video
+            ? '视频画面检索'
+            : '照片画面检索'
     async function installModels(download = false) {
       if (!desktop || pending) return
       busy(true)
@@ -177,7 +183,7 @@ export function useInference(enabled: boolean, ocr: Ocr) {
       signal?: AbortSignal,
     ) {
       const result = await post(
-        scene ? 'scenes/batch' : duplicate ? 'duplicates/batch' : 'vision/batch',
+        scene ? 'scenes/batch' : duplicate ? 'duplicates/batch' : face ? 'faces/batch' : 'vision/batch',
         { ...data, target },
         signal,
       )
@@ -199,7 +205,17 @@ export function useInference(enabled: boolean, ocr: Ocr) {
               online: true,
               enhanced: false,
             }
-          : video
+          : face
+            ? status?.faces && {
+                ...status.faces,
+                desktopModels: undefined,
+                download: undefined,
+                hardware: undefined,
+                configured: status.configured && !desktop,
+                online: status.online,
+                enhanced: false,
+              }
+            : video
             ? status?.video && {
                 ...status.video,
                 desktopModels: status.desktopModels,
@@ -212,6 +228,7 @@ export function useInference(enabled: boolean, ocr: Ocr) {
             : status,
       scene,
       duplicate,
+      face,
       video,
       title,
       pending,
@@ -224,6 +241,7 @@ export function useInference(enabled: boolean, ocr: Ocr) {
   return {
     ...controls('photo'),
     clips: controls('video'),
+    faces: controls('faces'),
     duplicates: controls('duplicates'),
     scenes: controls('scenes'),
     refresh: () => refresh((n) => n + 1),
@@ -265,9 +283,11 @@ export function VisionPlugin({ ai, changed }: { ai: VisionControl; changed: (ins
           ? '用 CPU 检测镜头变化，在视频详情中按时间浏览和跳转。原视频保持不变。'
           : ai.duplicate
             ? '计算文件指纹和画面特征，不调用画面检索模型。展开插件即可加入已有照片、查看分组和比较原片。不会自动删除或修改文件。'
-            : ai.video
-              ? '每 5 秒抽取一帧，可从搜索结果跳到最匹配的片段。可能漏掉短暂画面。与照片检索共用本地模型，单独排队，可断点续跑。'
-              : '为照片建立索引，然后到「超级搜索 → 画面」输入“海边的火车”或 “a dog”。'}
+            : ai.face
+              ? '在本地 AI 容器用纯 CPU（YuNet + SFace）检测照片人脸并保守聚类。你可以按人物浏览照片，自由命名、合并、拆分或隐藏路人。照片与特征均不外发。'
+              : ai.video
+                ? '每 5 秒抽取一帧，可从搜索结果跳到最匹配的片段。可能漏掉短暂画面。与照片检索共用本地模型，单独排队，可断点续跑。'
+                : '为照片建立索引，然后到「超级搜索 → 画面」输入“海边的火车”或 “a dog”。'}
       </p>
       {ai.scene ? (
         <p>
@@ -312,7 +332,12 @@ export function VisionPlugin({ ai, changed }: { ai: VisionControl; changed: (ins
         <p role="alert">推理服务未连接。连接恢复后自动续跑，手动暂停的任务保持暂停。</p>
       ) : (
         <p>
-          {!desktop && (ai.video ? '主容器抽帧，AI 容器负责画面编码。' : 'AI 容器负责照片和搜索文字编码。')}
+          {!desktop &&
+            (ai.face
+              ? 'AI 容器用纯 CPU 执行人脸检测与特征提取，无需 GPU。'
+              : ai.video
+                ? '主容器抽帧，AI 容器负责画面编码。'
+                : 'AI 容器负责照片和搜索文字编码。')}
           推理服务在线，模型空闲约 45 秒后释放。
         </p>
       )}
@@ -356,16 +381,18 @@ export function VisionPlugin({ ai, changed }: { ai: VisionControl; changed: (ins
     )
   return (
     <Disclosure
-      icon={ai.scene ? Clapperboard : ai.duplicate ? Copy : ai.video ? Film : Images}
+      icon={ai.scene ? Clapperboard : ai.duplicate ? Copy : ai.face ? ScanFace : ai.video ? Film : Images}
       title={ai.title}
       summary={
         ai.scene
           ? '按镜头变化定位视频片段 · CPU'
           : ai.duplicate
             ? '按文件内容和画面比对 · 仅在本机处理'
-            : ai.video
-              ? '按描述查找视频片段 · 每 5 秒采样'
-              : '用中英文描述搜索照片'
+            : ai.face
+              ? '本地 CPU 识别照片人脸并自动分组 · 无需 GPU'
+              : ai.video
+                ? '按描述查找视频片段 · 每 5 秒采样'
+                : '用中英文描述搜索照片'
       }
       status={state}
       tone="quiet"

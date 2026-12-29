@@ -768,7 +768,7 @@ function Wizard({
         {heading('选择文件夹', '只列出尚未添加的目录。一次最多导入 ' + directoryLimit + ' 个子文件夹。')}
         {!showcase && (
           <DirectorySource
-            resumed={() => close('已恢复原有扫描范围')}
+            resumed={(message) => close(message ?? '已恢复原有扫描范围')}
             kind={kind}
             roots={roots}
             store={store}

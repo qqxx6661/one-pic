@@ -44,6 +44,64 @@ def load(kind, root):
 
         return read
 
+    if kind == "faces":
+        import cv2
+
+        cv2.setNumThreads(1)
+        detector = cv2.FaceDetectorYN.create(
+            str(Path(root) / "face_detection_yunet_2023mar.onnx"),
+            "",
+            (320, 320),
+            0.72,
+            0.3,
+            500,
+        )
+        recognizer = cv2.FaceRecognizerSF.create(
+            str(Path(root) / "face_recognition_sface_2021dec.onnx"),
+            "",
+        )
+
+        def detect(data):
+            image = open_image(data)
+            if max(image.size) > 1280:
+                image.thumbnail((1280, 1280), Image.Resampling.BICUBIC)
+            rgb = np.asarray(image)
+            h, w = rgb.shape[:2]
+            if w < 32 or h < 32:
+                return {"faces": []}
+            bgr = np.ascontiguousarray(rgb[:, :, ::-1])
+            detector.setInputSize((w, h))
+            _, raw = detector.detect(bgr)
+            if raw is None or len(raw) == 0:
+                return {"faces": []}
+            candidates = []
+            for row in raw:
+                x, y, bw, bh = float(row[0]), float(row[1]), float(row[2]), float(row[3])
+                score = float(row[14])
+                if score < 0.72 or bw < 24 or bh < 24:
+                    continue
+                candidates.append((bw * bh, row, x, y, bw, bh, score))
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            faces = []
+            for _, row, x, y, bw, bh, score in candidates[:24]:
+                aligned = recognizer.alignCrop(bgr, row)
+                feat = recognizer.feature(aligned)[0].astype(np.float32)
+                norm = float(np.linalg.norm(feat))
+                if not np.isfinite(norm) or norm <= 0:
+                    continue
+                x0 = max(0.0, min(1.0, x / w))
+                y0 = max(0.0, min(1.0, y / h))
+                nw = max(0.0, min(1.0 - x0, bw / w))
+                nh = max(0.0, min(1.0 - y0, bh / h))
+                faces.append({
+                    "box": [round(x0, 4), round(y0, 4), round(nw, 4), round(nh, 4)],
+                    "score": round(score, 4),
+                    "embedding": (feat / norm).tolist(),
+                })
+            return {"faces": faces}
+
+        return detect
+
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = 1
     opts.inter_op_num_threads = 1

@@ -2,6 +2,10 @@
 
 一个面向个人 NAS 的私有图库。目标是在没有 GPU 和外部服务时也能浏览照片、播放视频。需要时再安装插件，按画面或文字找到视频里的具体时刻，读到能跳回原片的全片总结。
 
+**0.27.0**　[插件中心](https://qqxx6661.github.io/one-pic/?v=0.27.0#plugins) · [文件夹管理](https://qqxx6661.github.io/one-pic/?v=0.27.0#folders) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
+
+新增纯 CPU 本地「人脸识别」插件与「添加文件夹」交互升级：`onepic-ai` 推理容器内置 MIT 许可 YuNet 与 Apache 2.0 许可 SFace 离线模型（无需 GPU、不外发原片，空闲自动释放内存），支持照片人脸检测、保守增量聚类、独立「人物」页、头像实时裁切、命名/合并/拆分/隐藏及账号级权限隔离，并在照片详情直达人物照片。「添加文件夹」移除列表外层冗余的「选择子目录」文字，无子目录的挂载直达确认，有子目录的挂载点进后支持逐级浏览与批量勾选子目录，并支持多来源搜索与批量添加。
+
 **0.26.0**　[插件中心](https://qqxx6661.github.io/one-pic/?v=0.26.0#plugins) · [资源监控](https://qqxx6661.github.io/one-pic/?v=0.26.0#resources) · [GitHub Release](https://github.com/qqxx6661/one-pic/releases/latest) · [Mac](docs/mac.md) · [Windows](docs/windows.md) · [NAS 升级](docs/nas.md#从-github-拉取和升级)
 
 精简插件交互并将缩略图升级为内置核心能力：各插件展开后默认面向「整个图库」，主操作栏仅保留「补齐未处理」「暂停/恢复队列」「重新索引全部」及失败重试，按文件夹范围、媒体类型、清理索引和单条文件列表统一折叠至「高级选项」；将「缩略图」移出插件中心避免误卸载影响浏览体验，缓存设置（空闲自动生成、暂停/恢复、清空缓存）移至「资源监控 → 缩略图缓存（核心内置）」。

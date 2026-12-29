@@ -101,6 +101,9 @@ export function readerRoute(path, method) {
       '/api/v1/search/ocr',
       '/api/v1/ocr/status',
       '/api/v1/collections',
+      '/api/v1/faces/people',
+      '/api/v1/faces/media',
+      '/api/v1/faces/manage',
     ].includes(path)
   if (!['GET', 'HEAD'].includes(method)) return false
   return (

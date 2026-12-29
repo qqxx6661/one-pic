@@ -141,6 +141,7 @@ type Props = {
   info: boolean
   setInfo: (open: boolean) => void
   compare?: (exact: boolean) => void
+  openPerson?: (personId: number) => void
   related: (item: Media) => void
   ocr?: Ocr
   item: Media
@@ -177,6 +178,7 @@ export function Viewer({
   setInfo,
   related,
   compare,
+  openPerson,
 }: Props) {
   const player = useRef<HTMLVideoElement>(null)
   const [duration, setDuration] = useState(item.seconds ?? 0)
@@ -403,6 +405,7 @@ export function Viewer({
               jump={jump}
               related={related}
               compare={compare}
+              openPerson={openPerson}
               enabled={flags.ocr}
             />
           )}

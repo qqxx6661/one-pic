@@ -114,10 +114,17 @@ test('showcase search preserves missing labels, OCR timing and independent frame
 
 test('plugin queues and resource reports agree after uninstalling and restoring a paused video plugin', () => {
   const { run } = createDemo(samples, () => 60000)
-  const order = ['onepic.video', 'onepic.ocr', 'onepic.vision', 'onepic.duplicates', 'onepic.scenes']
+  const order = [
+    'onepic.video',
+    'onepic.ocr',
+    'onepic.vision',
+    'onepic.duplicates',
+    'onepic.scenes',
+    'onepic.faces',
+  ]
   run('priority', { action: 'order', order })
   const rows = () => {
-    const { video, duplicates, scenes, ...status } = run('inference')
+    const { video, duplicates, scenes, faces, ...status } = run('inference')
     return queueRows(
       { status: run('ocr/status') },
       {
@@ -125,6 +132,7 @@ test('plugin queues and resource reports agree after uninstalling and restoring 
         clips: { status: video, video: true },
         duplicates: { status: duplicates, duplicate: true },
         scenes: { status: scenes, video: true, scene: true },
+        faces: { status: faces, face: true },
       },
       18,
       4,

@@ -217,7 +217,14 @@ test('priorities persist for selected jobs only, including previously queued wor
   await lib.reorder({ action: 'automatic', enabled: false })
   const items = await lib.scan()
   await lib.reorder({ action: 'automatic', enabled: true })
-  const plugins = ['onepic.video', 'onepic.ocr', 'onepic.vision', 'onepic.duplicates', 'onepic.scenes']
+  const plugins = [
+    'onepic.video',
+    'onepic.ocr',
+    'onepic.vision',
+    'onepic.duplicates',
+    'onepic.scenes',
+    'onepic.faces',
+  ]
   for (const order of [
     null,
     [],
@@ -437,7 +444,14 @@ test('plugin rank wins across queues even when the lower plugin has a newer boos
   await until(() => lib.workload.status().waiting === 2)
   await lib.reorder({
     action: 'order',
-    order: ['onepic.video', 'onepic.vision', 'onepic.ocr', 'onepic.duplicates', 'onepic.scenes'],
+    order: [
+      'onepic.video',
+      'onepic.vision',
+      'onepic.ocr',
+      'onepic.duplicates',
+      'onepic.scenes',
+      'onepic.faces',
+    ],
   })
   assert.equal((await lib.visionBatch({ ...start, scope, priority: true })).prioritized, 1)
   stop.resolve()

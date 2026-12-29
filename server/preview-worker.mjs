@@ -23,8 +23,9 @@ const formats = {
 // Pass only a verified descriptor. No filesystem paths or playlist protocols.
 export async function renderFrame({ handle, size, type, paired }, signal, kind, atMs = 0) {
   const enhanced = kind === 'enhanced'
+  const faces = kind === 'faces'
   const text = kind === 'text' || enhanced
-  const edge = enhanced ? 2240 : text ? 1120 : kind === 'scene' ? 192 : 480
+  const edge = enhanced ? 2240 : faces ? 1280 : text ? 1120 : kind === 'scene' ? 192 : 480
   const apple = process.platform === 'darwin'
   const heif =
     type === 'image/heic' || type === 'image/heif' || (apple && ['image/avif', 'image/tiff'].includes(type))
@@ -42,7 +43,7 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
     )
       return null
   }
-  const maxBytes = (motion ? 6144 : kind === 'display' || enhanced ? 4096 : text ? 1536 : 256) * 1024
+  const maxBytes = (motion ? 6144 : kind === 'display' || enhanced ? 4096 : faces || text ? 1536 : 256) * 1024
   const fingerprint = kind === 'duplicates'
   const encode = fingerprint
     ? [
@@ -201,13 +202,15 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
       ? 'duplicates'
       : kind === 'scene'
         ? 'scenes'
-        : kind === 'videoVision'
-          ? 'video'
-          : semantic
-            ? 'vision'
-            : text || kind === 'sample'
-              ? 'ocr'
-              : 'previews',
+        : faces
+          ? 'faces'
+          : kind === 'videoVision'
+            ? 'video'
+            : semantic
+              ? 'vision'
+              : text || kind === 'sample'
+                ? 'ocr'
+                : 'previews',
   )
   const stop = () => child.kill('SIGKILL')
   signal.addEventListener('abort', stop, { once: true })

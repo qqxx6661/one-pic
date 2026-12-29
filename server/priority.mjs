@@ -1,4 +1,11 @@
-const plugins = ['onepic.ocr', 'onepic.vision', 'onepic.video', 'onepic.duplicates', 'onepic.scenes']
+const plugins = [
+  'onepic.ocr',
+  'onepic.vision',
+  'onepic.video',
+  'onepic.duplicates',
+  'onepic.scenes',
+  'onepic.faces',
+]
 
 // One policy for the NAS, independent of installed plugins and their pause flags.
 // This SQLite connection is the sole writer. Reads in the scheduler stay in memory.

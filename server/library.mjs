@@ -8,6 +8,7 @@ import { createScenes } from './scenes.mjs'
 import { createInsights } from './insights.mjs'
 import { createDuplicates } from './duplicates.mjs'
 import { createVision } from './vision.mjs'
+import { createFaces } from './faces.mjs'
 import { createWorkload } from './workload.mjs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
@@ -311,6 +312,7 @@ export async function library(
       vision.onScan(automatic)
       duplicates.onScan(automatic)
       scenes.onScan(automatic)
+      faces.onScan(automatic)
       db.exec('DELETE FROM staging; COMMIT')
       lastScan = stats
       uploaded.clear()
@@ -347,6 +349,7 @@ export async function library(
     vision.reconcile(true)
     duplicates.reconcile(true)
     scenes.reconcile(true)
+    faces.reconcile(true)
     ready = true
   }
 
@@ -437,11 +440,19 @@ export async function library(
   const registry = taskRegistry(db)
   const ocr = createTextIndex(db, openMedia, recognizer, registry, mounts, workload, ai)
   const vision = createVision(db, openMedia, registry, mounts, workload, ai, previewOptions?.render)
+  const faces = createFaces(db, openMedia, registry, mounts, workload, ai, previewOptions?.render)
   // Track logical index bytes incrementally, including existing 0.10 results.
   // Do not fetch every OCR preview or traverse the database on a monitor refresh.
   db.exec(`CREATE TABLE IF NOT EXISTS plugin_usage(plugin TEXT PRIMARY KEY,bytes INTEGER NOT NULL);
     INSERT OR IGNORE INTO plugin_usage VALUES('vision',0);
     INSERT OR IGNORE INTO plugin_usage VALUES('video',0);
+    INSERT OR IGNORE INTO plugin_usage VALUES('faces',0);
+    CREATE TRIGGER IF NOT EXISTS faces_bytes_add AFTER INSERT ON faces BEGIN
+      UPDATE plugin_usage SET bytes=bytes+length(NEW.embedding)+48 WHERE plugin='faces';
+    END;
+    CREATE TRIGGER IF NOT EXISTS faces_bytes_del AFTER DELETE ON faces BEGIN
+      UPDATE plugin_usage SET bytes=max(0,bytes-length(OLD.embedding)-48) WHERE plugin='faces';
+    END;
     CREATE TRIGGER IF NOT EXISTS video_bytes_add AFTER INSERT ON video_vectors BEGIN
       UPDATE plugin_usage SET bytes=bytes+length(NEW.embedding) WHERE plugin='video';
     END;
@@ -469,7 +480,7 @@ export async function library(
     )
   const duplicates = createDuplicates(db, openMedia, registry, mounts, workload)
   const scenes = createScenes(db, openMedia, registry, mounts, workload)
-  const insights = createInsights(db, ocr)
+  const insights = createInsights(db, ocr, faces)
   const usage = db.prepare('SELECT * FROM plugin_usage')
   // Serialize scans and filesystem mutations to prevent stale scan commits.
   let tail = Promise.resolve()
@@ -533,10 +544,18 @@ export async function library(
   return {
     ocr,
     vision,
+    faces,
     duplicates,
     scenes,
+    faceBatch: (data) => exclusive(() => faces.batch(data)),
+    facePeople: (owner, scope, data) =>
+      faces.people(owner, scope, data, previews?.installed && previews.mode !== 'paused'),
+    facePersonMedia(owner, scope, data) {
+      return faces.personMedia(owner, scope, data, this.describe)
+    },
+    faceManage: (owner, scope, data) => exclusive(() => faces.manage(owner, scope, data)),
     sceneBatch: (data) => exclusive(() => scenes.batch(data)),
-    async insights(data, scope) {
+    async insights(data, scope, owner = '') {
       const { id, version } = data
       if (scope && !scope.allows(id)) return null
       const file = await openMedia(id, version).catch(() => null)
@@ -545,7 +564,7 @@ export async function library(
       if (file.paired || get.get(id)?.parent || (scope && !scope.unchanged())) return null
       const item = this.describe(id, scope)
       if (!item || item.version !== version) return null
-      return insights(item, data, scope, this.describe, previews?.installed && previews.mode !== 'paused')
+      return insights(item, data, scope, this.describe, previews?.installed && previews.mode !== 'paused', owner)
     },
     duplicateBatch: (data) => exclusive(() => duplicates.batch(data)),
     duplicateGroups(data) {
@@ -757,6 +776,7 @@ export async function library(
           previews?.remove(id)
           ocr.reconcile()
           vision.reconcile()
+          faces.reconcile()
           duplicates.reconcile()
           scenes.reconcile()
           if (!scope) return rules.completion(row)
@@ -769,6 +789,7 @@ export async function library(
       previews?.close()
       ocr.close()
       vision.close()
+      faces.close()
       duplicates.close()
       scenes.close()
       registry.close()

@@ -175,12 +175,11 @@ def release_assets(version, sha, check):
                     for name in sorted(expected - {"SHA256SUMS.txt"})}
             (root / "SHA256SUMS.txt").write_text("".join(h + "  " + n + "\n" for n, h in sums.items()))
             notes = root / "notes.md"
-            notes.write_text(f"""[在线演示]({SITE}?v={version}#plugins) · [资源监控]({SITE}?v={version}#resources) · [升级与权限](https://github.com/{REPO}/blob/{tag}/docs/nas.md)
+            notes.write_text(f"""[在线演示]({SITE}?v={version}#plugins) · [文件夹管理]({SITE}?v={version}#folders) · [升级与权限](https://github.com/{REPO}/blob/{tag}/docs/nas.md)
 
-- **插件详情交互大幅精简**：所有已安装插件展开后默认面向「整个图库」，主操作区仅保留「补齐未处理」「暂停/恢复队列」「重新索引全部」（以及存在失败项时的重试入口），不再铺陈大量目录/类型下拉框；按目录筛选、媒体类型、轻量转增强覆盖、清空索引以及「画面文字」的单条文件列表统一收进「高级选项」折叠面板。
-- **缩略图升级为内置核心基础设施**：将「缩略图」从插件中心移出并移除卸载入口，防止误卸载导致浏览时直接加载大原件；缩略图缓存控制（空闲自动生成、暂停/恢复、清空缓存与空间进度）移至「资源监控 → 缩略图缓存（核心内置）」，资源占用列表同步标注为「缩略图（核心内置）」。
-- **规划中插件的硬件定位更清晰**：在插件中心「规划中」明确标注「人物分组」可完全基于本地 CPU 运行无需 GPU，而「视频总结」的纯大模型方案需独立 GPU/高显存、低功耗无显卡 NAS 仅适合轻量时间轴汇总。
-- NAS 和 Linux x86-64 使用 `ghcr.io/{REPO}:{version}`。已启用本地推理时同步更新 `ghcr.io/{REPO}:ai-{version}`。保留原配置、媒体挂载和数据目录。
+- **新增纯 CPU 本地「人脸识别」插件（原「人物分组」）**：在 `onepic-ai` 无网推理容器内集成开源许可清晰的 YuNet（MIT，~228 KiB）与 SFace（Apache 2.0，~37 MiB）离线模型，纯 CPU 即可运行、空闲 45 秒自动释放内存、不保存额外面部裁剪文件。支持保守增量自动聚类、独立「人物」页面、命名/批量合并/拆分误识/隐藏路人/重新聚类，以及照片详情页人脸直达与严格按账号权限隔离。
+- **「添加文件夹」交互全面优化**：移除外层挂载列表每项下方的「选择……中的子目录」冗余提示；点击无子目录的挂载直接进入确认预览，点击有子目录的挂载进入内置子目录界面并支持批量勾选子目录；多挂载场景下新增来源搜索与「批量选择来源」一键导入。
+- NAS 和 Linux x86-64 使用 `ghcr.io/{REPO}:{version}`。已启用本地推理（或要使用人脸识别）时同步更新 `ghcr.io/{REPO}:ai-{version}`。保留原配置、媒体挂载和数据目录。
 - macOS 14 起，Apple 芯片选 arm64，Intel 选 x64。Windows 10 2004 起选 x64 安装包，需 WebView2。
 """)
             clean(sha)

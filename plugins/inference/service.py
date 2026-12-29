@@ -12,11 +12,11 @@ SOCKET = Path(os.environ.get("ONEPIC_SOCKET", "/run/onepic-ai/worker.sock"))
 TEMP = Path(os.environ.get("ONEPIC_SCRATCH", "/tmp/onepic"))
 CLOCK = os.sysconf("SC_CLK_TCK")
 IDLE = 45
-LIMITS = {"video": 512 * 1024, "vision": 512 * 1024, "text": 1024, "ocr": 4 * 1024**2}
-TIMEOUTS = {"video": 30, "vision": 30, "text": 30, "ocr": 90}
+LIMITS = {"video": 512 * 1024, "vision": 512 * 1024, "text": 1024, "ocr": 4 * 1024**2, "faces": 2 * 1024**2}
+TIMEOUTS = {"video": 30, "vision": 30, "text": 30, "ocr": 90, "faces": 45}
 STARTUP_TIMEOUT = 45
 METERS = {k: dict(cpuMs=0, busyMs=0, peakRss=0, startedAt=None, calls=0, failures=0)
-          for k in ("enhanced", "vision", "video")}
+          for k in ("enhanced", "vision", "video", "faces")}
 
 
 def encode(value):
@@ -43,7 +43,7 @@ class Session:
     def __init__(self, kind, key):
         self.kind = kind
         self.key = key
-        self.scratch = "enhanced" if kind == "ocr" else "vision"
+        self.scratch = "enhanced" if kind == "ocr" else "faces" if kind == "faces" else "vision"
         ctx = mp.get_context("spawn")
         self.pipe, other = ctx.Pipe()
         self.process = ctx.Process(target=worker, args=(other, kind, TEMP / self.scratch), daemon=True)
@@ -98,7 +98,7 @@ def snapshot():
             visual_owner = session.key if session and session.key == "video" else "vision"
             directory = "vision" if key in ("vision", "video") else key
             scratch = []
-            if directory == "enhanced" or key == visual_owner:
+            if directory != "vision" or key == visual_owner:
                 scratch = [f.stat().st_size for f in (TEMP / directory).rglob("*")
                            if not f.is_symlink() and f.is_file()]
             result[key] = dict(meter, rss=rss if resident else 0, loaded=bool(resident),
@@ -110,7 +110,7 @@ def snapshot():
 
 def infer(kind, data):
     global session
-    key = "enhanced" if kind == "ocr" else "video" if kind == "video" else "vision"
+    key = "enhanced" if kind == "ocr" else "faces" if kind == "faces" else "video" if kind == "video" else "vision"
     if kind == "video":
         kind = "vision"
     with dispatch:
@@ -137,7 +137,7 @@ def infer(kind, data):
                 session.ready = True
             session.pipe.send_bytes(data)
             if session.pipe.poll(TIMEOUTS.get(kind, 30)):
-                result = session.pipe.recv_bytes(128 * 1024)
+                result = session.pipe.recv_bytes(256 * 1024)
             else:
                 timed_out = True
                 raise TimeoutError("Inference timeout")
