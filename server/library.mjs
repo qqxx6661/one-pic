@@ -639,8 +639,12 @@ export async function library(
   function prepare(cached = false) {
     if (cached && ready) {
       // Never block interactive gallery/folder reads behind exclusive write scans.
-      for (const root of mounts.roots) if (root.mode) mounts.verify(root)
-      return Promise.resolve()
+      try {
+        for (const root of mounts.roots) if (root.mode) mounts.verify(root)
+        return Promise.resolve()
+      } catch (err) {
+        return Promise.reject(err)
+      }
     }
     if (!preparing) {
       preparing = exclusive(scan).finally(() => {
