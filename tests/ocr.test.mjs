@@ -379,3 +379,83 @@ test('resource and batch routes require authentication and compact status is bou
   assert.ok(report.disk.total > 0 && report.startedAt > 0)
   assert.ok(!JSON.stringify(report).includes(options.directory))
 })
+
+test('slimmed video OCR hits store zero preview bytes and render frames on demand via previews', async (t) => {
+  const options = await fixture(t)
+  const fatPreview = Buffer.concat([Buffer.from([255, 216]), Buffer.alloc(300, 1), Buffer.from([255, 217])]).toString(
+    'base64',
+  )
+  const onDemandJpeg = Buffer.from([255, 216, 1, 2, 3, 255, 217])
+  const calls = []
+  const recognizer = {
+    ...engine,
+    async *run(_fd, done) {
+      yield { durationMs: 6000 }
+      for (let i = done; i < 3; i++)
+        yield { atMs: i * 2000, text: i === 2 ? '字幕命中' : '', confidence: 0.95, preview: i === 2 ? fatPreview : '' }
+    },
+  }
+  const previewOptions = {
+    render: async (_file, _signal, kind, atMs) => {
+      calls.push({ kind, atMs })
+      return { jpeg: onDemandJpeg, seconds: 6 }
+    },
+  }
+  let app = await createApp({ ...options, recognizer, previewOptions })
+  await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve))
+  const callOn = (srv, cookie) => (path, body) =>
+    fetch('http://127.0.0.1:' + srv.address().port + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { cookie, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body && JSON.stringify(body),
+    })
+  let clip
+  try {
+    const setup = await callOn(app, '')('/api/setup', {
+      username: 'owner',
+      code: options.password,
+      password: crypto.randomUUID(),
+    })
+    const cookie = setup.headers.get('set-cookie').split(';')[0]
+    const call = callOn(app, cookie)
+    const media = (await (await call('/api/v1/media/query', {})).json()).items
+    clip = media.find((m) => m.video)
+    await call('/api/v1/ocr/' + clip.id, {})
+    await until(async () => (await (await call('/api/v1/ocr')).json()).jobs[0]?.state === 'complete')
+  } finally {
+    await new Promise((resolve) => app.close(resolve))
+  }
+  // Restart triggers reconcile(), which slims legacy >256B video OCR preview blobs to 0 bytes.
+  const lib = await library(options.directory, options.database, recognizer, 0, previewOptions)
+  t.after(() => lib.close())
+  await lib.scan()
+  const raw = await lib.ocr.preview(clip.id, 4000)
+  assert.equal(raw.length, 0)
+  // And serving /api/v1/ocr/:id/:atMs.jpg extracts the video frame on demand when preview is empty
+  const pw = crypto.randomUUID()
+  const opt2 = await fixture(t)
+  const slimRecognizer = {
+    ...engine,
+    async *run(_fd, done) {
+      yield { durationMs: 6000 }
+      for (let i = done; i < 3; i++)
+        yield { atMs: i * 2000, text: i === 2 ? '字幕命中' : '', confidence: 0.95, preview: '' }
+    },
+  }
+  const app2 = await createApp({ ...opt2, recognizer: slimRecognizer, previewOptions })
+  await new Promise((resolve) => app2.listen(0, '127.0.0.1', resolve))
+  t.after(() => app2.close())
+  const s2 = await callOn(app2, '')('/api/setup', { username: 'owner', code: opt2.password, password: pw })
+  const c2 = s2.headers.get('set-cookie').split(';')[0]
+  const req2 = callOn(app2, c2)
+  const clip2 = (await (await req2('/api/v1/media/query', {})).json()).items.find((m) => m.video)
+  await req2('/api/v1/ocr/' + clip2.id, {})
+  await until(async () => (await (await req2('/api/v1/ocr')).json()).jobs[0]?.state === 'complete')
+  const { hits } = await (await req2('/api/v1/search/ocr', { query: '字幕' })).json()
+  assert.equal(hits.length, 1)
+  const img = await req2(hits[0].preview)
+  assert.equal(img.status, 200)
+  assert.equal(img.headers.get('content-type'), 'image/jpeg')
+  assert.deepEqual(Buffer.from(await img.arrayBuffer()), onDemandJpeg)
+  assert.deepEqual(calls, [{ kind: 'scene', atMs: 4000 }])
+})

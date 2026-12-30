@@ -117,18 +117,9 @@ export const offlineOCR = {
         const result = inference
           ? await inference.run('ocr', frame.jpeg, signal)
           : await (this.recognize ?? recognize)(frame.jpeg, signal)
-        let preview
-        if (result.text) {
-          if (video) {
-            const thumb = frame.jpeg.length > 60000 ? await sample(file, signal, atMs, 'sample') : frame
-            if (!thumb || thumb.eof) throw Error('Missing OCR preview')
-            preview = thumb.jpeg.toString('base64')
-          } else {
-            // Static photos reuse their regular thumbnail instead of duplicating
-            // another JPEG BLOB inside library.sqlite.
-            preview = ''
-          }
-        }
+        // Both photos (thumbnail cache) and videos (on-demand frame extraction)
+        // serve OCR hit previews without storing duplicate JPEG BLOBs in library.sqlite.
+        const preview = result.text ? '' : undefined
         return { atMs, ...result, preview }
       })
       if (atMs === done * this.stepMs) yield { durationMs }

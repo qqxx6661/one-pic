@@ -341,13 +341,21 @@ export async function handlePluginRoutes(ctx) {
       if (!valid()) return send(401), true
       if (!permitted(preview[1])) return send(404), true
       if (bytes && bytes.length > 0) return send(200, bytes, 'image/jpeg'), true
-      // Slimmed static photo OCR hits reuse the regular thumbnail cache.
+      // Slimmed OCR hits reuse the thumbnail cache (photos) or extract the
+      // matching video frame on demand without duplicating JPEG BLOBs in SQLite.
       if (bytes && bytes.length === 0 && previews) {
         const item = catalog.describe(preview[1], scope)
-        if (item && !item.video) {
+        if (item) {
           const controller = new AbortController()
           res.once('close', () => controller.abort())
-          const frame = await previews.read(item.id, item.version, controller.signal, 'thumb')
+          const frame = await previews.read(
+            item.id,
+            item.version,
+            controller.signal,
+            item.video ? 'scene' : 'thumb',
+            false,
+            Number(preview[2]),
+          )
           if (res.destroyed) return true
           if (!valid()) return send(401), true
           if (!permitted(preview[1])) return send(404), true

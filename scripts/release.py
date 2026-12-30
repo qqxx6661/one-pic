@@ -177,8 +177,7 @@ def release_assets(version, sha, check):
             notes = root / "notes.md"
             notes.write_text(f"""[在线演示]({SITE}?v={version}#plugins) · [文件夹管理]({SITE}?v={version}#folders) · [升级与权限](https://github.com/{REPO}/blob/{tag}/docs/nas.md)
 
-- **内置缩略图后台预热优先级硬编码高于所有 AI 插件**：调整 `previews` 与 `workload` 内部调度分层为「前台详情/搜索 (0) > 前台浏览缩略图 (1) > 后台缩略图预热 (2) > 全部后台 AI 队列 (3)」。后台缩略图预热改为仅向前台浏览/查看操作退让（`foregroundBusy`），不再因积压上万条 OCR / 画面搜索 / 人脸识别 / 查重任务而被长期饿死。
-- **优化中负载下缩略图预热节拍**：在 `auto` 自动模式且主机有余量（`fast` 档）但伴随 AI 推理负载时，预热间隔由 2000ms 收紧为 600ms，大幅加快大库导入后的相册封面与全库缩略图补齐速度；同时保留内存与磁盘低余量保护。
+- **彻底瘦身视频 OCR 命中预览存储（零冗余 BLOB）**：视频「画面文字」不再把每条命中帧的 JPEG 重复写入 `library.sqlite`（同时省去每次命中额外的一次 FFmpeg 抽帧重编码），改为与视频画面检索一致，在 `/api/v1/ocr/:id/:atMs.jpg` 访问时按需实时抽帧返回；升级重启后 `reconcile()` 自动清理旧版遗留的视频 OCR 预览图并即时更新存储占用统计，大幅缩减数据库体积。
 - NAS 和 Linux x86-64 使用 `ghcr.io/{REPO}:{version}`。已启用本地推理时同步更新 `ghcr.io/{REPO}:ai-{version}`。保留原配置、媒体挂载和数据目录。
 - macOS 14 起，Apple 芯片选 arm64，Intel 选 x64。Windows 10 2004 起选 x64 安装包，需 WebView2。
 """)

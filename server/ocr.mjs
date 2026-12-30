@@ -1,7 +1,7 @@
 import { batchIndex } from './ocr-batch.mjs'
 
 // Images produce one event at time zero. Videos use the plugin sampling interval. Scheduling is shared across plugins.
-export function createTextIndex(db, open, engine, registry, mounts, workload, ai) {
+export function createTextIndex(db, open, engine, registry, mounts, workload, ai, slimVideoPreviews = false) {
   db.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS plugin_installs(plugin TEXT PRIMARY KEY,engine TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS ocr_jobs(
@@ -225,8 +225,11 @@ export function createTextIndex(db, open, engine, registry, mounts, workload, ai
     reconcile() {
       db.exec(`DELETE FROM ocr_jobs WHERE NOT EXISTS
         (SELECT 1 FROM media m WHERE m.id=ocr_jobs.id AND m.parent IS NULL AND m.bytes=ocr_jobs.bytes AND m.modified=ocr_jobs.modified);
-        UPDATE ocr_hits SET preview=X'' WHERE length(preview)>256
-        AND mediaId IN (SELECT id FROM media WHERE parent IS NULL AND type GLOB 'image/*');`)
+        UPDATE ocr_hits SET preview=X'' WHERE length(preview)>256${
+          slimVideoPreviews
+            ? ''
+            : " AND mediaId IN (SELECT id FROM media WHERE parent IS NULL AND type GLOB 'image/*')"
+        };`)
       if (installed)
         db.prepare('DELETE FROM ocr_jobs WHERE engine NOT IN (?,?) OR stepMs<>?').run(
           engine.id,

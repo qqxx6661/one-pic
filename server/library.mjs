@@ -439,7 +439,7 @@ export async function library(
     }
   }
   const registry = taskRegistry(db)
-  const ocr = createTextIndex(db, openMedia, recognizer, registry, mounts, workload, ai)
+  const ocr = createTextIndex(db, openMedia, recognizer, registry, mounts, workload, ai, Boolean(previews))
   const vision = createVision(db, openMedia, registry, mounts, workload, ai, previewOptions?.render)
   const faces = createFaces(db, openMedia, registry, mounts, workload, ai, previewOptions?.render)
   // Track logical index bytes incrementally, including existing 0.10 results.
