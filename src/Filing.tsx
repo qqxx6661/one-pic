@@ -517,7 +517,7 @@ export function FilingLocations({ s }: { s: Store }) {
             >
               <input
                 required
-                maxLength={50}
+                maxLength={100}
                 placeholder="新图库名称"
                 value={name}
                 onChange={(e) => edit(e.target.value)}
@@ -622,7 +622,7 @@ export function AlbumPanel({ s, item, done }: { s: Store; item?: Media; done: ()
             <input
               aria-label="新相册名称"
               required
-              maxLength={50}
+              maxLength={100}
               placeholder="新相册名称"
               value={name}
               onChange={(e) => edit(e.target.value)}

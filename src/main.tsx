@@ -216,6 +216,7 @@ function App({
   const [selection, setSelection] = useState<Selection>({})
   const filtered = Object.keys(selection).length > 0
   const [album, setAlbum] = useState('')
+  const [albumGroup, setAlbumGroup] = useState('')
   const [draft, setDraft] = useState('')
   const [q, setQ] = useState('')
   const [mode, setMode] = useState<Mode>('全部')
@@ -239,6 +240,7 @@ function App({
     setSheet(null)
     setQ('')
     setAlbum('')
+    setAlbumGroup('')
     setSelection({})
     setAuth('login')
     location.reload()
@@ -645,6 +647,7 @@ function App({
         location.pathname + location.search + (folderTree ? '#folder-tree' : links[next]),
       )
     setAlbum('')
+    setAlbumGroup('')
     setSortOpen(false)
     setSheet(null)
     if (next !== '超级搜索') {
@@ -702,6 +705,7 @@ function App({
     setShowDemo(!showDemo)
     persist('showDemo', !showDemo)
     setAlbum('')
+    setAlbumGroup('')
   }
   async function putAlbum(name: string) {
     const existing = albums.find((a) => a.name === name)
@@ -1134,6 +1138,11 @@ function App({
             generation={generation + '-' + shared.revision}
             shared={shared}
             lock={lock}
+            activeGroup={albumGroup}
+            onSelectGroup={(g) => {
+              setAlbumGroup(g)
+              window.scrollTo(0, 0)
+            }}
             onCreate={() => {
               setDraft('')
               setSheet('album')
@@ -1565,7 +1574,7 @@ function App({
                 <input
                   autoFocus
                   className="field"
-                  maxLength={50}
+                  maxLength={100}
                   required
                   placeholder="新相册名称"
                   value={draft}

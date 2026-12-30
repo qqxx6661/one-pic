@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ChevronDown, Folder, Search } from 'lucide-react'
-import { leafName, plan, type Roles } from './demoTree'
+import { plan, type Roles } from './demoTree'
 import { type Folder as FolderInfo, treeFor, canWrite, pathFor } from './directoryModel'
 
 type Report = ReturnType<typeof plan>
@@ -72,15 +72,17 @@ export function FlatFolders({
         </div>
         <div className="flatList">
           {rows.map(({ path, direct, role, count }) => {
-            const name = leafName(path) || root.name
+            const qualified = path
+              ? [root.name, ...path.split('/').filter(Boolean)].join(' - ').slice(0, 100)
+              : root.name
             const existing = tree.roles[path] === 'album' || tree.labels.has(path)
-            const label = labels.get(path)?.trim() || name
+            const label = labels.get(path)?.trim() || qualified
             return (
               <div key={path} className="branchLine">
                 <Folder size={17} className="branchIcon" data-role={role} />
                 <div className="branchName">
                   <strong>
-                    {name}
+                    {qualified}
                     {!path ? '（根目录）' : ''}
                   </strong>
                   <span>{count ?? direct.length} 项</span>

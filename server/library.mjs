@@ -101,7 +101,7 @@ export async function library(
   const keep = db.prepare('INSERT INTO seen VALUES(?)')
   const previous = db.prepare('SELECT rowid AS rid,version,mount,path,sortTime FROM media WHERE id=?')
   const get = db.prepare('SELECT * FROM media WHERE id=?')
-  const collections = collectionStore(db, (dirs) => rules.albumDeleted(dirs))
+  const collections = collectionStore(db, (dirs) => rules.albumDeleted(dirs), mounts)
   const pages = mediaPages(db, present)
   const order = ' ORDER BY -sortTime,name,id LIMIT 128'
   const first = db.prepare('SELECT * FROM media WHERE parent IS NULL' + order)

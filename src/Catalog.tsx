@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Folder } from 'lucide-react'
+import { Folder, Layers } from 'lucide-react'
 import { showcase, type Album, type Media } from './library'
 import type { Selection } from './GalleryFilters'
 import { Poster } from './Previews'
@@ -170,7 +170,7 @@ export function DiskAlbum({
   return (
     <button className="album" ref={button} onClick={open}>
       <span>{cover?.poster ? <Poster url={cover.poster} /> : <Folder size={42} />}</span>
-      <h3>{album.name}</h3>
+      <h3 title={album.name}>{album.name}</h3>
       <small>
         {!near || result.waiting
           ? '正在读取…'
@@ -180,6 +180,95 @@ export function DiskAlbum({
               ? result.total - result.videos + ' 张照片 · ' + result.videos + ' 个视频'
               : '空相册'}
       </small>
+    </button>
+  )
+}
+
+export function AlbumGroupCard({
+  title,
+  members,
+  oldest,
+  generation,
+  lock,
+  open,
+}: {
+  title: string
+  members: Album[]
+  oldest: boolean
+  generation: number | string
+  lock: () => void
+  open: () => void
+}) {
+  const button = useRef<HTMLButtonElement>(null)
+  const [near, setNear] = useState(false)
+  const [probe, setProbe] = useState(0)
+  useEffect(() => {
+    setProbe(0)
+  }, [generation, members.length])
+  useEffect(() => {
+    if (!('IntersectionObserver' in window)) {
+      setNear(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setNear(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '100px' },
+    )
+    observer.observe(button.current!)
+    return () => observer.disconnect()
+  }, [])
+  // Prefer a nested subfolder album for cover first when root folder has few/no direct photos,
+  // and fall back across members if a candidate album is empty.
+  const ordered = [
+    ...members.filter((m) => m.relative),
+    ...members.filter((m) => !m.relative),
+  ]
+  const candidate = ordered[Math.min(probe, ordered.length - 1)]
+  const result = useCatalog(
+    near && candidate?.id ? { collection: candidate.id, limit: 1, oldest } : null,
+    generation,
+    lock,
+  )
+  useEffect(() => {
+    if (
+      near &&
+      !result.waiting &&
+      !result.error &&
+      result.total === 0 &&
+      probe + 1 < ordered.length
+    ) {
+      setProbe((i) => i + 1)
+    }
+  }, [near, result.waiting, result.error, result.total, probe, ordered.length])
+  const cover = result.items[0]
+  const previewNames = members
+    .map((m) => {
+      const prefix = title + ' - '
+      if (m.name === title) return '根目录'
+      return m.name.startsWith(prefix) ? m.name.slice(prefix.length) : m.name
+    })
+    .slice(0, 3)
+  const summary =
+    members.length +
+    ' 个相册 · ' +
+    previewNames.join('、') +
+    (members.length > previewNames.length ? ' 等' : '')
+  return (
+    <button className="album albumGroupCard" ref={button} onClick={open}>
+      <span className="albumGroupCover">
+        {cover?.poster ? <Poster url={cover.poster} /> : <Folder size={42} />}
+        <em className="albumGroupBadge">
+          <Layers size={13} />
+          {members.length} 个相册
+        </em>
+      </span>
+      <h3>{title}</h3>
+      <small title={summary}>{summary}</small>
     </button>
   )
 }

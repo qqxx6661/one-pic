@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { Archive, Trash2 } from 'lucide-react'
 import { read, save, showcase, type Album, type Media } from './library'
 
-type Snapshot = { revision: number; albums: { id: string; name: string }[] }
+type Snapshot = {
+  revision: number
+  albums: { id: string; name: string; group?: string; mount?: string; relative?: string }[]
+}
 type ResponseData = Snapshot & {
   changed?: boolean
   item?: { id: string; collections: string[] }
@@ -185,7 +188,7 @@ export function AlbumSettings({
           autoFocus
           value={name}
           onChange={(e) => setName(e.target.value)}
-          maxLength={50}
+          maxLength={100}
           required
         />
         <button className="primary" disabled={store.saving || !name.trim() || name.trim() === album.name}>

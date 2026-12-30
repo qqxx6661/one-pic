@@ -61,9 +61,20 @@ test('collections persist in a read-only library and targeted writes do not repl
   const renamed = lib.collections.update({
     action: 'rename',
     album,
-    name: '新的名字',
+    name: '201906-硕士毕业 - ' + '长相册名'.repeat(18),
     revision: lib.collections.current(),
   })
+  assert.ok(renamed.albums[0].name.length > 50 && renamed.albums[0].name.length <= 100)
+  assert.throws(
+    () =>
+      lib.collections.update({
+        action: 'rename',
+        album,
+        name: 'x'.repeat(101),
+        revision: renamed.revision,
+      }),
+    { status: 400 },
+  )
   lib = await start()
   assert.deepEqual(lib.collections.list(), { revision: renamed.revision, albums: renamed.albums })
   assert.equal(lib.page({ collection: album }).total, 3)

@@ -11,14 +11,14 @@ function check(ok, status = 400) {
 function albumName(raw) {
   check(typeof raw === 'string')
   const name = raw.trim().normalize('NFC')
-  check(name.length && name.length <= 50 && !/[\x00-\x1f\x7f]/.test(name))
+  check(name.length && name.length <= 100 && !/[\x00-\x1f\x7f]/.test(name))
   return name
 }
 
 // Collections belong to this private library. Keep associations separate from
 // the replaceable media index, so a rescan or restore can recover the selection.
 // Include the mount identity to avoid transferring it to a different disk.
-export function collectionStore(db, albumDeleted) {
+export function collectionStore(db, albumDeleted, mounts) {
   db.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS collections (
       id TEXT PRIMARY KEY, name TEXT UNIQUE
@@ -38,7 +38,7 @@ export function collectionStore(db, albumDeleted) {
  id TEXT PRIMARY KEY,mount TEXT NOT NULL,relative TEXT NOT NULL,token TEXT NOT NULL,
  base TEXT,name TEXT NOT NULL,owner TEXT NOT NULL,mode TEXT NOT NULL, UNIQUE(mount,relative))`)
   const albums = db.prepare(
-    'SELECT c.id,coalesce(l.name,c.name) AS name FROM collections c LEFT JOIN locations l ON l.id=c.id WHERE c.name IS NOT NULL ORDER BY c.rowid',
+    'SELECT c.id,coalesce(l.name,c.name) AS name,l.mount,l.relative FROM collections c LEFT JOIN locations l ON l.id=c.id WHERE c.name IS NOT NULL ORDER BY c.rowid',
   )
   const revision = db.prepare('SELECT revision FROM collection_state WHERE id=1')
   const byId = db.prepare('SELECT * FROM collections WHERE id=?')
@@ -53,18 +53,35 @@ export function collectionStore(db, albumDeleted) {
   const include = db.prepare('INSERT OR IGNORE INTO collection_items VALUES(?,?,?)')
   const exclude = db.prepare('DELETE FROM collection_items WHERE album=? AND root=? AND media IN (?,?)')
   const current = () => revision.get().revision
-  const list = (scope) => ({
-    revision: current(),
-    albums: !scope
+  const presentAlbum = (row) => {
+    const out = { id: row.id, name: row.name }
+    if (row.mount) {
+      const root = mounts?.roots.find((r) => r.id === row.mount)
+      if (root) {
+        out.mount = row.mount
+        out.group = root.name
+        out.relative = row.relative ?? ''
+      }
+    }
+    return out
+  }
+  const list = (scope) => {
+    const rows = !scope
       ? albums.all()
       : db
           .prepare(
-            `SELECT k.id,coalesce(l.name,k.name) AS name FROM collections k LEFT JOIN locations l ON l.id=k.id WHERE k.name IS NOT NULL AND (l.owner=? OR k.id IN
+            `SELECT k.id,coalesce(l.name,k.name) AS name,l.mount,l.relative FROM collections k LEFT JOIN locations l ON l.id=k.id WHERE k.name IS NOT NULL AND (l.owner=? OR k.id IN
       (SELECT c.album FROM collection_items c JOIN media m ON m.id=c.media AND m.mount=c.root
        WHERE m.id IN (${scope.ids}))) ORDER BY k.rowid`,
           )
-          .all(scope.user, scope.json),
-  })
+          .all(scope.user, scope.json)
+    return {
+      revision: current(),
+      albums: rows
+        .map(presentAlbum)
+        .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true })),
+    }
+  }
   const memberships = (id, motion, root, scope) =>
     membership
       .all(root, id, motion)

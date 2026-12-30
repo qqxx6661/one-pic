@@ -19,7 +19,6 @@ import { simulation } from './operations'
 import {
   blocked,
   directoryLimit,
-  leafName,
   plan,
   overflow,
   type Directory,
@@ -74,9 +73,9 @@ type Draft = {
   access: 'ro' | 'rw'
   labels: Map<string, string>
 }
-const titleFor = (root: FolderInfo, path: string) => leafName(path) || root.name
 const albumNameFor = (root: FolderInfo, path: string) =>
   path ? [root.name, ...path.split('/').filter(Boolean)].join(' - ').slice(0, 100) : root.name
+const titleFor = (root: FolderInfo, path: string) => albumNameFor(root, path)
 const display = (d: Draft, path: string) => d.labels.get(path) ?? albumNameFor(d.root, path)
 function draftFor(root: FolderInfo, paths: string[], role: Role, editing = false): Draft {
   const tree = treeFor(root)
@@ -642,7 +641,7 @@ export function FolderManager({ children, saved, actions, store, onManageSource 
               <div className="folderNotice" key={id} data-locked={readonly}>
                 <Icon size={17} />
                 <div>
-                  <strong>{leafName(path) || root.name}</strong>
+                  <strong>{titleFor(root, path)}</strong>
                   <span>
                     {readonly ? '只读 · 关联完整相册后才会加入图库' : '已加入待整理 · ' + count + ' 项'}
                   </span>

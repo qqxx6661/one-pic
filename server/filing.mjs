@@ -316,7 +316,7 @@ export function filingStore(db, mounts, rules, changed) {
       bind = data.action === 'bind'
     check(isAlbum || !scope, 403)
     const name = leaf(data.name)
-    check(name.length <= 50, 400)
+    check(name.length <= 100, 400)
     if (!isAlbum) check(!loc.get(data.base), 400)
     const from = base(data.base, scope, !bind)
     const owner = isAlbum ? from.owner : data.owner || ''

@@ -100,6 +100,21 @@ test('server-side background batchImportStart imports multiple mounts asynchrono
   const nestedRow = m2Root.rows.find((r) => r.path === '毕业照')
   assert.equal(nestedRow.name, '相册B - 毕业照')
 
+  // Collections list returns mount/group/relative metadata and sorts naturally by name
+  const listed = lib.collections.list().albums
+  assert.deepEqual(
+    listed.map((a) => a.name),
+    ['相册A', '相册B', '相册B - 毕业照', '相册C'],
+  )
+  const nestedAlbum = listed.find((a) => a.name === '相册B - 毕业照')
+  assert.equal(nestedAlbum.mount, m2Root.id)
+  assert.equal(nestedAlbum.group, '相册B')
+  assert.equal(nestedAlbum.relative, '毕业照')
+  const rootAlbum = listed.find((a) => a.name === '相册B')
+  assert.equal(rootAlbum.mount, m2Root.id)
+  assert.equal(rootAlbum.group, '相册B')
+  assert.equal(rootAlbum.relative, '')
+
   // Dismiss completed banner
   const dismissed = await lib.organize({ action: 'batchImportDismiss' }, null, 'admin')
   assert.equal(dismissed.job, null)
