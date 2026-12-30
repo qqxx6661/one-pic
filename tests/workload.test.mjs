@@ -385,3 +385,36 @@ test('a thumbnail gets a turn and the oldest lower-ranked plugin is admitted aft
   await Promise.all(all)
   assert.deepEqual(order, ['thumb', ...Array(12).fill('high'), 'low', 'high', 'mid'])
 })
+
+test('background thumbnail prewarm always beats queued AI plugins and yields only to foreground browsing', async (t) => {
+  const { workload, data, advance } = fixture(t)
+  workload.set('eco') // 1 slot
+  const gate = Promise.withResolvers()
+  const order = []
+  const sig = new AbortController().signal
+  // Running AI task occupies the single slot, but foregroundBusy() stays false so prewarm is not starved.
+  const first = workload.run('ocr', sig, async () => {
+    order.push('ocr-active')
+    await gate.promise
+  })
+  assert.equal(workload.occupied(), true)
+  assert.equal(workload.foregroundBusy(), false)
+  // Queue aged AI jobs and a background thumbnail prewarm job
+  const ai1 = workload.run('vision', sig, async () => order.push('vision-queued'))
+  const ai2 = workload.run('duplicates', sig, async () => order.push('dup-queued'))
+  advance(5000)
+  const warm = workload.run('prewarm', sig, async () => order.push('prewarm'))
+  const fg = workload.run('preview', sig, async () => order.push('preview'))
+  assert.equal(workload.foregroundBusy(), true)
+  gate.resolve()
+  await first
+  for (let i = 0; i < 6; i++) {
+    await sleep(0)
+    advance(500)
+    workload.set('eco')
+  }
+  await Promise.all([ai1, ai2, warm, fg])
+  assert.equal(workload.foregroundBusy(), false)
+  // Order: active ocr finishes -> foreground preview -> background prewarm -> queued AI plugins
+  assert.deepEqual(order.slice(0, 3), ['ocr-active', 'preview', 'prewarm'])
+})

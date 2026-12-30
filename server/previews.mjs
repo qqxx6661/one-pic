@@ -63,7 +63,8 @@ export function createPreviews(
   const warmer = prewarm(db, {
     workload,
     schedule,
-    busy: () => !!running || jobs.size > 0 || workload.occupied(),
+    // Yield only to foreground browsing/detail activity, never to background AI queues.
+    busy: () => !!running || jobs.size > 0 || !!workload.foregroundBusy?.(),
     generate: ({ id, version }, signal) => read(id, version, signal, 'thumb', true),
   })
   function status() {
@@ -131,7 +132,7 @@ export function createPreviews(
   }
 
   function dispatch(job) {
-    const kind = job.kind === 'thumb' ? 'preview' : 'detail'
+    const kind = job.kind === 'thumb' ? (job.background ? 'prewarm' : 'preview') : 'detail'
     workload
       .run(kind, job.controller.signal, async () => {
         job.started = true

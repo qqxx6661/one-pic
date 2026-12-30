@@ -74,7 +74,7 @@ export function workloadPlan({ host, container }, mode = 'auto', scanMs = 50, pr
   else if (!measured) warm = ['waiting', 15000]
   else if (state === 'full') warm = ['idle', 100]
   else if (load >= 0.65 || tight) warm = ['busy', 30000]
-  else if (load >= 0.3) warm = ['slow', state === 'fast' ? 2000 : 12000]
+  else if (load >= 0.3) warm = ['slow', state === 'fast' ? 600 : 12000]
   else warm = ['idle', state === 'fast' ? 300 : state === 'normal' ? 1200 : 3000]
   return {
     mode,
@@ -99,6 +99,7 @@ export function createWorkload(
   let slots = 1,
     increaseAfter = clock() + 1500
   let active = 0,
+    foregroundActive = 0,
     peak = 0,
     timer,
     closed = false
@@ -111,6 +112,7 @@ export function createWorkload(
   const grouped = (kind) => kind === 'enhanced' || kind === 'vision'
   const localTask = (kind) => kind === 'ocr' || kind === 'duplicates' || kind === 'scenes'
   const usesModel = (kind) => grouped(kind) || kind === 'query'
+  const isForeground = (kind) => kind === 'detail' || kind === 'query' || kind === 'preview'
   let preferredRun = 0
   let previewStreak = 0
   let modelBusy = false,
@@ -169,21 +171,23 @@ export function createWorkload(
         const { kind } = item
         if (usesModel(kind) && modelBusy) continue
         const background = localTask(kind) || grouped(kind)
-        if ((background || kind === 'query') && target.state === 'memory') continue
-        if (background && target.diskLow) continue
+        if ((background || kind === 'prewarm' || kind === 'query') && target.state === 'memory') continue
+        if ((background || kind === 'prewarm') && target.diskLow) continue
         const delay = background
           ? last.ocr + target.ocrMs - now
-          : kind === 'preview'
+          : kind === 'preview' || kind === 'prewarm'
             ? last.preview + Math.min(target.previewMs, 60) - now
             : 0
         if (delay > 0) {
           wait = Math.min(wait, delay)
           continue
         }
-        // Always prioritize interactive detail views and searches, then browsing
-        // thumbnails ahead of background AI queues. Only yield one fair-share turn
-        // to aged background jobs after 6 consecutive interactive thumbnails so
-        // tens of thousands of queued AI tasks never starve gallery/folder covers.
+        // Always prioritize interactive detail views and searches (0), then
+        // browsing thumbnails (1), then background thumbnail prewarm (2) ahead
+        // of all background AI plugin queues (3). Only yield one fair-share turn
+        // from foreground previews to aged background jobs after 6 consecutive
+        // interactive thumbnails; prewarm always stays strictly ahead of AI so
+        // tens of thousands of queued AI tasks never starve album covers.
         const rank = ranks[i]
         const fairTurn = aged && previewStreak >= 6
         const score =
@@ -193,11 +197,13 @@ export function createWorkload(
               ? fairTurn
                 ? 2
                 : 1
-              : background
-                ? fairTurn
-                  ? 1
+              : kind === 'prewarm'
+                ? 2
+                : background
+                  ? fairTurn
+                    ? 1
+                    : 3
                   : 2
-                : 1
         if (grouped(kind) && recent) {
           const rotate = streak >= 12 || now - since >= 15000
           const other = pending.some((p, j) => ranks[j] === rank && grouped(p.kind) && p.kind !== kind)
@@ -229,6 +235,7 @@ export function createWorkload(
         streak++
       }
       active++
+      if (isForeground(item.kind)) foregroundActive++
       peak = Math.max(peak, active)
       void execute(item)
     }
@@ -241,8 +248,9 @@ export function createWorkload(
       item.reject(error)
     } finally {
       active--
+      if (isForeground(item.kind)) foregroundActive--
       if (usesModel(item.kind)) modelBusy = false
-      if (item.kind === 'preview') last.preview = clock()
+      if (item.kind === 'preview' || item.kind === 'prewarm') last.preview = clock()
       if (grouped(item.kind) || localTask(item.kind)) last.ocr = clock()
       pump()
     }
@@ -281,6 +289,8 @@ export function createWorkload(
       return hold && pending.some(({ kind }) => localTask(kind) || grouped(kind)) ? hold : null
     },
     occupied: () => active >= plan().slots || pending.length > 0,
+    foregroundBusy: () =>
+      foregroundActive > 0 || pending.some(({ kind }) => isForeground(kind)),
     set(value) {
       if (!['eco', 'auto', 'full'].includes(value)) return false
       db.prepare('INSERT OR REPLACE INTO resource_settings VALUES(1,?)').run(value)
