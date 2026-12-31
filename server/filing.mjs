@@ -460,8 +460,9 @@ export function filingStore(db, mounts, rules, changed) {
         if (e.code === 'ERR_SQLITE_ERROR') throw e
       }
     }
-    // Any unfiled media placed inside a writable inbox space (including via SMB/Finder)
-    // automatically enters the inbox queue so both web upload and direct folder drop work.
+    // Any unfiled media placed inside the default '_待整理' inbox space (including via SMB/Finder)
+    // automatically enters the inbox queue so both web upload and direct folder drop work,
+    // without altering legacy or private manual spaces.
     const unfiledInSpace = db.prepare(
       `SELECT m.id,m.mount FROM media m WHERE m.mount=? AND m.path>=? AND m.path<? AND m.parent IS NULL
        AND NOT EXISTS (SELECT 1 FROM collection_items c JOIN collections k ON k.id=c.album
@@ -470,7 +471,7 @@ export function filingStore(db, mounts, rules, changed) {
        ORDER BY m.sortTime DESC, m.id`,
     )
     for (const l of places.all()) {
-      if (l.base || l.mode !== 'rw') continue
+      if (l.base || l.owner || l.mode !== 'rw' || l.name !== '_待整理') continue
       try {
         const res = resolve(l)
         if (!res.ok) continue
