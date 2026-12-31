@@ -793,86 +793,178 @@ export type DuplicateBackfill = {
   start: (scope: 'all' | { mount: string; relative: string; token: string }) => Promise<number>
   open: () => void
 }
-function Intake({ s, duplicateBackfill }: { s: Store; duplicateBackfill?: DuplicateBackfill }) {
+type UploadBatch = { subfolder?: string; files: File[] }
+type EntryLike = {
+  isFile: boolean
+  isDirectory: boolean
+  name: string
+  file?: (ok: (f: File) => void, fail?: (e: unknown) => void) => void
+  createReader?: () => { readEntries: (ok: (entries: EntryLike[]) => void, fail?: (e: unknown) => void) => void }
+}
+async function readEntryFiles(entry: EntryLike, out: File[]): Promise<void> {
+  if (entry.name.startsWith('.')) return
+  if (entry.isFile && entry.file) {
+    const f = await new Promise<File | null>((resolve) =>
+      entry.file!(
+        (file) => resolve(file),
+        () => resolve(null),
+      ),
+    )
+    if (f && !f.name.startsWith('.')) out.push(f)
+    return
+  }
+  if (entry.isDirectory && entry.createReader) {
+    const reader = entry.createReader()
+    for (;;) {
+      const chunk = await new Promise<EntryLike[]>((resolve) =>
+        reader.readEntries(
+          (list) => resolve(list),
+          () => resolve([]),
+        ),
+      )
+      if (!chunk.length) break
+      for (const child of chunk) await readEntryFiles(child, out)
+    }
+  }
+}
+function extractDropSeed(dt: DataTransfer): { entries: EntryLike[]; fallback: File[] } {
+  const entries: EntryLike[] = []
+  for (const item of Array.from(dt.items ?? [])) {
+    const fn = (item as DataTransferItem & { webkitGetAsEntry?: () => EntryLike | null }).webkitGetAsEntry
+    if (typeof fn === 'function') {
+      const entry = fn.call(item)
+      if (entry) entries.push(entry)
+    }
+  }
+  const fallback = Array.from(dt.files ?? []).filter((f) => !f.name.startsWith('.'))
+  return { entries, fallback }
+}
+async function collectDropBatches(seed: { entries: EntryLike[]; fallback: File[] }): Promise<UploadBatch[]> {
+  if (!seed.entries.length) {
+    return seed.fallback.length ? [{ files: seed.fallback }] : []
+  }
+  const batches: UploadBatch[] = []
+  const loose: File[] = []
+  for (const entry of seed.entries) {
+    if (entry.name.startsWith('.')) continue
+    if (entry.isDirectory) {
+      const files: File[] = []
+      await readEntryFiles(entry, files)
+      if (files.length) batches.push({ subfolder: entry.name, files })
+    } else if (entry.isFile) {
+      await readEntryFiles(entry, loose)
+    }
+  }
+  if (loose.length) batches.push({ files: loose })
+  return batches
+}
+
+function Intake({
+  s,
+  duplicateBackfill,
+  uploadRef,
+}: {
+  s: Store
+  duplicateBackfill?: DuplicateBackfill
+  uploadRef?: { current: ((batches: UploadBatch[]) => Promise<void>) | null }
+}) {
   const [backfillScope, setBackfillScope] = useState('all')
   const [backfilling, setBackfilling] = useState(false)
   const [backfillMsg, setBackfillMsg] = useState('')
   const [deviceFolder, setDeviceFolder] = useState(() => defaultDeviceFolder())
   const [target, choose] = useState(''),
-    [dest, select] = useState(''),
+    [rootChoice, chooseRoot] = useState(''),
     [range, pick] = useState('')
   const [progress, report] = useState(''),
     [busy, set] = useState(false)
+  const [open, setOpen] = useState(!s.remaining && !showcase)
   const stop = useRef(false)
   const spaces = s.spaces.filter((p) => p.writable)
   const base = spaces.find((p) => p.id === target) ?? spaces[0]
-  const albums = s.albums.filter((a) => a.base === base?.id && a.writable)
+  const writableFolders = s.folders.filter((p) => p.writable)
+  const chosenRoot = writableFolders.find((p) => p.id === rootChoice) ?? writableFolders[0]
+  const canUpload = !showcase && (spaces.length > 0 || writableFolders.length > 0)
   const options = [...s.spaces, ...s.folders].filter((p) => p.writable && !p.managed)
   const current = options.find((p) => p.id === range) ?? options[0]
   function updateDevice(next: string) {
     setDeviceFolder(next)
     if (!showcase && next.trim()) save('device-folder', next.trim())
   }
-  async function upload(input: HTMLInputElement, fromFolder = false) {
-    const files = Array.from(input.files ?? [])
-    input.value = ''
-    if (busy || showcase || !files.length || !base) return
+  async function uploadBatches(rawBatches: UploadBatch[]) {
+    const batches = rawBatches
+      .map((b) => ({
+        subfolder: b.subfolder?.trim() || undefined,
+        files: b.files.filter((f) => f.size > 0 && !f.name.startsWith('.')),
+      }))
+      .filter((b) => b.files.length > 0)
+    if (busy || showcase || !batches.length || !canUpload) return
+    setOpen(true)
     stop.current = false
     set(true)
     let saved = 0,
       duplicates = 0,
       failed = 0,
       detail = ''
-    const album = albums.find((a) => a.id === dest)?.id
-    const pickedFolder = fromFolder
-      ? ((files[0] as File & { webkitRelativePath?: string }).webkitRelativePath?.split('/')[0]?.trim() || '')
-      : ''
-    const subfolder = !album ? pickedFolder || deviceFolder.trim() || undefined : undefined
+    const totalFiles = batches.reduce((sum, b) => sum + b.files.length, 0)
+    let fileIndex = 0
     try {
-      for (const [i, file] of files.entries()) {
+      let spaceId = base?.id
+      if (!spaceId) {
+        report('正在准备「_待整理」目录…')
+        const ensured = await post(
+          { action: 'ensureInbox', ...(chosenRoot ? { base: chosenRoot.id } : {}) },
+          'organize',
+        )
+        spaceId = ensured.id
+      }
+      for (const batch of batches) {
         if (stop.current) break
-        try {
-          const { id, offset } = await post(
-            {
-              action: 'start',
-              space: base.id,
-              album,
-              subfolder,
-              name: file.name,
-              bytes: file.size,
-              client: await transferKey(file),
-            },
-            'upload',
-          )
-          let sent = offset
-          while (sent < file.size && !stop.current) {
-            report(
-              '上传 ' +
-                (i + 1) +
-                ' / ' +
-                files.length +
-                ' · ' +
-                file.name +
-                ' · ' +
-                Math.floor((100 * sent) / file.size) +
-                '%',
-            )
-            const p = await post(
-              { 'x-onepic-upload': id, 'x-onepic-offset': String(sent) },
-              'upload',
-              file.slice(sent, sent + 2097152),
-            )
-            sent = p.offset
-          }
+        const subfolder = batch.subfolder || deviceFolder.trim() || undefined
+        for (const file of batch.files) {
           if (stop.current) break
-          report('正在校验 ' + file.name)
-          const r = await post({ action: 'finish', id }, 'upload')
-          if (r.duplicate) duplicates++
-          else saved++
-        } catch (e) {
-          failed++
-          detail = file.name + ' · ' + error(e)
-          if (e instanceof TypeError) break
+          fileIndex++
+          try {
+            const { id, offset } = await post(
+              {
+                action: 'start',
+                space: spaceId,
+                subfolder,
+                name: file.name,
+                bytes: file.size,
+                client: await transferKey(file),
+              },
+              'upload',
+            )
+            let sent = offset
+            while (sent < file.size && !stop.current) {
+              report(
+                '上传 ' +
+                  fileIndex +
+                  ' / ' +
+                  totalFiles +
+                  ' · ' +
+                  file.name +
+                  ' · ' +
+                  Math.floor((100 * sent) / file.size) +
+                  '%',
+              )
+              const p = await post(
+                { 'x-onepic-upload': id, 'x-onepic-offset': String(sent) },
+                'upload',
+                file.slice(sent, sent + 2097152),
+              )
+              sent = p.offset
+            }
+            if (stop.current) break
+            report('正在校验 ' + file.name)
+            const r = await post({ action: 'finish', id }, 'upload')
+            if (r.duplicate) duplicates++
+            else saved++
+          } catch (e) {
+            failed++
+            detail = file.name + ' · ' + error(e)
+            if (e instanceof TypeError) break
+          }
         }
       }
       if (saved || duplicates) {
@@ -898,11 +990,25 @@ function Intake({ s, duplicateBackfill }: { s: Store; duplicateBackfill?: Duplic
       set(false)
     }
   }
+  if (uploadRef) uploadRef.current = uploadBatches
+  async function upload(input: HTMLInputElement, fromFolder = false) {
+    const files = Array.from(input.files ?? []).filter((f) => !f.name.startsWith('.'))
+    input.value = ''
+    if (!files.length) return
+    const pickedFolder = fromFolder
+      ? ((files[0] as File & { webkitRelativePath?: string }).webkitRelativePath?.split('/')[0]?.trim() || '')
+      : ''
+    await uploadBatches([{ subfolder: pickedFolder || undefined, files }])
+  }
   return (
-    <details className="intake" open={(!s.remaining && !showcase) || undefined}>
+    <details
+      className="intake"
+      open={open}
+      onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
+    >
       <summary>
         <Upload size={16} />
-        {showcase ? '上传' : '上传与导入'}
+        {showcase ? '上传' : '上传到待整理'}
         <ChevronDown size={15} />
       </summary>
       {showcase ? (
@@ -912,39 +1018,29 @@ function Intake({ s, duplicateBackfill }: { s: Store; duplicateBackfill?: Duplic
             用示例文件夹预览相册归属
           </a>
         </p>
-      ) : base ? (
+      ) : canUpload ? (
         <>
           <p>
-            上传至待整理目录：零碎照片自动按本机设备名建子文件夹，选择文件夹时保留原文件夹名，跨整个图库自动哈希去重。
+            所有上传强制落入待整理目录（
+            {base
+              ? [base.source, base.name].filter(Boolean).join(' / ')
+              : `首次上传自动在「${chosenRoot?.name ?? '图库'}」下创建 _待整理`}
+            ）：零碎选图按设备名分目录，选文件夹或直接拖入文件夹保留原名，跨空间自动去重。
           </p>
           <fieldset className="fileRow" disabled={busy}>
-            <Choice
-              options={spaces}
-              id={base.id}
-              choose={(id) => {
-                choose(id)
-                select('')
-              }}
-            />
-            <select aria-label="上传目标相册" value={dest} onChange={(e) => select(e.target.value)}>
-              <option value="">待整理（按设备/文件夹分目录）</option>
-              {albums.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-            {!dest && (
-              <input
-                aria-label="本机设备文件夹名"
-                className="deviceField"
-                maxLength={48}
-                placeholder="设备文件夹名"
-                value={deviceFolder}
-                onChange={(e) => updateDevice(e.target.value)}
-                title="零碎上传会自动落盘到待整理里的这个设备子文件夹"
-              />
+            {spaces.length > 1 && <Choice options={spaces} id={base.id} choose={choose} />}
+            {!spaces.length && writableFolders.length > 1 && (
+              <Choice options={writableFolders} id={chosenRoot.id} choose={chooseRoot} />
             )}
+            <input
+              aria-label="本机设备文件夹名"
+              className="deviceField"
+              maxLength={48}
+              placeholder="设备文件夹名"
+              value={deviceFolder}
+              onChange={(e) => updateDevice(e.target.value)}
+              title="零碎上传会自动落盘到待整理里的这个设备子文件夹"
+            />
             <label className="primary">
               选择照片和视频
               <input
@@ -1027,7 +1123,7 @@ function Intake({ s, duplicateBackfill }: { s: Store; duplicateBackfill?: Duplic
           )}
         </>
       ) : (
-        <p>请先在「文件夹管理」中新建可写图库，或联系管理员分配。</p>
+        <p>当前没有可写目录。在文件夹管理启用可写目录（或联系管理员分配个人空间）即可直接上传至「_待整理」。</p>
       )}
       {current && !showcase && (
         <div className="fileRow">
@@ -1066,6 +1162,10 @@ export function InboxView({
   const [promoteOpen, setPromoteOpen] = useState(false)
   const [promoteName, setPromoteName] = useState('')
   const [promoteLock, setPromoteLock] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  const dragDepth = useRef(0)
+  const uploadRef = useRef<((batches: UploadBatch[]) => Promise<void>) | null>(null)
+  const canDropUpload = !showcase && (s.spaces.some((p) => p.writable) || s.folders.some((p) => p.writable))
 
   useEffect(() => {
     s.setBatchLimit(batchView ? 200 : 24)
@@ -1226,7 +1326,44 @@ export function InboxView({
     return () => window.removeEventListener('keydown', key)
   })
   return (
-    <section className="filing inboxPage">
+    <section
+      className={'filing inboxPage' + (dragging ? ' dragActive' : '')}
+      onDragEnter={(e) => {
+        if (!canDropUpload || !e.dataTransfer?.types?.includes('Files')) return
+        e.preventDefault()
+        dragDepth.current++
+        setDragging(true)
+      }}
+      onDragOver={(e) => {
+        if (!canDropUpload || !e.dataTransfer?.types?.includes('Files')) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'copy'
+      }}
+      onDragLeave={(e) => {
+        if (!canDropUpload) return
+        e.preventDefault()
+        dragDepth.current = Math.max(0, dragDepth.current - 1)
+        if (!dragDepth.current) setDragging(false)
+      }}
+      onDrop={(e) => {
+        if (!canDropUpload) return
+        e.preventDefault()
+        dragDepth.current = 0
+        setDragging(false)
+        if (!e.dataTransfer) return
+        const seed = extractDropSeed(e.dataTransfer)
+        void collectDropBatches(seed).then((batches) => {
+          if (batches.length) void uploadRef.current?.(batches)
+        })
+      }}
+    >
+      {dragging && (
+        <div className="inboxDropOverlay" aria-live="polite">
+          <Upload size={34} />
+          <strong>松开即可上传到「_待整理」</strong>
+          <small>支持拖拽零碎照片或整个文件夹（自动保留文件夹名并去重）</small>
+        </div>
+      )}
       <div className="heading inboxHeading">
         <h1>待整理</h1>
         <span role="status">剩余 {s.count} 项</span>
@@ -1402,7 +1539,9 @@ export function InboxView({
                 ? '其他来源还有 ' + s.remaining + ' 项待整理，可切换来源继续。'
                 : showcase
                   ? '刷新页面可重新体验。'
-                  : '可以上传新照片，也可以从已挂载的图库中选入。'}
+                  : canDropUpload
+                    ? '直接把照片或整个文件夹拖到本页，或在右侧点击上传（自动落盘至 _待整理）。'
+                    : '可以挂载已有散图目录作为待整理，或启用可写目录后直接上传。'}
             </p>
           </div>
         )}
@@ -1682,7 +1821,7 @@ export function InboxView({
             )}
           </section>
         )}
-        {!s.completed && <Intake s={s} duplicateBackfill={duplicateBackfill} />}
+        {!s.completed && <Intake s={s} duplicateBackfill={duplicateBackfill} uploadRef={uploadRef} />}
       </section>
     </section>
   )

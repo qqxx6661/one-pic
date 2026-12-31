@@ -460,6 +460,29 @@ export function filingStore(db, mounts, rules, changed) {
         if (e.code === 'ERR_SQLITE_ERROR') throw e
       }
     }
+    // Any unfiled media placed inside a writable inbox space (including via SMB/Finder)
+    // automatically enters the inbox queue so both web upload and direct folder drop work.
+    const unfiledInSpace = db.prepare(
+      `SELECT m.id,m.mount FROM media m WHERE m.mount=? AND m.path>=? AND m.path<? AND m.parent IS NULL
+       AND NOT EXISTS (SELECT 1 FROM collection_items c JOIN collections k ON k.id=c.album
+         WHERE k.name IS NOT NULL AND c.media=m.id AND c.root=m.mount)
+       AND NOT EXISTS (SELECT 1 FROM inbox i WHERE i.media=m.id)
+       ORDER BY m.sortTime DESC, m.id`,
+    )
+    for (const l of places.all()) {
+      if (l.base || l.mode !== 'rw') continue
+      try {
+        const res = resolve(l)
+        if (!res.ok) continue
+        const prefix = res.path + sep
+        const hi = res.path + String.fromCharCode(sep.charCodeAt(0) + 1)
+        for (const row of unfiledInSpace.iterate(l.mount, prefix, hi)) {
+          enqueue.run(row.id, row.mount, n++)
+        }
+      } catch (e) {
+        if (e.code === 'ERR_SQLITE_ERROR') throw e
+      }
+    }
     db.exec('DELETE FROM moves WHERE done=1 AND created<unixepoch()*1000-86400000')
   }
   function queue(data, scope) {
@@ -810,6 +833,93 @@ export function filingStore(db, mounts, rules, changed) {
     changed()
     return { id, name, mode, lifted: canLift, relative: targetRel }
   }
+  function ensureInbox(data, scope) {
+    if (scope) {
+      for (const l of places.all()) {
+        if (l.base || l.owner !== scope.user) continue
+        try {
+          if (resolve(l, scope).ok) return { id: l.id, name: l.name, created: false }
+        } catch {}
+      }
+      check(false, 403, '请联系管理员为您分配个人待整理空间')
+    }
+    const adminSpaces = []
+    for (const l of places.all()) {
+      if (l.base || l.owner) continue
+      try {
+        if (resolve(l, null).ok) adminSpaces.push(l)
+      } catch {}
+    }
+    const preferred = adminSpaces.find((l) => l.name === '_待整理') ?? adminSpaces[0]
+    if (preferred) return { id: preferred.id, name: preferred.name, created: false }
+
+    let from
+    if (data.base) {
+      from = base(data.base, null, true)
+    } else {
+      for (const r of mounts.roots) {
+        if (r.mode !== 'rw' || !r.allowWrite) continue
+        for (const c of r.selection) {
+          try {
+            const p = target(mounts.get(r.id), c)
+            if (writable(p)) {
+              from = { root: mounts.get(r.id), path: p, relative: c.relative, owner: '' }
+              break
+            }
+          } catch {}
+        }
+        if (from) break
+      }
+    }
+    check(from, 403, '当前没有可写的图库目录，请先挂载一个可写目录')
+    const name = '_待整理'
+    const rel = from.relative ? from.relative + '/' + name : name
+    const path = join(from.path, name)
+    check(
+      !places.all().some((l) => l.mount === from.root.id && within(path, locationPath(from.root, l))),
+      409,
+      '「_待整理」目录已被占用为相册',
+    )
+    const exists = maybe(path)
+    let createdDir = false
+    if (exists) {
+      check(
+        exists.isDirectory() && realpathSync(path) === path && writable(path),
+        409,
+        '磁盘上的「_待整理」不可写或不是目录',
+      )
+    } else {
+      guarded(from.path, (p) => mkdirSync(join(p, name), { mode: 0o700 }))
+      createdDir = true
+    }
+    try {
+      const id = randomBytes(16).toString('hex')
+      const d = directory(from.root, rel)
+      transaction(db, () => {
+        db.prepare('DELETE FROM directory_rules WHERE mount=? AND relative=?').run(from.root.id, rel)
+        db.prepare('INSERT INTO locations VALUES(?,?,?,?,?,?,?,?)').run(
+          id,
+          from.root.id,
+          rel,
+          d.token,
+          null,
+          name,
+          '',
+          'rw',
+        )
+        bump()
+      })
+      changed()
+      return { id, name, created: true }
+    } catch (e) {
+      if (createdDir) {
+        try {
+          rmdirSync(path)
+        } catch {}
+      }
+      throw e
+    }
+  }
   function destination(data, scope, createSubfolder = false) {
     const space = loc.get(data.space)
     check(space && !space.base, 400, '请选择自建图库')
@@ -857,6 +967,8 @@ export function filingStore(db, mounts, rules, changed) {
         return batchMove(data, scope, actor)
       case 'promote':
         return promote(data, scope)
+      case 'ensureInbox':
+        return ensureInbox(data, scope)
       default:
         check(false, 400)
     }

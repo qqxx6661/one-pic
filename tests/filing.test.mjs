@@ -301,3 +301,37 @@ test('batchMove files multiple pending items atomically and promote lifts a subf
   // Locked peer album rejects moving more items into it until explicitly unlocked
   await assert.rejects(x.op('move', move(x.photo, promoted.id)), { status: 403 })
 })
+
+test('ensureInbox auto-creates _待整理, reuses it idempotently, and scans both uploads and direct SMB drops into inbox', async (t) => {
+  const x = await fixture(t)
+  const first = await x.op('ensureInbox')
+  assert.equal(first.name, '_待整理')
+  assert.equal(first.created, true)
+  const second = await x.op('ensureInbox')
+  assert.equal(second.id, first.id)
+  assert.equal(second.created, false)
+
+  // Upload a photo directly into the auto-provisioned _待整理 space
+  const upload = (d) => x.lib.upload(d, undefined, 'admin')
+  const png = Buffer.from('89504e470d0a1a0a00000099', 'hex')
+  const { id } = await upload({
+    action: 'start',
+    name: 'from-web.png',
+    space: first.id,
+    subfolder: 'Mac-a1b2',
+    bytes: png.length,
+    client: 'web1',
+  })
+  await upload({ action: 'chunk', id, offset: 0, chunk: png })
+  await upload({ action: 'finish', id })
+  await upload({ action: 'sync' })
+
+  // Also simulate dropping a file directly into _待整理/手机拷贝 over SMB and rescanning
+  await mkdir(join(x.root, '_待整理', '手机拷贝'), { recursive: true })
+  await writeFile(join(x.root, '_待整理', '手机拷贝', 'smb-drop.jpg'), 'smb-original')
+  await x.lib.scan()
+
+  const pending = (await x.op('pending', { limit: 200 })).items
+  assert.ok(pending.some((p) => p.relativeName === '_待整理/Mac-a1b2/from-web.png'))
+  assert.ok(pending.some((p) => p.relativeName === '_待整理/手机拷贝/smb-drop.jpg'))
+})
