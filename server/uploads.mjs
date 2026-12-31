@@ -30,11 +30,14 @@ function signature(type, buf) {
 }
 export function uploads(db, filing, types, space) {
   db.exec(`CREATE TABLE IF NOT EXISTS transfers(
- id TEXT PRIMARY KEY,actor TEXT,space TEXT,album TEXT,name TEXT,bytes INTEGER,client TEXT,stamp TEXT,updated INTEGER);
+ id TEXT PRIMARY KEY,actor TEXT,space TEXT,album TEXT,name TEXT,bytes INTEGER,client TEXT,stamp TEXT,updated INTEGER,subfolder TEXT);
  CREATE TABLE IF NOT EXISTS incoming(path TEXT PRIMARY KEY,mount TEXT,album TEXT,stamp TEXT,digest TEXT,space TEXT);
  CREATE TABLE IF NOT EXISTS received(space TEXT,digest TEXT,id TEXT,version TEXT,PRIMARY KEY(space,digest));
  CREATE TABLE IF NOT EXISTS media_digests(id TEXT PRIMARY KEY,version TEXT NOT NULL,digest TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS media_digests_digest ON media_digests(digest);`)
+  try {
+    db.exec('ALTER TABLE transfers ADD COLUMN subfolder TEXT')
+  } catch {}
   const forget = db.prepare('DELETE FROM transfers WHERE id=?')
   const index = db.prepare('SELECT * FROM transfers WHERE actor=? AND id=?')
   const temp = (row) => '.onepic-' + row.id + '.part'
@@ -42,7 +45,8 @@ export function uploads(db, filing, types, space) {
   const hasTable = (name) =>
     !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name)
   function verifiedMatch(row, dst, digest, scope) {
-    const spaceRoot = row.album ? filing.destination({ space: row.space, album: null }, scope) : dst
+    const spaceRoot =
+      row.album || row.subfolder ? filing.destination({ space: row.space, album: null }, scope) : dst
     const matchesTarget = (filePath) => !row.album || dirname(filePath) === dst.path
     const verifyFile = (candidate) => {
       if (!candidate || (scope && !scope.allows(candidate.id))) return null
@@ -119,7 +123,11 @@ export function uploads(db, filing, types, space) {
     check(!space.diskLow() && fs.bavail * fs.bsize > size + 128 * 1024 ** 2, 507, '可用空间不足，已停止上传')
   }
   function start(data, scope, actor) {
-    const dst = filing.destination(data, scope)
+    const subfolder =
+      !data.album && typeof data.subfolder === 'string' && data.subfolder.trim()
+        ? leaf(data.subfolder)
+        : null
+    const dst = filing.destination({ space: data.space, album: data.album || null, subfolder }, scope, true)
     const name = leaf(data.name)
     check(types.has(extname(name).toLowerCase()), 400, '暂不支持这种文件格式')
     check(
@@ -139,10 +147,10 @@ export function uploads(db, filing, types, space) {
         /* never clean up an unavailable or replaced file */
       }
     }
-    const args = [actor, data.space, data.album || null, name, data.bytes, data.client]
+    const args = [actor, data.space, data.album || null, name, data.bytes, data.client, subfolder]
     const old = db
       .prepare(
-        'SELECT * FROM transfers WHERE actor=? AND space=? AND album IS ? AND name=? AND bytes=? AND client=?',
+        'SELECT * FROM transfers WHERE actor=? AND space=? AND album IS ? AND name=? AND bytes=? AND client=? AND subfolder IS ?',
       )
       .get(...args)
     if (old) return guarded(dst.path, (dir) => ({ id: old.id, offset: Number(stat(verify(old, dir)).size) }))
@@ -156,11 +164,19 @@ export function uploads(db, filing, types, space) {
     guarded(dst.path, (dir) => {
       const fd = openSync(join(dir, temp({ id })), 'wx', 0o600)
       try {
-        db.prepare('INSERT INTO transfers VALUES(?,?,?,?,?,?,?,?,?)').run(
+        db.prepare(
+          'INSERT INTO transfers(id,actor,space,album,name,bytes,client,stamp,updated,subfolder) VALUES(?,?,?,?,?,?,?,?,?,?)',
+        ).run(
           id,
-          ...args,
+          actor,
+          data.space,
+          data.album || null,
+          name,
+          data.bytes,
+          data.client,
           fingerprint(fstatSync(fd, { bigint: true })),
           Date.now(),
+          subfolder,
         )
       } finally {
         closeSync(fd)
@@ -171,10 +187,14 @@ export function uploads(db, filing, types, space) {
   async function apply(data, scope, actor, valid) {
     check(valid(), 401)
     if (data.action === 'preflight') {
-      const dst = filing.destination(data, scope)
+      const subfolder =
+        !data.album && typeof data.subfolder === 'string' && data.subfolder.trim()
+          ? leaf(data.subfolder)
+          : null
+      const dst = filing.destination({ space: data.space, album: data.album || null, subfolder }, scope, false)
       check(typeof data.digest === 'string' && /^[0-9a-f]{64}$/.test(data.digest), 400)
       const match = verifiedMatch(
-        { space: data.space, album: data.album || null },
+        { space: data.space, album: data.album || null, subfolder },
         dst,
         data.digest,
         scope,

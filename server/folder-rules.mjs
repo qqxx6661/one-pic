@@ -645,6 +645,16 @@ export function folderRules(db, mounts, types, options) {
     bump()
     return true
   }
+  function promoted(root, oldRel, d, id, name, mode) {
+    if (oldRel && oldRel !== d.relative) {
+      db.prepare('DELETE FROM directory_rules WHERE mount=? AND relative=?').run(root.id, oldRel)
+    }
+    const choice = baseFor(root, d.relative)
+    if (!choice || !managed(root, choice)) return false
+    save({ ...d, mount: root.id, kind: 'album', album: id, label: name, mode })
+    bump()
+    return true
+  }
   return {
     list,
     preview,
@@ -663,5 +673,6 @@ export function folderRules(db, mounts, types, options) {
     managed,
     mode,
     created,
+    promoted,
   }
 }

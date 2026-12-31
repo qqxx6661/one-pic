@@ -210,3 +210,94 @@ test('filing ten originals into three albums leaves the empty source usable afte
   await writeFile(join(source, '新照片.jpg'), 'new')
   assert.ok((await x.lib.scan()).some((m) => m.relativeName === '临时导入/新照片.jpg'))
 })
+
+test('uploads can land in device/folder subfolders with space-wide deduplication and reject traversal', async (t) => {
+  const x = await fixture(t)
+  const { id: space } = await x.op('space', { base: x.base, name: '00-待整理' })
+  const upload = (d) => x.lib.upload(d, undefined, 'admin')
+  const pngA = Buffer.from('89504e470d0a1a0a00000001', 'hex')
+  const pngB = Buffer.from('89504e470d0a1a0a00000002', 'hex')
+  for (const bad of ['..', 'a/b', 'a\\b', '.hidden']) {
+    await assert.rejects(
+      upload({ action: 'start', name: 'x.png', space, subfolder: bad, bytes: pngA.length, client: 'bad' }),
+      { status: 400 },
+    )
+  }
+  const send = async (name, bytes, subfolder) => {
+    const { id } = await upload({ action: 'start', name, space, subfolder, bytes: bytes.length, client: name })
+    await upload({ action: 'chunk', id, offset: 0, chunk: bytes })
+    return upload({ action: 'finish', id })
+  }
+  const first = await send('shot1.png', pngA, 'iPhone-7a3f')
+  assert.equal(first.duplicate, undefined)
+  // Same content uploaded from another device subfolder in the same space deduplicates cleanly.
+  const dup = await send('shot1-copy.png', pngA, 'Mac-9c12')
+  assert.ok(dup.duplicate)
+  const second = await send('shot2.png', pngB, '202612-青岛周末')
+  assert.equal(second.duplicate, undefined)
+  await upload({ action: 'sync' })
+  const all = await x.lib.scan()
+  assert.ok(all.some((m) => m.relativeName === '00-待整理/iPhone-7a3f/shot1.png'))
+  assert.ok(all.some((m) => m.relativeName === '00-待整理/202612-青岛周末/shot2.png'))
+  assert.equal(all.filter((m) => m.relativeName.startsWith('00-待整理/')).length, 2)
+})
+
+test('batchMove files multiple pending items atomically and promote lifts a subfolder into a locked peer album', async (t) => {
+  const x = await fixture(t)
+  const { id: space } = await x.op('space', { base: x.base, name: '00-待整理' })
+  const { id: target } = await x.op('album', { base: x.base, name: '202612-日常' })
+  const upload = (d) => x.lib.upload(d, undefined, 'admin')
+  const send = async (name, tag, subfolder) => {
+    const bytes = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from(tag)])
+    const { id } = await upload({ action: 'start', name, space, subfolder, bytes: bytes.length, client: name })
+    await upload({ action: 'chunk', id, offset: 0, chunk: bytes })
+    return upload({ action: 'finish', id })
+  }
+  await send('a.png', 'aaaa', 'iPhone-1111')
+  await send('b.png', 'bbbb', 'iPhone-1111')
+  await send('c.png', 'cccc', '202612-青岛周末')
+  await send('d.png', 'dddd', '202612-青岛周末')
+  await upload({ action: 'sync' })
+  const pending = (await x.op('pending', { limit: 200 })).items
+  const iphoneItems = pending.filter((p) => p.relativeName.startsWith('00-待整理/iPhone-1111/'))
+  assert.equal(iphoneItems.length, 2)
+  const res = await x.op('batchMove', {
+    album: target,
+    items: iphoneItems.map((p) => ({ media: p.id, location: p.placement })),
+  })
+  assert.equal(res.moved.length, 2)
+  assert.equal(res.skipped.length, 0)
+  assert.equal(x.lib.page({ collection: target }).total, 2)
+  // Undo the second moved item
+  await x.op('undo', { token: res.tokens[1] })
+  assert.equal(x.lib.page({ collection: target }).total, 1)
+
+  // Favorite one photo inside 202612-青岛周末 before promoting the folder to a peer locked album
+  const qingdaoItems = pending.filter((p) => p.relativeName.startsWith('00-待整理/202612-青岛周末/'))
+  assert.equal(qingdaoItems.length, 2)
+  x.lib.collections.update({
+    action: 'set',
+    media: qingdaoItems[0].id,
+    version: qingdaoItems[0].version,
+    album: 'favorites',
+    selected: true,
+  })
+  const stateBefore = await x.op('state')
+  const qingdaoSrc = stateBefore.sources.find((s) => s.name === '202612-青岛周末')
+  assert.ok(qingdaoSrc?.canPromote)
+  const promoted = await x.op('promote', {
+    source: qingdaoSrc.id,
+    name: '202612-青岛周末',
+    lock: true,
+  })
+  assert.equal(promoted.relative, '202612-青岛周末')
+  assert.equal(promoted.mode, 'ro')
+  const after = await x.restart()
+  assert.equal(x.lib.page({ collection: promoted.id }).total, 2)
+  const fav = after.find((m) => m.id === qingdaoItems[0].id)
+  assert.ok(fav)
+  assert.equal(fav.relativeName, '202612-青岛周末/' + qingdaoItems[0].title)
+  assert.deepEqual(fav.collections.sort(), [promoted.id, 'favorites'].sort())
+  // Locked peer album rejects moving more items into it until explicitly unlocked
+  await assert.rejects(x.op('move', move(x.photo, promoted.id)), { status: 403 })
+})

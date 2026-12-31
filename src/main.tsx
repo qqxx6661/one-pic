@@ -217,6 +217,7 @@ function App({
   const filtered = Object.keys(selection).length > 0
   const [album, setAlbum] = useState('')
   const [albumGroup, setAlbumGroup] = useState('')
+  const [albumDraftCtx, setAlbumDraftCtx] = useState<{ batch?: Media[]; suggestedDate?: string }>({})
   const [draft, setDraft] = useState('')
   const [q, setQ] = useState('')
   const [mode, setMode] = useState<Mode>('全部')
@@ -1040,7 +1041,10 @@ function App({
             paused={!!sheet || drawer || !!focus}
             liked={liked}
             like={like}
-            create={() => setSheet('album')}
+            create={(batch, suggestedDate) => {
+              setAlbumDraftCtx({ batch, suggestedDate })
+              setSheet('album')
+            }}
             duplicateBackfill={
               !reader && ai.duplicates.status?.installed && ai.duplicates.status.coverage
                 ? {
@@ -1536,9 +1540,12 @@ function App({
             <AlbumPanel
               s={filing}
               item={focus?.item}
+              batch={focus ? undefined : albumDraftCtx.batch}
+              suggestedDate={focus?.item?.date ?? albumDraftCtx.suggestedDate}
               done={() => {
                 setSheet(null)
                 setFocus(null)
+                setAlbumDraftCtx({})
               }}
             />
           )}

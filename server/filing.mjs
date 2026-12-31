@@ -8,6 +8,7 @@ import {
   lstatSync,
   realpathSync,
   mkdirSync,
+  renameSync,
   rmdirSync,
 } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
@@ -263,11 +264,25 @@ export function filingStore(db, mounts, rules, changed) {
       WHERE m.parent IS NULL ${allowed} GROUP BY m.mount,onepic_dir(m.path) ORDER BY min(i.ordinal)`,
       )
       .all(...inboxArgs(scope))
-    const sources = grouped.map(({ mount, dir, n }) => ({
-      id: key(mount + '\0' + dir),
-      name: basename(dir),
-      count: n,
-    }))
+    const sources = grouped.map(({ mount, dir, n }) => {
+      const root = mounts.roots.find((r) => r.id === mount)
+      const rel = root ? relative(root.path, dir).split(sep).join('/') : ''
+      const canPromote =
+        !scope &&
+        !!root &&
+        root.mode === 'rw' &&
+        root.allowWrite &&
+        !!rel &&
+        !loc.get(mount) &&
+        !byPath.get(mount, rel) &&
+        !places.all().some((l) => l.mount === mount && within(dir, locationPath(root, l)))
+      return {
+        id: key(mount + '\0' + dir),
+        name: basename(dir),
+        count: n,
+        ...(canPromote ? { canPromote: true } : {}),
+      }
+    })
     const names = new Set()
     const repeated = new Set()
     for (const src of sources) {
@@ -503,7 +518,7 @@ export function filingStore(db, mounts, rules, changed) {
   }
   function pending(scope, limit = 12, selected) {
     check(!selected || typeof selected === 'string', 400)
-    check(Number.isInteger(limit) && limit > 0 && limit <= 48, 400)
+    check(Number.isInteger(limit) && limit > 0 && limit <= 200, 400)
     return db
       .prepare(
         `SELECT m.* FROM inbox i JOIN media m ON m.id=i.media AND i.root=m.mount
@@ -672,12 +687,150 @@ export function filingStore(db, mounts, rules, changed) {
       completed: !scope && !undo ? rules.completion(row) : undefined,
     }
   }
-  function destination(data, scope) {
+  function batchMove(data, scope, actor) {
+    check(Array.isArray(data.items) && data.items.length > 0 && data.items.length <= 200, 400)
+    check(typeof data.album === 'string' && data.album.length > 0, 400)
+    const moved = []
+    const skipped = []
+    const tokens = []
+    let completed
+    for (const entry of data.items) {
+      try {
+        const res = move(
+          {
+            action: 'move',
+            media: entry?.media,
+            version: entry?.version,
+            location: entry?.location,
+            album: data.album,
+          },
+          scope,
+          actor,
+        )
+        moved.push(res.id)
+        if (res.undo) tokens.push(res.undo)
+        if (res.completed) completed = res.completed
+      } catch (e) {
+        skipped.push({ media: entry?.media, error: e?.message || '无法移动' })
+      }
+    }
+    return { moved, skipped, tokens, completed }
+  }
+  function promote(data, scope) {
+    check(!scope, 403)
+    check(typeof data.source === 'string' && data.source.length > 0, 400)
+    const name = leaf(data.name)
+    check(name.length <= 100, 400)
+    const lockAlbum = data.lock === true
+    const sample = db
+      .prepare(
+        `SELECT m.mount, onepic_dir(m.path) AS dir FROM inbox i JOIN media m ON m.id=i.media AND i.root=m.mount
+         WHERE m.parent IS NULL AND onepic_source(m.mount,onepic_dir(m.path))=? LIMIT 1`,
+      )
+      .get(data.source)
+    check(sample, 404, '未找到待整理文件夹')
+    const root = mounts.get(sample.mount)
+    check(root.mode === 'rw' && root.allowWrite, 403, '需要可写的图库文件夹')
+    const oldDir = sample.dir
+    const oldRel = relative(root.path, oldDir).split(sep).join('/')
+    check(oldRel && oldDir !== root.path, 400, '不能直接转换挂载根目录')
+    check(realpathSync(oldDir) === oldDir && writable(oldDir), 403, '目录不可写，请检查权限')
+    check(!byPath.get(root.id, oldRel), 409, '此目录已关联为相册或图库')
+    check(
+      !places.all().some((l) => l.mount === root.id && within(oldDir, locationPath(root, l))),
+      409,
+      '目录内包含已管理的子相册或图库，请逐项整理',
+    )
+    check(
+      !db.prepare("SELECT 1 FROM locations WHERE base IS NOT NULL AND owner='' AND name=?").get(name),
+      409,
+      '已有同名相册',
+    )
+    const id = randomBytes(16).toString('hex')
+    const mode = lockAlbum ? 'ro' : 'rw'
+    const canLift =
+      data.peer !== false &&
+      dirname(oldDir) !== root.path &&
+      root.selection.some((c) => c.relative === '') &&
+      realpathSync(root.path) === root.path &&
+      writable(root.path) &&
+      writable(dirname(oldDir)) &&
+      !maybe(join(root.path, name)) &&
+      !rules.current(root, join(root.path, name)) &&
+      !byPath.get(root.id, name)
+    const targetRel = canLift ? name : oldRel
+    const targetDir = canLift ? join(root.path, name) : oldDir
+    if (canLift) {
+      // Ensure no nested managed subfolders would be moved unexpectedly
+      const hasSubdir = db
+        .prepare('SELECT 1 FROM media WHERE mount=? AND instr(path,?)=1 AND instr(substr(path,length(?)+1),?)>0 LIMIT 1')
+        .get(root.id, oldDir + sep, oldDir + sep, sep)
+      check(!hasSubdir, 409, '该目录包含子文件夹，请先单独整理子文件夹')
+      renameSync(oldDir, targetDir)
+    }
+    try {
+      const d = directory(root, targetRel)
+      transaction(db, () => {
+        if (canLift) {
+          const oldPrefix = oldDir + sep
+          const rows = db
+            .prepare('SELECT id, path, version FROM media WHERE mount=? AND instr(path,?)=1')
+            .all(root.id, oldPrefix)
+          for (const r of rows) {
+            const nextPath = targetDir + sep + r.path.slice(oldPrefix.length)
+            const s = stat(nextPath)
+            db.prepare('INSERT OR IGNORE INTO reserved_ids VALUES(?)').run(r.id)
+            note.run(r.id, root.id, nextPath, version(s), r.version)
+            db.prepare('UPDATE media SET path=? WHERE id=?').run(nextPath, r.id)
+          }
+        }
+        db.prepare('INSERT INTO collections VALUES(?,?)').run(id, 'album:' + id)
+        const managed = rules.promoted(root, oldRel, d, id, name, mode)
+        db.prepare('INSERT INTO locations VALUES(?,?,?,?,?,?,?,?)').run(
+          id,
+          root.id,
+          targetRel,
+          d.token,
+          managed ? 'directory' : root.id,
+          name,
+          '',
+          mode,
+        )
+        indexAlbum({ id, mount: root.id }, targetDir)
+        bump()
+      })
+    } catch (e) {
+      if (canLift && maybe(targetDir) && !maybe(oldDir)) {
+        try {
+          renameSync(targetDir, oldDir)
+        } catch {}
+      }
+      throw e
+    }
+    changed()
+    return { id, name, mode, lifted: canLift, relative: targetRel }
+  }
+  function destination(data, scope, createSubfolder = false) {
     const space = loc.get(data.space)
     check(space && !space.base, 400, '请选择自建图库')
     const chosen = data.album ? loc.get(data.album) : space
     check(chosen && (!data.album || chosen.base === space.id), 403, '相册不属于此图库')
-    return resolve(chosen, scope, true)
+    const baseRes = resolve(chosen, scope, true)
+    if (!data.album && data.subfolder) {
+      const sub = leaf(data.subfolder)
+      const subPath = join(baseRes.path, sub)
+      const existing = maybe(subPath)
+      if (!existing) {
+        if (!createSubfolder) return baseRes
+        guarded(baseRes.path, (p) => mkdirSync(join(p, sub), { mode: 0o700 }))
+      } else {
+        check(existing.isDirectory(), 409, '目标位置已有同名文件')
+      }
+      check(realpathSync(subPath) === subPath, 403)
+      check(writable(subPath), 403, '目录不可写，请检查权限')
+      return { root: baseRes.root, path: subPath }
+    }
+    return baseRes
   }
   function imported(row, album) {
     if (album) add.run(album, row.id, row.mount)
@@ -700,6 +853,10 @@ export function filingStore(db, mounts, rules, changed) {
       case 'move':
       case 'undo':
         return move(data, scope, actor)
+      case 'batchMove':
+        return batchMove(data, scope, actor)
+      case 'promote':
+        return promote(data, scope)
       default:
         check(false, 400)
     }

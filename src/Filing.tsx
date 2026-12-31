@@ -1,6 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Archive,
   BookmarkCheck,
+  Calendar,
+  Check,
+  FolderUp,
   Heart,
   Inbox,
   Undo2,
@@ -10,15 +14,47 @@ import {
   Folder,
   Upload,
   Lock,
+  LockOpen,
   ChevronDown,
   Layers,
+  LayoutList,
   Smartphone,
 } from 'lucide-react'
-import { showcase, type Media } from './library'
+import { read, save, showcase, type Media } from './library'
+import { Poster } from './Previews'
 import { blocked, leafName } from './demoTree'
 import { simulation } from './operations'
 import type { CompletedFolder } from './demo'
 import './filing.css'
+
+function defaultDeviceFolder() {
+  if (showcase) return '手机备份'
+  const existing = read<string>('device-folder', '')
+  if (existing) return existing
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : ''
+  const label = /iPhone/i.test(ua)
+    ? 'iPhone'
+    : /iPad/i.test(ua)
+      ? 'iPad'
+      : /Android/i.test(ua)
+        ? 'Android'
+        : /Macintosh|Mac OS/i.test(ua)
+          ? 'Mac'
+          : /Windows/i.test(ua)
+            ? 'Windows'
+            : '设备'
+  const tag = Math.floor(Math.random() * 0x10000)
+    .toString(16)
+    .padStart(4, '0')
+  const name = label + '-' + tag
+  save('device-folder', name)
+  return name
+}
+
+function monthPrefix(date?: string) {
+  const m = date?.match(/^(\d{4})-(\d{2})/)
+  return m ? m[1] + m[2] + '-' : ''
+}
 
 type Place = {
   context?: string
@@ -34,7 +70,7 @@ type Place = {
   source?: string
   owner?: string
 }
-type Source = { id: string; name: string; count: number }
+type Source = { id: string; name: string; count: number; canPromote?: boolean }
 type State = {
   sources?: Source[]
   remaining?: number
@@ -59,6 +95,10 @@ type Command = {
   location?: string
   version?: string
   confirm?: string
+  items?: { media: string; version?: string; location?: string }[]
+  source?: string
+  lock?: boolean
+  peer?: boolean
 }
 const empty: State = { folders: [], spaces: [], albums: [], count: 0 }
 // Group the demo inbox by the actual source directory. The server inbox
@@ -143,6 +183,7 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
   const lock = useRef(false),
     ticket = useRef(0)
   const [source, setSource] = useState('')
+  const [batchLimit, setBatchLimit] = useState(24)
   const [completed, setCompleted] = useState<
     CompletedFolder & { source?: string; token?: string; revision?: string }
   >()
@@ -167,7 +208,7 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
     const id = sourceOf(m.id)
     counts.set(id, (counts.get(id) ?? 0) + 1)
   }
-  const sources = showcase
+  const sources: Source[] = showcase
     ? [
         { id: '', name: '全部来源', count: visible.length },
         ...[...counts].map(([id, count]) => ({ id, count, name: sourceName(id) })),
@@ -241,13 +282,13 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
     selectSource('')
     refresh()
   }
-  async function load(selected = source) {
+  async function load(selected = source, limit = batchLimit) {
     if (showcase || !active) return
     const id = ++ticket.current
     try {
       const [s, p] = await Promise.all([
         post({ action: 'state', source: selected }),
-        inbox ? post({ action: 'pending', source: selected }) : null,
+        inbox ? post({ action: 'pending', source: selected, limit }) : null,
       ])
       if (ticket.current === id) {
         set(s)
@@ -262,7 +303,7 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
     return () => {
       ticket.current++
     }
-  }, [active, inbox, source])
+  }, [active, inbox, source, batchLimit])
   function simulate(d: Command) {
     const id = d.media!
     const demo = simulation!
@@ -365,8 +406,29 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
         if (inbox && result.completed) setCompleted(result.completed)
       }
       if (result.undo) remember((prev) => [result.undo, ...prev.slice(0, 19)])
+      if (Array.isArray(result.tokens) && result.tokens.length) {
+        for (const tok of result.tokens) diskMoves.current.set(tok, source)
+        remember((prev) => [...result.tokens.slice().reverse(), ...prev].slice(0, 20))
+      }
       if (data.action === 'undo') remember((prev) => prev.filter((token) => token !== data.token))
       if (data.action === 'queue') toast('已加入待整理 · ' + result.added + ' 项')
+      if (data.action === 'batchMove') {
+        const ok = result.moved?.length ?? 0
+        const skipCount = result.skipped?.length ?? 0
+        toast(
+          skipCount
+            ? `已归档 ${ok} 项，跳过 ${skipCount} 项（可撤销）`
+            : `已批量归档 ${ok} 项（可撤销）`,
+        )
+      }
+      if (data.action === 'promote') {
+        selectSource('')
+        toast(
+          result.lifted
+            ? `已提升为平级相册「${result.name}」${result.mode === 'ro' ? '并归档锁定' : ''}`
+            : `已转为完整相册「${result.name}」${result.mode === 'ro' ? '并归档锁定' : ''}`,
+        )
+      }
       if (!['skip', 'queue'].includes(data.action)) refresh()
       await load()
       return result
@@ -380,6 +442,24 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
   }
   const move = (item: Media, album: string) =>
     run({ action: 'move', media: item.id, location: item.placement, album })
+  const batchMove = async (batch: Media[], album: string) => {
+    if (!batch.length) return
+    if (showcase) {
+      let moved = 0
+      for (const m of batch) {
+        if (await move(m, album)) moved++
+      }
+      if (moved) toast(`已批量归档 ${moved} 项`)
+      return { moved: batch.map((m) => m.id) }
+    }
+    return run({
+      action: 'batchMove',
+      album,
+      items: batch.map((m) => ({ media: m.id, version: m.version, location: m.placement })),
+    })
+  }
+  const promote = (src: string, name: string, lock: boolean) =>
+    run({ action: 'promote', source: src, name, lock, peer: true })
   const allowed = (item: Media, a: Place) =>
     compatible(item, a) &&
     item.canFile !== false &&
@@ -396,12 +476,15 @@ export function useFiling(active: boolean, inbox: boolean, refresh: () => void, 
     sources: showcase ? sources : (state.sources ?? []),
     source,
     selectSource,
+    setBatchLimit,
     completed,
     finishFolder,
     remaining: showcase ? visible.length : (state.remaining ?? state.count),
     groups,
     run,
     move,
+    batchMove,
+    promote,
     allowed,
     waiting,
     undo: lastMove ? () => run({ action: 'undo', token: lastMove }) : undefined,
@@ -426,18 +509,18 @@ function Choice({ options, id, choose }: { options: Place[]; id: string; choose:
 function Mode({ p, s }: { p: Place; s: Store }) {
   const next = p.mode === 'rw' ? 'ro' : 'rw'
   if (next === 'ro' && simulation?.hasPending(p.mount!, p.relative!))
-    return <span className="subtle">读写 · 含待整理影像</span>
+    return <span className="subtle">整理中（读写）· 含待整理影像</span>
   return (
     <button
       className="soft"
       disabled={s.waiting || (!p.canEnable && next === 'rw')}
       onClick={() => {
-        if (next === 'rw' && !confirm('允许在「' + p.name + '」内移动和删除原件？')) return
+        if (next === 'rw' && !confirm('取消归档「' + p.name + '」，设为可读写以便移入或整理照片？')) return
         void s.run({ action: 'mode', id: p.id, previous: p.mode, mode: next, confirmWrite: true })
       }}
     >
-      {!p.writable && <Lock size={13} />}
-      {p.writable ? '读写' : '只读'} · 切换为{next === 'rw' ? '读写' : '只读'}
+      {!p.writable ? <Lock size={13} /> : <Archive size={13} />}
+      {p.writable ? '整理中 · 归档锁定' : '已归档（只读）· 取消归档'}
     </button>
   )
 }
@@ -555,17 +638,40 @@ export function FilingLocations({ s }: { s: Store }) {
     </section>
   )
 }
-export function AlbumPanel({ s, item, done }: { s: Store; item?: Media; done: () => void }) {
-  const [name, edit] = useState(''),
+export function AlbumPanel({
+  s,
+  item,
+  batch,
+  suggestedDate,
+  done,
+}: {
+  s: Store
+  item?: Media
+  batch?: Media[]
+  suggestedDate?: string
+  done: () => void
+}) {
+  const seed = monthPrefix(suggestedDate ?? item?.date ?? batch?.[0]?.date)
+  const [name, edit] = useState(seed),
     [target, set] = useState('')
-  const options = [...s.spaces, ...s.folders].filter((p) => p.writable && (!item || compatible(item, p)))
+  const refItem = item ?? batch?.[0]
+  // Prefer writable parent mount root first (Plan A: peer-level album directories),
+  // then fall back to writable spaces.
+  const options = [...s.folders, ...s.spaces].filter((p) => p.writable && (!refItem || compatible(refItem, p)))
   const base = options.find((p) => p.id === target) ?? options[0]
   async function move(id: string) {
+    if (batch && batch.length > 0) {
+      if (!(await s.batchMove(batch, id))) return
+      done()
+      return
+    }
     if (item && !(await s.move(item, id))) return
     done()
     s.toast(item ? '已移动原件，可在待整理撤销' : '已创建相册')
   }
   const ro = item && (item.canFile === false || (showcase && !item.writable))
+  const activeList = s.albums.filter((a) => a.writable && (!refItem || compatible(refItem, a)))
+  const lockedList = s.albums.filter((a) => !a.writable && (!refItem || compatible(refItem, a)))
   return (
     <div className="filing">
       {item && (
@@ -573,9 +679,9 @@ export function AlbumPanel({ s, item, done }: { s: Store; item?: Media; done: ()
           <p>
             {ro
               ? '来源只读，无法移动或删除原件。'
-              : '更换相册会移动磁盘原件，保留收藏。仅可移到同一挂载和账号的读写相册。'}
+              : '更换相册会移动磁盘原件，保留收藏。已归档（只读）的相册需先取消归档才可移入。'}
           </p>
-          {s.albums.map((a) => (
+          {activeList.map((a) => (
             <button
               className="lineRow full"
               key={a.id}
@@ -585,13 +691,41 @@ export function AlbumPanel({ s, item, done }: { s: Store; item?: Media; done: ()
               <Folder size={17} />
               {a.name}
               <small>{a.context ?? [a.source, a.relative].filter(Boolean).join(' / ')}</small>
-              {!a.writable
-                ? '只读'
-                : (showcase ? s.groups[item.id] === a.id : item.collections?.includes(a.id))
-                  ? '当前'
-                  : ''}
+              {(showcase ? s.groups[item.id] === a.id : item.collections?.includes(a.id)) ? '当前' : ''}
             </button>
           ))}
+          {lockedList.length > 0 && (
+            <details className="archivedGroup">
+              <summary>
+                <Lock size={13} />
+                已归档 / 只读相册（{lockedList.length} 本）
+              </summary>
+              {lockedList.map((a) => (
+                <div className="archivedRow" key={a.id}>
+                  <span className="archivedName">
+                    <Lock size={13} />
+                    <span>{a.name}</span>
+                  </span>
+                  {a.canEnable ? (
+                    <button
+                      type="button"
+                      className="soft"
+                      disabled={s.waiting}
+                      onClick={() => {
+                        if (!confirm('取消归档「' + a.name + '」，设为可读写以便移入照片？')) return
+                        void s.run({ action: 'mode', id: a.id, previous: a.mode, mode: 'rw', confirmWrite: true })
+                      }}
+                    >
+                      <LockOpen size={13} />
+                      取消归档
+                    </button>
+                  ) : (
+                    <small>挂载只读</small>
+                  )}
+                </div>
+              ))}
+            </details>
+          )}
           {!ro && !showcase && (
             <button
               className="soft"
@@ -618,17 +752,18 @@ export function AlbumPanel({ s, item, done }: { s: Store; item?: Media; done: ()
               }
             }}
           >
-            <Choice id={base.id} options={options} choose={set} />
+            {options.length > 1 && <Choice id={base.id} options={options} choose={set} />}
             <input
               aria-label="新相册名称"
               required
+              autoFocus={!item}
               maxLength={100}
-              placeholder="新相册名称"
+              placeholder="例如 202612-跨年旅行"
               value={name}
               onChange={(e) => edit(e.target.value)}
             />
             <button className="primary" disabled={s.waiting || !name.trim()}>
-              {item ? '新建并移动' : '创建'}
+              {batch?.length ? `新建并移入 ${batch.length} 项` : item ? '新建并移动' : '创建平级相册'}
             </button>
           </form>
         ) : (
@@ -662,6 +797,7 @@ function Intake({ s, duplicateBackfill }: { s: Store; duplicateBackfill?: Duplic
   const [backfillScope, setBackfillScope] = useState('all')
   const [backfilling, setBackfilling] = useState(false)
   const [backfillMsg, setBackfillMsg] = useState('')
+  const [deviceFolder, setDeviceFolder] = useState(() => defaultDeviceFolder())
   const [target, choose] = useState(''),
     [dest, select] = useState(''),
     [range, pick] = useState('')
@@ -673,7 +809,11 @@ function Intake({ s, duplicateBackfill }: { s: Store; duplicateBackfill?: Duplic
   const albums = s.albums.filter((a) => a.base === base?.id && a.writable)
   const options = [...s.spaces, ...s.folders].filter((p) => p.writable && !p.managed)
   const current = options.find((p) => p.id === range) ?? options[0]
-  async function upload(input: HTMLInputElement) {
+  function updateDevice(next: string) {
+    setDeviceFolder(next)
+    if (!showcase && next.trim()) save('device-folder', next.trim())
+  }
+  async function upload(input: HTMLInputElement, fromFolder = false) {
     const files = Array.from(input.files ?? [])
     input.value = ''
     if (busy || showcase || !files.length || !base) return
@@ -684,6 +824,10 @@ function Intake({ s, duplicateBackfill }: { s: Store; duplicateBackfill?: Duplic
       failed = 0,
       detail = ''
     const album = albums.find((a) => a.id === dest)?.id
+    const pickedFolder = fromFolder
+      ? ((files[0] as File & { webkitRelativePath?: string }).webkitRelativePath?.split('/')[0]?.trim() || '')
+      : ''
+    const subfolder = !album ? pickedFolder || deviceFolder.trim() || undefined : undefined
     try {
       for (const [i, file] of files.entries()) {
         if (stop.current) break
@@ -693,6 +837,7 @@ function Intake({ s, duplicateBackfill }: { s: Store; duplicateBackfill?: Duplic
               action: 'start',
               space: base.id,
               album,
+              subfolder,
               name: file.name,
               bytes: file.size,
               client: await transferKey(file),
@@ -770,7 +915,7 @@ function Intake({ s, duplicateBackfill }: { s: Store; duplicateBackfill?: Duplic
       ) : base ? (
         <>
           <p>
-            上传至自建图库。不指定相册时，成功上传的原件会进入待整理。选取目录时只导入文件，不保留子目录层级。
+            上传至待整理目录：零碎照片自动按本机设备名建子文件夹，选择文件夹时保留原文件夹名，跨整个图库自动哈希去重。
           </p>
           <fieldset className="fileRow" disabled={busy}>
             <Choice
@@ -782,13 +927,24 @@ function Intake({ s, duplicateBackfill }: { s: Store; duplicateBackfill?: Duplic
               }}
             />
             <select aria-label="上传目标相册" value={dest} onChange={(e) => select(e.target.value)}>
-              <option value="">待整理</option>
+              <option value="">待整理（按设备/文件夹分目录）</option>
               {albums.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}
                 </option>
               ))}
             </select>
+            {!dest && (
+              <input
+                aria-label="本机设备文件夹名"
+                className="deviceField"
+                maxLength={48}
+                placeholder="设备文件夹名"
+                value={deviceFolder}
+                onChange={(e) => updateDevice(e.target.value)}
+                title="零碎上传会自动落盘到待整理里的这个设备子文件夹"
+              />
+            )}
             <label className="primary">
               选择照片和视频
               <input
@@ -796,7 +952,7 @@ function Intake({ s, duplicateBackfill }: { s: Store; duplicateBackfill?: Duplic
                 multiple
                 hidden
                 accept="image/*,video/*"
-                onChange={(e) => upload(e.target)}
+                onChange={(e) => upload(e.target, false)}
               />
             </label>
             <label className="soft">
@@ -806,7 +962,7 @@ function Intake({ s, duplicateBackfill }: { s: Store; duplicateBackfill?: Duplic
                 multiple
                 hidden
                 {...{ webkitdirectory: '' }}
-                onChange={(e) => upload(e.target)}
+                onChange={(e) => upload(e.target, true)}
               />
             </label>
           </fieldset>
@@ -900,12 +1056,31 @@ export function InboxView({
   paused: boolean
   liked: (m: Media) => boolean
   like: (m: Media) => void
-  create: () => void
+  create: (batch?: Media[], suggestedDate?: string) => void
   duplicateBackfill?: DuplicateBackfill
 }) {
   // Pause before the next source so a shortcut cannot affect another folder.
   const [item, next] = s.completed ? [] : s.items
-  const selected =
+  const [batchView, setBatchView] = useState(false)
+  const [pickedIds, setPickedIds] = useState<Set<string>>(() => new Set())
+  const [promoteOpen, setPromoteOpen] = useState(false)
+  const [promoteName, setPromoteName] = useState('')
+  const [promoteLock, setPromoteLock] = useState(false)
+
+  useEffect(() => {
+    s.setBatchLimit(batchView ? 200 : 24)
+  }, [batchView])
+
+  useEffect(() => {
+    setPickedIds((prev) => {
+      if (!prev.size) return prev
+      const valid = new Set(s.items.map((m) => m.id))
+      const nextSet = new Set([...prev].filter((id) => valid.has(id)))
+      return nextSet.size === prev.size ? prev : nextSet
+    })
+  }, [s.items])
+
+  const selected: Source | undefined =
     s.sources.find((opt) => opt.id === s.source) ??
     (s.source
       ? { id: s.source, name: showcase ? sourceName(s.source) : (s.completed?.name ?? '当前来源'), count: 0 }
@@ -928,13 +1103,80 @@ export function InboxView({
   useEffect(() => {
     if (s.completed && !s.waiting) keepButton.current?.focus({ preventScroll: true })
   }, [s.completed, s.waiting])
+  useEffect(() => {
+    setPromoteOpen(false)
+    setPromoteName('')
+    setPromoteLock(false)
+  }, [s.source])
   function finish(choice: 'keep' | 'remove') {
     search('')
     void s.finishFolder(choice)
   }
-  const albums = s.albums.filter((a) => a.name.toLowerCase().includes(filter.toLowerCase()))
-  const skip = () => s.count > 1 && s.run({ action: 'skip', media: item.id })
+
+  const pickedItems = useMemo(
+    () => s.items.filter((m) => pickedIds.has(m.id)),
+    [s.items, pickedIds],
+  )
+  const dateGroups = useMemo(() => {
+    const map = new Map<string, Media[]>()
+    for (const m of s.items) {
+      const key = m.date || '未知日期'
+      const arr = map.get(key)
+      if (arr) arr.push(m)
+      else map.set(key, [m])
+    }
+    return [...map.entries()].sort((a, b) => b[0].localeCompare(a[0]))
+  }, [s.items])
+
+  const activeTarget = batchView ? pickedItems[0] : item
+  const lower = filter.trim().toLowerCase()
+  const matchedAlbums = s.albums.filter(
+    (a) =>
+      !lower ||
+      a.name.toLowerCase().includes(lower) ||
+      (a.source?.toLowerCase().includes(lower) ?? false) ||
+      (a.relative?.toLowerCase().includes(lower) ?? false),
+  )
+  const writableAlbums = matchedAlbums.filter(
+    (a) => a.writable && !s.spaces.some((p) => p.id === a.base && !p.writable),
+  )
+  const archivedAlbums = matchedAlbums.filter(
+    (a) => !a.writable || s.spaces.some((p) => p.id === a.base && !p.writable),
+  )
+
+  function togglePick(id: string) {
+    setPickedIds((prev) => {
+      const nextSet = new Set(prev)
+      if (nextSet.has(id)) nextSet.delete(id)
+      else nextSet.add(id)
+      return nextSet
+    })
+  }
+  function toggleDay(dayItems: Media[]) {
+    setPickedIds((prev) => {
+      const nextSet = new Set(prev)
+      const allPicked = dayItems.every((m) => nextSet.has(m.id))
+      for (const m of dayItems) {
+        if (allPicked) nextSet.delete(m.id)
+        else nextSet.add(m.id)
+      }
+      return nextSet
+    })
+  }
+
+  async function moveToAlbum(albumId: string) {
+    if (batchView) {
+      if (!pickedItems.length) return
+      const res = await s.batchMove(pickedItems, albumId)
+      if (res?.moved?.length) setPickedIds(new Set())
+      return
+    }
+    if (item) await s.move(item, albumId)
+  }
+
+  const skip = () => s.count > 1 && item && s.run({ action: 'skip', media: item.id })
   const trash = () => {
+    if (!item) return
     if (!item.writable || item.canFile === false) {
       s.toast(item.live ? '实况照片受保护' : '来源只读，无法删除')
       return
@@ -950,6 +1192,7 @@ export function InboxView({
   }
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (batchView) return
       if (e.target instanceof HTMLElement) {
         if (e.target.matches('input,textarea,video,summary,[contenteditable]')) return
         if (e.target instanceof HTMLSelectElement) {
@@ -966,7 +1209,7 @@ export function InboxView({
         return
       }
       if (!item) return
-      const a = albums[Number(e.key) - 1]
+      const a = writableAlbums[Number(e.key) - 1]
       if (a && s.allowed(item, a)) void s.move(item, a.id)
       else if (
         e.key === 'ArrowRight' ||
@@ -984,12 +1227,98 @@ export function InboxView({
   })
   return (
     <section className="filing inboxPage">
-      <div className="heading">
+      <div className="heading inboxHeading">
         <h1>待整理</h1>
         <span role="status">剩余 {s.count} 项</span>
+        {s.items.length > 0 && !s.completed && (
+          <div className="inboxModeSwitch" role="group" aria-label="整理视图">
+            <button
+              type="button"
+              aria-pressed={!batchView}
+              onClick={() => setBatchView(false)}
+            >
+              <LayoutList size={14} />
+              逐张快筛
+            </button>
+            <button
+              type="button"
+              aria-pressed={batchView}
+              onClick={() => setBatchView(true)}
+            >
+              <Calendar size={14} />
+              按日期批量
+            </button>
+          </div>
+        )}
       </div>
       <div className="sortStage">
-        {item ? (
+        {batchView && s.items.length > 0 && !s.completed ? (
+          <div className="batchStage">
+            <div className="batchBar">
+              <span>
+                已选 <b>{pickedItems.length}</b> / {s.items.length} 项
+                {s.count > s.items.length ? `（本批加载前 ${s.items.length} 项）` : ''}
+              </span>
+              <div className="batchBarActions">
+                <button
+                  type="button"
+                  className="soft"
+                  onClick={() => setPickedIds(new Set(s.items.map((m) => m.id)))}
+                >
+                  全选当前
+                </button>
+                {pickedItems.length > 0 && (
+                  <button
+                    type="button"
+                    className="soft"
+                    onClick={() => setPickedIds(new Set())}
+                  >
+                    清空
+                  </button>
+                )}
+              </div>
+            </div>
+            {dateGroups.map(([day, dayItems]) => {
+              const allPicked = dayItems.every((m) => pickedIds.has(m.id))
+              return (
+                <div className="batchDay" key={day}>
+                  <div className="batchDayHead">
+                    <strong>{day}</strong>
+                    <small>{dayItems.length} 项</small>
+                    <button
+                      type="button"
+                      className="textBtn"
+                      onClick={() => toggleDay(dayItems)}
+                    >
+                      {allPicked ? '取消全选当天' : '全选当天'}
+                    </button>
+                  </div>
+                  <div className="batchGrid">
+                    {dayItems.map((m) => {
+                      const checked = pickedIds.has(m.id)
+                      return (
+                        <button
+                          type="button"
+                          key={m.id}
+                          className={'batchThumb' + (checked ? ' selected' : '')}
+                          aria-pressed={checked}
+                          onClick={() => togglePick(m.id)}
+                          title={m.title}
+                        >
+                          {m.poster ? <Poster url={m.poster} alt={m.title} /> : <Folder size={24} />}
+                          <span className="batchCheck" aria-hidden="true">
+                            {checked && <Check size={13} />}
+                          </span>
+                          {m.video && <em className="batchVideoTag">视频</em>}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        ) : item ? (
           <>
             <div
               className="sortPhoto"
@@ -1081,7 +1410,7 @@ export function InboxView({
       <section className="sortTools" aria-label="整理操作">
         {selected && (
           <div className="sourcePicker">
-            {selected.id && !/iPhone|安卓/.test(selected.name) ? (
+            {selected.id && !/iPhone|iPad|Android|安卓|Mac|Windows/.test(selected.name) ? (
               <Folder size={17} />
             ) : selected.id ? (
               <Smartphone size={17} />
@@ -1095,6 +1424,7 @@ export function InboxView({
               value={s.source}
               onChange={(e) => {
                 s.selectSource(e.target.value)
+                setPickedIds(new Set())
                 search('')
               }}
               disabled={s.waiting}
@@ -1112,105 +1442,244 @@ export function InboxView({
             </select>
           </div>
         )}
-        <div className="sortActions" role="group" aria-label="当前影像">
-          <button
-            disabled={s.waiting || s.count < 2 || !item}
-            onClick={skip}
-            title="跳过 · 空格"
-            aria-keyshortcuts="Space"
-          >
-            <ArrowRight size={20} />
-            跳过
-          </button>
-          <button
-            title="收藏 · F"
-            aria-pressed={!!item && liked(item)}
-            aria-keyshortcuts="F"
-            disabled={s.waiting || !item}
-            onClick={() => like(item)}
-          >
-            <Heart size={20} fill={item && liked(item) ? 'currentColor' : 'none'} />
-            收藏
-          </button>
-          <button
-            className="sortTrash"
-            title={trashLabel}
-            aria-label="移入回收站"
-            aria-keyshortcuts="Delete"
-            disabled={s.waiting || !item?.writable || item.canFile === false}
-            onClick={trash}
-          >
-            <Trash2 size={20} />
-            删除
-          </button>
-          <button
-            title="撤销移动 · Ctrl / ⌘ Z"
-            aria-keyshortcuts="Control+z Meta+z"
-            onClick={s.undo}
-            disabled={!s.undo || s.waiting}
-          >
-            <Undo2 size={20} />
-            撤销
-          </button>
-        </div>
-        {item && <p className="swipeHints">左右跳过　下滑收藏　上滑移入回收站</p>}
-        {item && (
+        {selected?.canPromote && s.source && !showcase && !s.completed && s.items.length > 0 && (
+          <div className="promoteCard">
+            {promoteOpen ? (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault()
+                  if (!promoteName.trim()) return
+                  const ok = await s.promote(s.source, promoteName.trim(), promoteLock)
+                  if (ok) setPromoteOpen(false)
+                }}
+              >
+                <p>将该文件夹内全部 {selected.count} 项直接转为完整相册（在总挂载下自动提升为平级目录，0 复制）：</p>
+                <input
+                  aria-label="相册名称"
+                  required
+                  maxLength={100}
+                  value={promoteName}
+                  onChange={(e) => setPromoteName(e.target.value)}
+                  placeholder="例如 202612-三亚旅行"
+                />
+                <label className="promoteCheck">
+                  <input
+                    type="checkbox"
+                    checked={promoteLock}
+                    onChange={(e) => setPromoteLock(e.target.checked)}
+                  />
+                  转换后立即归档锁定（设为只读）
+                </label>
+                <div className="fileRow">
+                  <button type="submit" className="primary" disabled={s.waiting || !promoteName.trim()}>
+                    确认转为相册
+                  </button>
+                  <button type="button" className="soft" onClick={() => setPromoteOpen(false)}>
+                    取消
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <button
+                type="button"
+                className="soft promoteBtn"
+                disabled={s.waiting}
+                onClick={() => {
+                  const prefix = monthPrefix(s.items[0]?.date)
+                  const initial = /^\d{6}-/.test(selected.name) ? selected.name : prefix + selected.name
+                  setPromoteName(initial)
+                  setPromoteOpen(true)
+                }}
+              >
+                <FolderUp size={15} />
+                整夹转为平级相册（{selected.count} 项）
+              </button>
+            )}
+          </div>
+        )}
+        {!batchView && (
+          <div className="sortActions" role="group" aria-label="当前影像">
+            <button
+              disabled={s.waiting || s.count < 2 || !item}
+              onClick={skip}
+              title="跳过 · 空格"
+              aria-keyshortcuts="Space"
+            >
+              <ArrowRight size={20} />
+              跳过
+            </button>
+            <button
+              title="收藏 · F"
+              aria-pressed={!!item && liked(item)}
+              aria-keyshortcuts="F"
+              disabled={s.waiting || !item}
+              onClick={() => like(item)}
+            >
+              <Heart size={20} fill={item && liked(item) ? 'currentColor' : 'none'} />
+              收藏
+            </button>
+            <button
+              className="sortTrash"
+              title={trashLabel}
+              aria-label="移入回收站"
+              aria-keyshortcuts="Delete"
+              disabled={s.waiting || !item?.writable || item.canFile === false}
+              onClick={trash}
+            >
+              <Trash2 size={20} />
+              删除
+            </button>
+            <button
+              title="撤销移动 · Ctrl / ⌘ Z"
+              aria-keyshortcuts="Control+z Meta+z"
+              onClick={s.undo}
+              disabled={!s.undo || s.waiting}
+            >
+              <Undo2 size={20} />
+              撤销
+            </button>
+          </div>
+        )}
+        {!batchView && item && <p className="swipeHints">左右跳过　下滑收藏　上滑移入回收站</p>}
+        {s.items.length > 0 && !s.completed && (
           <section className="destinations">
             <div className="fileRow">
-              <h2>移入相册</h2>
-              <button className="createDestination" onClick={create} disabled={s.waiting}>
+              <h2>
+                {batchView
+                  ? pickedItems.length
+                    ? `批量移入相册（已选 ${pickedItems.length} 项）`
+                    : '先在左侧勾选要归档的照片'
+                  : '移入相册'}
+              </h2>
+              <button
+                className="createDestination"
+                onClick={() =>
+                  create(
+                    batchView && pickedItems.length ? pickedItems : undefined,
+                    (batchView ? pickedItems[0]?.date : item?.date) ?? s.items[0]?.date,
+                  )
+                }
+                disabled={s.waiting}
+              >
                 <Plus size={16} />
-                新建
+                新建平级相册
               </button>
             </div>
             <p>
-              {item.canFile === false || (showcase && !item.writable)
+              {activeTarget && (activeTarget.canFile === false || (showcase && !activeTarget.writable))
                 ? '来源只读，无法移动或删除原件。'
-                : '选中相册会移动原件，保留收藏。'}
+                : '仅显示整理中（可写）的相册。已归档（只读）的相册默认折叠防误触。'}
             </p>
-            {s.albums.length > 6 && (
+            {s.albums.length > 4 && (
               <input
                 type="search"
-                placeholder="查找相册"
+                placeholder="查找相册（含已归档相册）"
                 aria-label="查找相册"
                 value={filter}
                 onChange={(e) => search(e.target.value)}
               />
             )}
             <div className="albumStrip">
-              {albums.map((a, i) => {
+              {writableAlbums.map((a, i) => {
                 const contents = s.sample.filter((m) => s.groups[m.id] === a.id)
                 const cover = contents[0]?.poster
-                const locked = !a.writable || s.spaces.some((p) => p.id === a.base && !p.writable)
+                const canMoveNow = batchView
+                  ? pickedItems.length > 0 && pickedItems.every((m) => s.allowed(m, a))
+                  : !!item && s.allowed(item, a)
                 return (
-                  <button
-                    key={a.id}
-                    disabled={s.waiting || !s.allowed(item, a)}
-                    onClick={() => s.move(item, a.id)}
-                  >
-                    {cover ? (
-                      <img src={cover} alt="" loading="lazy" />
-                    ) : (
-                      <span className="albumGlyph">
-                        <Folder size={19} />
+                  <div className="albumStripRow" key={a.id}>
+                    <button
+                      className="albumStripMain"
+                      disabled={s.waiting || !canMoveNow}
+                      onClick={() => void moveToAlbum(a.id)}
+                    >
+                      {cover ? (
+                        <img src={cover} alt="" loading="lazy" />
+                      ) : (
+                        <span className="albumGlyph">
+                          <Folder size={19} />
+                        </span>
+                      )}
+                      <span>
+                        {a.name}
+                        {a.context && <small title={a.context}>{a.context}</small>}
+                        <small>
+                          {showcase
+                            ? contents.length + ' 项'
+                            : [a.source, a.relative].filter(Boolean).join(' / ')}
+                        </small>
                       </span>
+                      {!batchView && i < 9 ? <kbd>{i + 1}</kbd> : null}
+                    </button>
+                    {!showcase && a.mode === 'rw' && (
+                      <button
+                        type="button"
+                        className="albumArchiveBtn"
+                        title={'归档锁定「' + a.name + '」（设为只读）'}
+                        aria-label={'归档锁定「' + a.name + '」'}
+                        disabled={s.waiting}
+                        onClick={() =>
+                          void s.run({ action: 'mode', id: a.id, previous: a.mode, mode: 'ro', confirmWrite: true })
+                        }
+                      >
+                        <Archive size={14} />
+                      </button>
                     )}
-                    <span>
-                      {a.name}
-                      {a.context && <small title={a.context}>{a.context}</small>}
-                      <small>
-                        {showcase
-                          ? contents.length + ' 项'
-                          : [a.source, a.relative].filter(Boolean).join(' / ')}
-                        {locked && ' · 只读'}
-                      </small>
-                    </span>
-                    {locked ? <Lock size={15} /> : i < 9 ? <kbd>{i + 1}</kbd> : null}
-                  </button>
+                  </div>
                 )
               })}
-              {!albums.length && <p>{filter ? '没有匹配的相册' : '新建相册后即可归档。'}</p>}
+              {!writableAlbums.length && (
+                <p>
+                  {lower
+                    ? '整理中的相册无匹配项，可在下方已归档区查找。'
+                    : '暂无整理中的可写相册，点右上角「新建平级相册」或在下方取消归档。'}
+                </p>
+              )}
             </div>
+            {archivedAlbums.length > 0 && (
+              <details className="archivedGroup" open={!!lower || undefined}>
+                <summary>
+                  <Lock size={13} />
+                  <span>已归档 / 只读相册（{archivedAlbums.length} 本）</span>
+                  <ChevronDown size={14} />
+                </summary>
+                <div className="archivedList">
+                  {archivedAlbums.map((a) => (
+                    <div className="archivedRow" key={a.id}>
+                      <span className="archivedName">
+                        <Lock size={13} />
+                        <span>
+                          <b>{a.name}</b>
+                          <small>{[a.source, a.relative].filter(Boolean).join(' / ')}</small>
+                        </span>
+                      </span>
+                      {a.canEnable ? (
+                        <button
+                          type="button"
+                          className="soft"
+                          disabled={s.waiting}
+                          onClick={() => {
+                            if (!confirm('取消归档「' + a.name + '」，设为可读写以便移入照片？')) return
+                            void s.run({
+                              action: 'mode',
+                              id: a.id,
+                              previous: a.mode,
+                              mode: 'rw',
+                              confirmWrite: true,
+                            })
+                          }}
+                        >
+                          <LockOpen size={13} />
+                          取消归档
+                        </button>
+                      ) : (
+                        <small className="archivedRo">挂载只读</small>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </details>
+            )}
           </section>
         )}
         {!s.completed && <Intake s={s} duplicateBackfill={duplicateBackfill} />}

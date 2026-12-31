@@ -175,12 +175,13 @@ def release_assets(version, sha, check):
                     for name in sorted(expected - {"SHA256SUMS.txt"})}
             (root / "SHA256SUMS.txt").write_text("".join(h + "  " + n + "\n" for n, h in sums.items()))
             notes = root / "notes.md"
-            notes.write_text(f"""[在线演示]({SITE}?v={version}#plugins) · [文件夹管理]({SITE}?v={version}#folders) · [升级与权限](https://github.com/{REPO}/blob/{tag}/docs/nas.md)
+            notes.write_text(f"""[在线演示]({SITE}?v={version}#inbox) · [文件夹管理]({SITE}?v={version}#folders) · [整理指南](https://github.com/{REPO}/blob/{tag}/docs/filing.md)
 
-- **修复单反高像素 JPG、老安卓手机补零 JPG 及 4K HEVC 视频在 OCR / 视频分段 / 画面检索中的 `decode` 解码失败**：
-  - 按容器内存配额动态调整 FFmpeg 进程数据段上限（512 MiB 以上容器对 4K 视频放宽至 352 MiB、增强 OCR 放宽至 256 MiB，256 MiB 小内存档维持原限制不变），解决 4K 10-bit HEVC（如大疆 MP4）和 1800 万像素以上单反 JPG 触发 `Out of memory` 的问题；
-  - 增强 OCR 模式对 2 MiB 以上高像素 JPG 自动启用 `-lowres 1`（半尺寸仍高于 2240px 目标边长，内存降为 1/4、速度提升约 3 倍）；
-  - 兼容部分老安卓相机在 JPEG `FFD9` 尾部追加 `00` 填充字节导致的 `jpeg_pipe` 非零退出，避免误判完好原图为损坏文件。
+- **全新「待整理」工作区（方案 A：设备/文件夹自动落盘 + 归档两态锁 + 按日期批量归档）**：
+  - **设备与文件夹自动落盘**：上传到待整理自建图库时，零碎选图自动按本机设备标识生成子文件夹（如 `iPhone-7a3f`、`Mac-9c12`，支持自定义并记住），选择整个文件夹上传时保留原文件夹名；跨整个自建图库所有子目录自动 SHA-256 去重。
+  - **归档两态显式锁定**：在「待整理」右侧仅默认展示整理中（可写）相册并支持一键归档锁回只读；已归档（只读）相册默认折叠至「已归档 / 只读相册」防误触（搜索自动展开），仅在用户手动点击「取消归档」并二次确认后才重新解锁可写，绝不自动解锁。
+  - **按日期批量整理与零摩擦新建平级相册**：新增「逐张快筛 / 按日期批量」切换，支持按天分组缩略图、一键全选当天、跨天多选批量移入；从待整理点「新建平级相册」默认指向可写父挂载根并按当前照片年月自动预填 `YYYYMM-` 前缀。
+  - **整夹转为平级相册**：选中某个待整理子文件夹时，支持一键原子提升为父目录下的平级完整相册（保留原媒体 ID、收藏与所有 AI 索引，零拷贝），并可选择转完立即归档锁定为只读。
 - NAS 和 Linux x86-64 使用 `ghcr.io/{REPO}:{version}`。已启用本地推理时同步更新 `ghcr.io/{REPO}:ai-{version}`。保留原配置、媒体挂载和数据目录。
 - macOS 14 起，Apple 芯片选 arm64，Intel 选 x64。Windows 10 2004 起选 x64 安装包，需 WebView2。
 """)
