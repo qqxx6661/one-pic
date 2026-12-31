@@ -1,6 +1,32 @@
 import { trackWorker } from './resources.mjs'
+import { readFileSync } from 'node:fs'
+import { totalmem } from 'node:os'
 import { join } from 'node:path'
 import { spawn } from 'node:child_process'
+
+function containerMemoryMiB() {
+  if (process.platform === 'linux') {
+    for (const file of ['/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes']) {
+      try {
+        const raw = readFileSync(file, 'utf8').trim()
+        if (raw && raw !== 'max') {
+          const bytes = Number(raw)
+          if (Number.isFinite(bytes) && bytes > 0 && bytes < totalmem() * 2) return bytes / (1024 * 1024)
+        }
+      } catch {}
+    }
+  }
+  return totalmem() / (1024 * 1024)
+}
+
+const spaciousContainer = containerMemoryMiB() >= 512
+
+export function workerDataLimitKb(tier = 'default') {
+  if (!spaciousContainer) return tier === 'enhanced' ? '147456' : tier === 'scene' ? '131072' : '98304'
+  if (tier === 'video' || tier === 'scene') return '360448'
+  if (tier === 'enhanced') return '262144'
+  return '163840'
+}
 
 // The bundled FFmpeg is built without external x86 assembler. Its remaining
 // inline SIMD paths produced non-deterministic pixels on Intel. Use the C
@@ -170,7 +196,7 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
               ...(video && !motion && !text && !semantic && size > 8 * 1024 * 1024
                 ? ['-readrate', '12', '-readrate_initial_burst', '0.1']
                 : []),
-              ...(!enhanced && type === 'image/jpeg' && size >= 131072 ? ['-lowres', '1'] : []),
+              ...(type === 'image/jpeg' && size >= (enhanced ? 2 * 1024 * 1024 : 131072) ? ['-lowres', '1'] : []),
               '-fd',
               win ? '0' : '3',
               '-i',
@@ -187,7 +213,7 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
           '-c',
           'ulimit -s 1024 && ulimit -d "$1" && shift && exec nice -n 15 "$@"',
           'onepic-preview',
-          enhanced ? '147456' : kind === 'scene' ? '131072' : '98304',
+          workerDataLimitKb(video ? 'video' : enhanced ? 'enhanced' : kind === 'scene' ? 'scene' : 'default'),
           ...command,
         ],
     {
@@ -212,9 +238,13 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
                 ? 'ocr'
                 : 'previews',
   )
-  const stop = () => child.kill('SIGKILL')
+  let killed = false
+  const stop = () => {
+    killed = true
+    child.kill('SIGKILL')
+  }
   signal.addEventListener('abort', stop, { once: true })
-  const timer = setTimeout(stop, motion ? 15000 : heif ? 12000 : 8000)
+  const timer = setTimeout(stop, motion ? 15000 : heif ? 12000 : video ? 12000 : 8000)
   try {
     let bytes = 0
     let info = ''
@@ -232,7 +262,18 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
       child.once('error', () => resolve(false))
       child.once('close', (code) => resolve(code === 0))
     })
-    if (!ok || signal.aborted || bytes > maxBytes) return null
+    // Some older Android cameras append trailing zero-padding after JPEG EOI,
+    // causing jpeg_pipe to exit non-zero after already encoding the complete frame.
+    const paddedJpegOk =
+      !ok &&
+      !killed &&
+      type === 'image/jpeg' &&
+      !video &&
+      !motion &&
+      !fingerprint &&
+      bytes > 4 &&
+      info.includes('No JPEG data found in image')
+    if ((!ok && !paddedJpegOk) || signal.aborted || bytes > maxBytes) return null
     const output = Buffer.concat(chunks)
     if (motion)
       return output.toString('ascii', 4, 8) === 'ftyp' && output.includes('mdat') ? { mp4: output } : null

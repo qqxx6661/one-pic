@@ -1,7 +1,7 @@
 // Scene boundaries are a small independent video index. No model, source path,
 // extracted movie or permanent frame cache is needed.
 import { spawn } from 'node:child_process'
-import { codecFlags } from './preview-worker.mjs'
+import { codecFlags, workerDataLimitKb } from './preview-worker.mjs'
 import { mediaIndex } from './media-index.mjs'
 import { trackWorker } from './resources.mjs'
 
@@ -73,7 +73,13 @@ export async function detectScenes(file, signal, startMs) {
     process.platform !== 'linux' ? 'ffmpeg' : '/bin/sh',
     process.platform !== 'linux'
       ? args
-      : ['-c', 'ulimit -s 1024 && ulimit -d 131072 && exec nice -n 15 ffmpeg "$@"', 'onepic-scenes', ...args],
+      : [
+          '-c',
+          'ulimit -s 1024 && ulimit -d "$1" && shift && exec nice -n 15 ffmpeg "$@"',
+          'onepic-scenes',
+          workerDataLimitKb('scene'),
+          ...args,
+        ],
     {
       windowsHide: true,
       stdio:

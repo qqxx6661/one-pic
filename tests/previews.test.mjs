@@ -402,3 +402,45 @@ test('only signed-in users can manage built-ins and see container paths, with co
   assert.equal((await call(api, { ...remove, plugin: 'trends', discard: false })).status, 400)
   assert.ok((await (await call(resources)).json()).history.length > 0)
 })
+
+test('renderFrame decodes trailing zero-padded JPEGs and scales worker data limits cleanly', async (t) => {
+  const { renderFrame, workerDataLimitKb } = await import('../server/preview-worker.mjs')
+  const { open: fsOpen } = await import('node:fs/promises')
+  const { execFileSync } = await import('node:child_process')
+  assert.ok(Number(workerDataLimitKb('video')) >= Number(workerDataLimitKb('default')))
+  assert.ok(Number(workerDataLimitKb('enhanced')) >= Number(workerDataLimitKb('default')))
+  const dir = await mkdtemp(join(tmpdir(), 'onepic-padjpg-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const clean = join(dir, 'clean.jpg')
+  const padded = join(dir, 'padded.jpg')
+  try {
+    execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=blue:s=64x64:d=1',
+      '-frames:v',
+      '1',
+      clean,
+    ])
+  } catch {
+    t.skip('ffmpeg not available')
+    return
+  }
+  const orig = await readFile(clean)
+  await writeFile(padded, Buffer.concat([orig, Buffer.alloc(64, 0)]))
+  const fh = await fsOpen(padded, 'r')
+  t.after(() => fh.close())
+  const frame = await renderFrame(
+    { handle: fh, size: orig.length + 64, type: 'image/jpeg', paired: false },
+    signal(),
+    'enhanced',
+  )
+  assert.ok(frame && frame.jpeg && frame.jpeg.length > 100)
+  assert.equal(frame.jpeg[0], 0xff)
+  assert.equal(frame.jpeg[1], 0xd8)
+  assert.equal(frame.jpeg.at(-2), 0xff)
+  assert.equal(frame.jpeg.at(-1), 0xd9)
+})

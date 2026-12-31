@@ -177,7 +177,10 @@ def release_assets(version, sha, check):
             notes = root / "notes.md"
             notes.write_text(f"""[在线演示]({SITE}?v={version}#plugins) · [文件夹管理]({SITE}?v={version}#folders) · [升级与权限](https://github.com/{REPO}/blob/{tag}/docs/nas.md)
 
-- **彻底瘦身视频 OCR 命中预览存储（零冗余 BLOB）**：视频「画面文字」不再把每条命中帧的 JPEG 重复写入 `library.sqlite`（同时省去每次命中额外的一次 FFmpeg 抽帧重编码），改为与视频画面检索一致，在 `/api/v1/ocr/:id/:atMs.jpg` 访问时按需实时抽帧返回；升级重启后 `reconcile()` 自动清理旧版遗留的视频 OCR 预览图并即时更新存储占用统计，大幅缩减数据库体积。
+- **修复单反高像素 JPG、老安卓手机补零 JPG 及 4K HEVC 视频在 OCR / 视频分段 / 画面检索中的 `decode` 解码失败**：
+  - 按容器内存配额动态调整 FFmpeg 进程数据段上限（512 MiB 以上容器对 4K 视频放宽至 352 MiB、增强 OCR 放宽至 256 MiB，256 MiB 小内存档维持原限制不变），解决 4K 10-bit HEVC（如大疆 MP4）和 1800 万像素以上单反 JPG 触发 `Out of memory` 的问题；
+  - 增强 OCR 模式对 2 MiB 以上高像素 JPG 自动启用 `-lowres 1`（半尺寸仍高于 2240px 目标边长，内存降为 1/4、速度提升约 3 倍）；
+  - 兼容部分老安卓相机在 JPEG `FFD9` 尾部追加 `00` 填充字节导致的 `jpeg_pipe` 非零退出，避免误判完好原图为损坏文件。
 - NAS 和 Linux x86-64 使用 `ghcr.io/{REPO}:{version}`。已启用本地推理时同步更新 `ghcr.io/{REPO}:ai-{version}`。保留原配置、媒体挂载和数据目录。
 - macOS 14 起，Apple 芯片选 arm64，Intel 选 x64。Windows 10 2004 起选 x64 安装包，需 WebView2。
 """)
