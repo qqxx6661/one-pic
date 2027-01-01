@@ -444,3 +444,44 @@ test('renderFrame decodes trailing zero-padded JPEGs and scales worker data limi
   assert.equal(frame.jpeg.at(-2), 0xff)
   assert.equal(frame.jpeg.at(-1), 0xd9)
 })
+
+test('primary JPEG boundary skips nested thumbnails, stuffed bytes, restarts and additional scans', async () => {
+  const { primaryJpegEnd } = await import('../server/preview-worker.mjs')
+  const image = Buffer.from('ffd8ffe10006ffd8ffd9ffda000200ff00d9ffd011ffda000201ffd9', 'hex')
+  assert.equal(primaryJpegEnd(Buffer.concat([image, image])), image.length)
+  assert.equal(primaryJpegEnd(image), image.length)
+  for (let i = 0; i < image.length; i++) assert.equal(primaryJpegEnd(image.subarray(0, i)), 0)
+  for (const input of ['ffd8ffd9', 'ffd8ffe10000ffd9', 'ffd8ffda0002aa', 'ffd8ffda0002ffd8ffd9'])
+    assert.equal(primaryJpegEnd(Buffer.from(input, 'hex')), 0)
+})
+
+test('fingerprints keep the first complete JPEG and ignore trailing camera data without editing the original', async (t) => {
+  const { renderFrame } = await import('../server/preview-worker.mjs')
+  const { execFileSync } = await import('node:child_process')
+  const { open } = await import('node:fs/promises')
+  const dir = await mkdtemp(join(tmpdir(), 'onepic-fingerprint-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'test.jpg')
+  try {
+    execFileSync('ffmpeg', ['-v','error','-f','lavfi','-i','color=c=blue:s=64x64:d=1','-frames:v','1',path])
+  } catch {
+    t.skip('ffmpeg not available')
+    return
+  }
+  const jpeg = await readFile(path)
+  const frame = async (bytes) => {
+    await writeFile(path, bytes)
+    const handle = await open(path, 'r')
+    try {
+      return await renderFrame({ handle, size: bytes.length, type: 'image/jpeg' }, signal(), 'duplicates')
+    } finally {
+      await handle.close()
+    }
+  }
+  const clean = await frame(jpeg)
+  assert.equal(clean?.pixels.length, 216)
+  const padded = Buffer.concat([jpeg, Buffer.alloc(22000, Buffer.from('ffd8ffda000200ffd9', 'hex'))])
+  assert.deepEqual(await frame(padded), clean)
+  assert.deepEqual(await readFile(path), padded)
+  assert.equal(await frame(Buffer.from('ffd8ffe10000ffd9', 'hex')), null)
+})

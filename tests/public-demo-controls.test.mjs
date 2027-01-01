@@ -39,6 +39,7 @@ test('public comparison pairs use only bundled images and respect visible folder
   assert.ok(demo.items().every((m) => allowed.has(m.url)))
   assert.equal(groups('exact').total, 2)
   assert.equal(groups('similar').total, 2)
+  assert.deepEqual(groups('similar').pairingExample, ['A.HEIC', 'A.MOV', 'A-old.jpeg'])
   assert.equal(new Set(groups('exact').items.map((m) => m.url)).size, 1)
   assert.equal(new Set(groups('similar').items.map((m) => m.url)).size, 2)
   const { entries, current } = demo.browse('2', '')

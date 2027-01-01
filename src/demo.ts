@@ -709,7 +709,12 @@ export function createDemo(samples: Media[], clock = Date.now) {
     page = Math.max(0, Math.min(page, matches.length - 1))
     const group = matches[page] ?? []
     if (anchor) group.sort((a, b) => Number(b.id === anchor.id) - Number(a.id === anchor.id))
-    return { items: group, total: matches.length, page, offset: 0, count: group.length }
+    return {
+      items: group, total: matches.length, page, offset: 0, count: group.length,
+      ...(group.some((item) => item.id === 's0-small') && {
+        pairingExample: ['A.HEIC', 'A.MOV', 'A-old.jpeg'],
+      }),
+    }
   }
   function preview() {
     return {

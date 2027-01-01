@@ -47,7 +47,37 @@ const formats = {
 }
 
 // Pass only a verified descriptor. No filesystem paths or playlist protocols.
-export async function renderFrame({ handle, size, type, paired }, signal, kind, atMs = 0) {
+// Locate the primary JPEG end marker, skipping length-delimited segments
+// (including EXIF thumbnails), stuffed bytes, restarts and progressive scans.
+export function primaryJpegEnd(data) {
+  if (data.length < 4 || data.readUInt16BE(0) !== 0xffd8) return 0
+  let offset = 2, entropy = false, scanned = false
+  while (offset < data.length) {
+    if (entropy) {
+      offset = data.indexOf(0xff, offset)
+      if (offset < 0) return 0
+    }
+    if (data[offset] !== 0xff) return 0
+    while (data[offset] === 0xff) offset++
+    const marker = data[offset++]
+    if (marker === 0xd9) return scanned ? offset : 0
+    if (entropy && (marker === 0 || (marker >= 0xd0 && marker <= 0xd7))) continue
+    if (!marker || marker === 0xd8 || offset + 2 > data.length) return 0
+    const length = data.readUInt16BE(offset)
+    if (length < 2 || offset + length > data.length) return 0
+    offset += length
+    entropy = marker === 0xda
+    if (entropy) scanned = true
+  }
+  return 0
+}
+
+export async function renderFrame(file, signal, kind, atMs = 0) {
+  return decodeFrame(file, signal, kind, atMs)
+}
+
+async function decodeFrame(file, signal, kind, atMs, primary) {
+  const { handle, size, type, paired } = file
   const enhanced = kind === 'enhanced'
   const faces = kind === 'faces'
   const text = kind === 'text' || enhanced
@@ -184,7 +214,7 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
               '-max_pixels',
               '64000000',
               '-protocol_whitelist',
-              'fd',
+              primary ? 'pipe' : 'fd',
               '-f',
               formats[type],
               ...(video && !motion && !text && !semantic && kind !== 'sample'
@@ -197,10 +227,7 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
                 ? ['-readrate', '12', '-readrate_initial_burst', '0.1']
                 : []),
               ...(type === 'image/jpeg' && size >= (enhanced ? 2 * 1024 * 1024 : 131072) ? ['-lowres', '1'] : []),
-              '-fd',
-              win ? '0' : '3',
-              '-i',
-              'fd:',
+              ...(primary ? ['-i', 'pipe:0'] : ['-fd', win ? '0' : '3', '-i', 'fd:']),
               '-map',
               video ? '0:V:0' : '0:v:0',
               ...encode,
@@ -218,7 +245,7 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
         ],
     {
       windowsHide: true,
-      stdio: win ? [handle.fd, 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe', handle.fd],
+      stdio: primary ? ['pipe', 'pipe', 'pipe'] : win ? [handle.fd, 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe', handle.fd],
       env: win ? process.env : { PATH: process.env.PATH, MALLOC_ARENA_MAX: '1', OMP_NUM_THREADS: '1' },
     },
   )
@@ -261,6 +288,10 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
     const ok = await new Promise((resolve) => {
       child.once('error', () => resolve(false))
       child.once('close', (code) => resolve(code === 0))
+      if (primary) {
+        child.stdin.on('error', stop)
+        child.stdin.end(primary)
+      }
     })
     // Some older Android cameras append trailing zero-padding after JPEG EOI,
     // causing jpeg_pipe to exit non-zero after already encoding the complete frame.
@@ -273,7 +304,25 @@ export async function renderFrame({ handle, size, type, paired }, signal, kind, 
       !fingerprint &&
       bytes > 4 &&
       info.includes('No JPEG data found in image')
-    if ((!ok && !paddedJpegOk) || signal.aborted || bytes > maxBytes) return null
+    if (signal.aborted || bytes > maxBytes || killed) return null
+    if (!ok && !paddedJpegOk) {
+      // Never trust partial raw pixels from a failed decoder. Retry once using
+      // only a structurally complete primary image on the verified descriptor.
+      if (primary || !fingerprint || type !== 'image/jpeg' || size > 16 * 1024 * 1024 ||
+          !info.includes('No JPEG data found in image')) return null
+      clearTimeout(timer)
+      signal.removeEventListener('abort', stop)
+      const data = Buffer.alloc(size)
+      for (let at = 0; at < size;) {
+        if (signal.aborted) return null
+        const { bytesRead } = await handle.read(data, at, size - at, at)
+        if (!bytesRead) return null
+        at += bytesRead
+      }
+      const end = primaryJpegEnd(data)
+      if (!end || end === size) return null
+      return decodeFrame(file, signal, kind, atMs, data.subarray(0, end))
+    }
     const output = Buffer.concat(chunks)
     if (motion)
       return output.toString('ascii', 4, 8) === 'ftyp' && output.includes('mdat') ? { mp4: output } : null

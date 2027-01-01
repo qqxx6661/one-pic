@@ -95,6 +95,14 @@ export async function library(
     CREATE UNIQUE INDEX temp.staging_ids ON staging(id);
     CREATE TEMP TABLE seen(rid INTEGER PRIMARY KEY);
     CREATE TEMP TABLE pairs(photo TEXT PRIMARY KEY,video TEXT UNIQUE)`)
+  // A third file may be a preserved edit. Only resolve the precise sibling
+  // pattern within one mount and one Apple ID. Never infer a pair from names alone.
+  db.function('onepic_old_sibling', { deterministic: true }, (photo, video, extra) => {
+    if (!photo || !video || !extra || dirname(photo) !== dirname(video) || dirname(photo) !== dirname(extra))
+      return 0
+    const stem = (p) => p.slice(0, -extname(p).length)
+    return Number(stem(photo) === stem(video) && stem(extra) === stem(photo) + '-old')
+  })
   const put = db.prepare(`INSERT INTO staging
     (id,path,name,type,bytes,modified,date,mount,version,sortTime,details,cid)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
@@ -299,6 +307,21 @@ export async function library(
           HAVING count(*)=2 AND photoId IS NOT NULL AND videoId IS NOT NULL`,
           )
           .run().changes
+        // Exactly two photos and one video. Keep the -old photo independently
+        // visible, including its album membership, favorites and recognition.
+        stats.live += db.prepare(`WITH triples AS (
+          SELECT mount,cid FROM media WHERE cid IS NOT NULL GROUP BY mount,cid
+          HAVING count(*)=3 AND sum(type IN ('video/quicktime','video/mp4'))=1
+        )
+        INSERT INTO pairs
+        SELECT p.id,v.id FROM triples t
+        JOIN media p USING(mount,cid)
+        JOIN media v USING(mount,cid)
+        JOIN media e USING(mount,cid)
+        WHERE p.type IN ('image/jpeg','image/heic','image/heif')
+          AND v.type IN ('video/quicktime','video/mp4')
+          AND e.type IN ('image/jpeg','image/heic','image/heif') AND e.id<>p.id
+          AND onepic_old_sibling(p.path,v.path,e.path)`).run().changes
       }
       db.exec(`UPDATE media SET motion=(SELECT video FROM pairs WHERE photo=media.id),
             parent=(SELECT photo FROM pairs WHERE video=media.id)

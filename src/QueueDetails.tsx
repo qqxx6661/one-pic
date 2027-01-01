@@ -145,6 +145,7 @@ type Group = {
   offset: number
   count: number
   items: Media[]
+  pairingExample?: string[]
   liveStatus?: LiveStatus
   liveSummary?: LiveSummary
   visualExact?: boolean
@@ -317,6 +318,14 @@ export function Comparisons({
               </div>
             )}
           </div>
+          {result.pairingExample && (
+            <details className="comparisonLiveNote">
+              <summary>实况照片有多个版本时怎样配对？</summary>
+              同一文件夹中，若同一个 Apple 标识只对应以下三个文件，
+              {result.pairingExample[0]} 与 {result.pairingExample[1]} 配对，
+              {result.pairingExample[2]} 仍可单独查看。仅文件名相同不会配对。
+            </details>
+          )}
           {liveMessage(exact, result.liveStatus, result.liveSummary) && (
             <p className="comparisonLiveNote">{liveMessage(exact, result.liveStatus, result.liveSummary)}</p>
           )}
