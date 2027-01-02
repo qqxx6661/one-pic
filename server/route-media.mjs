@@ -153,6 +153,23 @@ export async function handleMediaRoutes(ctx) {
     return true
   }
 
+  if (path === '/api/v1/map/points') {
+    if (req.method !== 'POST') return send(405), true
+    await catalog.prepare(true)
+    if (!valid()) return send(401), true
+    json(catalog.mapPoints(scope))
+    return true
+  }
+
+  if (path === '/api/v1/map/backfill') {
+    if (reader) return send(403), true
+    if (req.method !== 'POST') return send(405), true
+    await catalog.prepare(true)
+    if (!valid()) return send(401), true
+    json(catalog.startMapBackfill())
+    return true
+  }
+
   if (path === '/api/v1/media/query') {
     if (req.method !== 'POST') return send(405), true
     if (req.headers['content-type'] !== 'application/json') return send(415), true

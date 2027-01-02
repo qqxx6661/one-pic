@@ -34,7 +34,7 @@ export function applySecurityHeaders(res) {
   res.setHeader('X-Content-Type-Options', 'nosniff')
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; frame-ancestors 'none'; media-src 'self' blob:; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; base-uri 'none'",
+    "default-src 'self'; frame-ancestors 'none'; media-src 'self' blob:; img-src 'self' blob: data: https:; style-src 'self' 'unsafe-inline'; base-uri 'none'",
   )
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
 }

@@ -1,6 +1,6 @@
 # 在威联通 TS-464C 上运行 One Pic
 
-> 以下说明适用于 0.28.2。定时扫描、资源调度、断线恢复、索引清理和重建见[后台维护与验收](maintenance.md)。
+> 以下说明适用于 0.29.0。定时扫描、资源调度、断线恢复、索引清理和重建见[后台维护与验收](maintenance.md)。
 
 **适用配置**　[TS-464C](https://www.qnap.com.cn/zh-cn/product/ts-464c/specs/hardware) 的 Intel Celeron N5095 为四核四线程、64 位 x86。这里按 8 GB 内存、已运行 Immich 和 QTS 服务、使用 Container Station 3 来设计。只需要导入一份 `linux/amd64` 镜像。原型使用单进程 Node.js 和本机 SQLite，不需要另装数据库、Python、GPU 驱动或登录云端账号。
 

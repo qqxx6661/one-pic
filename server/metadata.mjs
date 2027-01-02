@@ -1,6 +1,24 @@
-// Read a bounded set of camera fields from the already verified descriptor.
-// Never retain the original EXIF block, GPS, serial numbers or free-form notes.
+// Read a bounded set of camera fields (plus optional GPS coordinates) from the
+// already verified descriptor. Never retain the original EXIF block, serial
+// numbers or free-form notes.
 const cap = 512 * 1024
+function validGps(lat, lon) {
+  if (
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lon) ||
+    Math.abs(lat) > 90 ||
+    Math.abs(lon) > 180 ||
+    (lat === 0 && lon === 0)
+  )
+    return {}
+  return { lat: Math.round(lat * 1e6) / 1e6, lon: Math.round(lon * 1e6) / 1e6 }
+}
+export function parseIso6709(value) {
+  if (typeof value !== 'string') return {}
+  const m = value.trim().match(/^([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)(?:[+-]\d+(?:\.\d+)?)?\/?$/)
+  if (!m) return {}
+  return validGps(Number(m[1]), Number(m[2]))
+}
 const uuid = (s) =>
   /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(s) && !/^0[-0]+$/.test(s)
     ? s.toLowerCase()
@@ -46,21 +64,43 @@ function tiff(block) {
     const count = Math.min(short(pos), 512)
     for (let i = 0, p = pos + 2; i < count && p + 12 <= block.length; i++, p += 12) {
       const type = short(p + 2)
+      const countVal = long(p + 4)
       const unit = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8][type]
-      const bytes = unit * long(p + 4)
+      const bytes = unit * countVal
       if (!bytes) continue
       const at = bytes <= 4 ? p + 8 : long(p + 8)
       if (at + bytes > block.length) continue
       const tag = short(p)
       if (type === 2) tags.set(tag, clean(block.toString('utf8', at, at + Math.min(256, bytes))))
       if (type === 3 || type === 4) tags.set(tag, type === 3 ? short(at) : long(at))
-      if (type === 5 && long(at + 4)) tags.set(tag, long(at) / long(at + 4))
+      if (type === 5) {
+        if (countVal === 1 && long(at + 4)) tags.set(tag, long(at) / long(at + 4))
+        else if (countVal === 3 && at + 24 <= block.length) {
+          const vals = []
+          for (let j = 0; j < 3; j++) {
+            const den = long(at + j * 8 + 4)
+            vals.push(den ? long(at + j * 8) / den : NaN)
+          }
+          if (vals.every(Number.isFinite)) tags.set(tag, vals)
+        }
+      }
       if (type === 7 && tag === 0x927c) tags.set(tag, block.subarray(at, at + bytes))
     }
     return tags
   }
   const root = table(long(4))
   const exif = table(Number(root.get(0x8769)))
+  const gpsIfd = table(Number(root.get(0x8825)))
+  let gps = {}
+  const latDms = gpsIfd.get(0x0002)
+  const lonDms = gpsIfd.get(0x0004)
+  if (Array.isArray(latDms) && Array.isArray(lonDms)) {
+    const latRef = String(gpsIfd.get(0x0001) ?? 'N').toUpperCase()
+    const lonRef = String(gpsIfd.get(0x0003) ?? 'E').toUpperCase()
+    const rawLat = latDms[0] + latDms[1] / 60 + latDms[2] / 3600
+    const rawLon = lonDms[0] + lonDms[1] / 60 + lonDms[2] / 3600
+    gps = validGps(latRef === 'S' ? -rawLat : rawLat, lonRef === 'W' ? -rawLon : rawLon)
+  }
   const text = (v) => (typeof v === 'string' ? v : undefined)
   const number = (v) => (typeof v === 'number' && v > 0 && v <= 1e6 ? v : undefined)
   const maker = exif.get(0x927c)
@@ -92,6 +132,7 @@ function tiff(block) {
     width: number(exif.get(0xa002)),
     height: number(exif.get(0xa003)),
     contentId,
+    ...gps,
   }
 }
 
@@ -189,6 +230,7 @@ function movieMeta(b) {
   }
   return {
     ...capture(tags.get('creationdate')),
+    ...parseIso6709(tags.get('location.ISO6709') || tags.get('location.iso6709')),
     make: tags.get('make'),
     model: tags.get('model'),
     contentId: uuid(tags.get('content.identifier')),
@@ -208,6 +250,13 @@ async function isoMedia(read, size, photo) {
         if (photo) return await heif(data, read)
         for (const [key, value] of Object.entries(movieMeta(data)))
           if (value !== undefined) result[key] = value
+      } else if (!photo && box.kind === '\xa9xyz' && to - from >= 6 && to - from <= 256) {
+        const data = await read(from, to - from)
+        const strLen = data.readUInt16BE(0)
+        if (4 + strLen <= data.length) {
+          const parsed = parseIso6709(data.toString('utf8', 4, 4 + strLen))
+          if (parsed.lat !== undefined) Object.assign(result, parsed)
+        }
       } else if (!photo && ((box.kind === 'moov' && level === 0) || (box.kind === 'udta' && level === 1))) {
         await visit(from, to, level + 1)
       }

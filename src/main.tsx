@@ -5,6 +5,7 @@ import { AlbumsView } from './components/AlbumsView'
 import { SearchView } from './components/SearchView'
 import { GalleryGrid } from './components/GalleryGrid'
 import { PeoplePanel } from './People'
+import { MapView } from './MapView'
 import { desktop } from './library'
 import { version as appVersion } from '../package.json'
 import { useInference, usePictureSearch } from './Inference'
@@ -28,6 +29,7 @@ import {
   X,
   HardDrive,
   Folder,
+  MapPin,
   Plus,
   Check,
   UserRound,
@@ -77,11 +79,13 @@ import './overview.css'
 import { Accounts, FolderAccess, AccountGate, MyAccount, type User } from './Accounts'
 
 import './journal.css'
+import './extras.css'
 
 const primary = [
   ['图库', Images],
   ['相册', Albums],
   ['人物', ScanFace],
+  ['地图', MapPin],
   ['视频', Video],
   ['收藏', Heart],
 ] as const
@@ -122,6 +126,7 @@ const links: Record<Page, string> = {
   待整理: '#inbox',
   相册: '#albums',
   人物: '#people',
+  地图: '#map',
   文件夹管理: '#folders',
   超级搜索: '#search',
   资源监控: '#resources',
@@ -272,10 +277,12 @@ function App({
   const searchHint = {
     画面: '描述你记得的画面',
     文字: '输入画面中的文字',
+    相册: '输入相册或文件夹名',
     文件名: '文件名',
     全部: [
       (!managed || hasVision) && '画面',
       flags.ocr && (!managed || ocr.status?.engine) && '文字',
+      '相册',
       '文件名',
     ]
       .filter(Boolean)
@@ -285,6 +292,7 @@ function App({
   const videoIndex = ai.clips.status?.installed ? (ai.clips.status.counts.complete ?? 0) : 0
   const visual = disk && page === '超级搜索' && mode === '画面' && hasVision
   const [broad, setBroad] = useState(false)
+  const [composing, setComposing] = useState(false)
   const searchable = !!(
     ai.status?.online &&
     (reader || photoIndex + videoIndex > 0 || ai.clips.status?.current?.done)
@@ -295,6 +303,7 @@ function App({
     lock,
     broad,
     [ai.status?.installed, ai.clips.status?.installed].join(),
+    composing,
   )
   const lookup = disk && page === '超级搜索' && flags.ocr && (mode === '全部' || mode === '文字')
   const matches = useTextHits(lookup ? ocr : undefined, q)
@@ -612,10 +621,28 @@ function App({
     }
   }
   const hitOrder = [...new Map(hits.map((hit) => [hit.item.id, hit.item])).values()]
+  const albumTerms =
+    page === '超级搜索' && (mode === '全部' || mode === '相册')
+      ? q.trim().toLowerCase().split(/\s+/).filter(Boolean)
+      : []
+  const matchedAlbums = albumTerms.length
+    ? books
+        .filter((a) => {
+          const hay = [a.name, a.group, a.context, a.relative].filter(Boolean).join(' ').toLowerCase()
+          return albumTerms.every((term) => hay.includes(term))
+        })
+        .map((a) => ({
+          album: a,
+          count: disk ? undefined : a.ids.length,
+          cover: disk ? undefined : all.find((m) => a.ids.includes(m.id))?.poster,
+        }))
+    : []
   const totalVideo = disk ? catalog.videos : visible.filter((m) => m.video).length
   const totalItems = disk ? catalog.total : visible.length
   const reading = disk && (busy || (catalog.waiting && !all.length))
-  const totalHits = visual ? hits.length : disk ? catalog.total + hits.length - nameHits : hits.length
+  const totalHits =
+    (visual ? hits.length : disk ? catalog.total + hits.length - nameHits : hits.length) +
+    matchedAlbums.length
   useEffect(() => {
     if (catalog.restarted) setFocus(null)
   }, [catalog.restarted])
@@ -636,7 +663,7 @@ function App({
     if (showcase && next === '文件夹管理') resetFolders((v) => v + 1)
     setDrawer(false)
     setJumped(undefined)
-    if (disk && (next === '相册' || next === '收藏')) shared.sync()
+    if (disk && (next === '相册' || next === '收藏' || next === '超级搜索')) shared.sync()
     setSelection({})
     selectPanel()
     setPluginTab(discover ? '未安装' : '已安装')
@@ -875,6 +902,11 @@ function App({
             value={q}
             maxLength={disk ? 256 : undefined}
             placeholder={'超级搜索 · ' + (mac ? '文件名' : searchHint)}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={(e) => {
+              setComposing(false)
+              setQ((e.target as HTMLInputElement).value)
+            }}
             onChange={(e) => {
               setQ(e.target.value)
               if (page !== '超级搜索') go('超级搜索')
@@ -963,7 +995,7 @@ function App({
               name === '人物'
                 ? !!ai.faces.status?.installed
                 : reader
-                  ? ['图库', '视频', '收藏', '相册', '待整理', '超级搜索'].includes(name)
+                  ? ['图库', '视频', '收藏', '相册', '地图', '待整理', '超级搜索'].includes(name)
                   : managed ||
                     ((!mac || name !== '插件中心') && !['资源监控', '账号管理', '待整理'].includes(name)),
             )
@@ -1154,6 +1186,15 @@ function App({
             enterAlbum={enterAlbum}
           />
         )}
+        {page === '地图' && (
+          <MapView
+            disk={disk}
+            reader={reader}
+            demoItems={demoItems}
+            lock={lock}
+            open={open}
+          />
+        )}
         {page === '超级搜索' && (
           <SearchView
             disk={disk}
@@ -1185,13 +1226,18 @@ function App({
             personalCount={personal.length}
             flags={flags}
             picturesLoading={pictures.loading}
-            picturesError={!!pictures.error}
+            picturesError={pictures.error}
             lookup={lookup}
             matchesLoading={matches.loading}
             matchesError={!!matches.error}
             catalogError={!!catalog.error}
             hits={hits}
             hitOrder={hitOrder}
+            matchedAlbums={matchedAlbums}
+            openAlbum={(a) => {
+              go('相册')
+              enterAlbum(a.id ?? a.name)
+            }}
             demoFlags={demoFlags}
             open={open}
             openVisionSetup={() => {

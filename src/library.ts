@@ -22,6 +22,7 @@ export type Media = {
     height?: number
   }
   live?: { id: string; title: string; bytes: number; url: string; fallback?: string }
+  gps?: { lat: number; lon: number }
   location?: string
   sampleText?: string
   tags?: string
@@ -59,11 +60,11 @@ export type Album = {
   mount?: string
   relative?: string
 }
-export type Mode = '全部' | '画面' | '文字' | '文件名'
+export type Mode = '全部' | '画面' | '文字' | '相册' | '文件名'
 export type Feature = 'scenes' | 'vision' | 'ocr' | 'summary'
 export type Features = Record<Feature, boolean>
 export type Hit = { item: Media; at?: number; scene?: Scene; channel?: string }
-export const modeList: Mode[] = ['全部', '画面', '文字', '文件名']
+export const modeList: Mode[] = ['全部', '画面', '文字', '相册', '文件名']
 
 declare global {
   interface Window {
@@ -137,6 +138,10 @@ const clips: Record<number, [string, [number, string][]]> = {
 }
 export const samples: Media[] = [0, 1, 2, 4, 3, 5, 6, 7, 8, 9, 12, 11, 10, 14, 13, 17, 15, 16].map((i) => {
   const clip = clips[i]
+  const gps =
+    i < 9
+      ? { lat: +(35.304 + (i % 5) * 0.0045).toFixed(6), lon: +(139.482 + Math.floor(i / 3) * 0.012).toFixed(6) }
+      : { lat: +(46.535 + ((i - 9) % 5) * 0.009).toFixed(6), lon: +(12.115 + Math.floor((i - 9) / 3) * 0.018).toFixed(6) }
   return {
     id: 's' + i,
     origin: 'sample',
@@ -145,6 +150,7 @@ export const samples: Media[] = [0, 1, 2, 4, 3, 5, 6, 7, 8, 9, 12, 11, 10, 14, 1
     video: !!clip,
     poster: poster(i),
     url: asset(i + (clip ? '.mp4' : '.webp')),
+    gps,
     location: i < 9 ? '日本 · 镰仓' : '意大利 · 多洛米蒂',
     date: i < 9 ? '2026-06-14' : '2026-06-08',
     seconds: clip ? 16 : undefined,

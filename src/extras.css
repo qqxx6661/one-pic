@@ -1,0 +1,416 @@
+/* Super Search: Matched Albums */
+.searchAlbums {
+  margin: 14px 0 20px;
+}
+.searchSectionTitle {
+  font: 600 15px/1.4 var(--serif);
+  margin: 0 0 10px;
+  color: var(--secondary);
+}
+.searchAlbumGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.searchAlbumCard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  text-align: left;
+  transition: border-color 0.15s, background 0.15s;
+}
+.searchAlbumCard:hover {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+.searchAlbumCover {
+  width: 46px;
+  height: 46px;
+  flex: none;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--pale);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+.searchAlbumCover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.searchAlbumMeta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.searchAlbumMeta strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.searchAlbumMeta small {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* System Logs panel inside Resources */
+.logControls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.logLevelGroup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.logToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.logActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.logActions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+.logList {
+  max-height: 340px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 6px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.logRow {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--pale);
+}
+.logRow:last-child {
+  border-bottom: none;
+}
+.logRow time {
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.logBadge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+.logBadge-error {
+  background: var(--danger-soft, rgba(220, 38, 38, 0.16));
+  color: var(--danger, #dc2626);
+}
+.logBadge-warn {
+  background: rgba(217, 119, 6, 0.16);
+  color: #d97706;
+}
+.logBadge-info {
+  background: var(--tint);
+  color: var(--accent);
+}
+.logBadge-debug {
+  background: var(--pale);
+  color: var(--muted);
+}
+.logMod {
+  flex: none;
+  color: var(--secondary);
+}
+.logMsg {
+  min-width: 0;
+  word-break: break-word;
+  color: var(--ink);
+}
+.logMeta {
+  margin-left: 6px;
+  color: var(--muted);
+}
+
+/* Interactive Photo Map View */
+.mapPage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mapToolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.mapSourceSelect {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 13px;
+  color: var(--secondary);
+}
+.mapSourceSelect select {
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  outline: none;
+}
+.mapCustomUrl {
+  min-width: 220px;
+  flex: 1 1 240px;
+  max-width: 420px;
+}
+.mapToolbarRight {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mapToolbarRight button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.mapBackfillBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 13px;
+  color: var(--secondary);
+}
+.mapBackfillBar span {
+  flex: 1;
+  min-width: 200px;
+}
+.mapCanvas {
+  position: relative;
+  width: 100%;
+  height: clamp(360px, 60vh, 660px);
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--pale);
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.mapCanvas:active {
+  cursor: grabbing;
+}
+.mapTileLayer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.mapTileLayer img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  will-change: transform;
+  max-width: none;
+}
+.mapOfflineGrid {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.mapOfflineGrid line {
+  stroke: var(--line);
+  stroke-dasharray: 4 4;
+}
+.mapOfflineGrid text {
+  fill: var(--muted);
+  font-size: 11px;
+}
+.mapPins {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.mapCluster {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin-left: -24px;
+  margin-top: -24px;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 12px;
+  border: 2.5px solid #fff;
+  background: var(--surface);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  pointer-events: auto;
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+.mapCluster.active {
+  border-color: var(--accent);
+  z-index: 3;
+}
+.mapClusterThumb {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--pale);
+  color: var(--accent);
+}
+.mapClusterThumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.mapClusterCount {
+  position: absolute;
+  top: -8px;
+  right: -9px;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  line-height: 20px;
+  text-align: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+.mapZoomControls {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 4;
+}
+.mapZoomControls button {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+.mapEmptyOverlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 8px;
+  text-align: center;
+  padding: 20px;
+  color: var(--secondary);
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  pointer-events: none;
+}
+.mapDrawer {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 12px 14px;
+}
+.mapDrawerHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.mapDrawerHead strong {
+  display: block;
+  font-size: 15px;
+}
+.mapDrawerHead small {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.mapDrawerGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+  max-height: 280px;
+  overflow: auto;
+}
+.mapDrawerCard {
+  position: relative;
+  aspect-ratio: 1;
+  padding: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--pale);
+  display: grid;
+  place-items: center;
+}
+.mapDrawerCard img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+@media (max-width: 860px) {
+  .mapToolbarRight {
+    margin-left: 0;
+  }
+  .mapCanvas {
+    height: clamp(300px, 52vh, 480px);
+  }
+  .mapDrawerGrid {
+    grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+  }
+}

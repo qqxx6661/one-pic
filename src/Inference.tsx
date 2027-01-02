@@ -464,16 +464,23 @@ export function EnhancedText({ ai }: { ai: Inference }) {
   )
 }
 
-export function usePictureSearch(on: boolean, q: string, lock: () => void, broad: boolean, sources: string) {
-  const [response, set] = useState<{ key: string; media: Media[]; error?: boolean }>()
-  const query = on ? q.trim() : ''
+export function usePictureSearch(
+  on: boolean,
+  q: string,
+  lock: () => void,
+  broad: boolean,
+  sources: string,
+  composing = false,
+) {
+  const [response, set] = useState<{ key: string; media: Media[]; error?: string }>()
+  const query = on && !composing ? q.trim() : ''
   const key = query ? JSON.stringify([query, broad, sources]) : ''
   useEffect(() => {
     set(undefined)
     if (showcase || !key) return
     const controller = new AbortController()
     const signal = controller.signal
-    const timer = window.setTimeout(async () => {
+    const run = async (attempt: number) => {
       try {
         const r = await fetch('/api/v1/search/vision', {
           method: 'POST',
@@ -482,13 +489,28 @@ export function usePictureSearch(on: boolean, q: string, lock: () => void, broad
           body: JSON.stringify({ query, broad }),
         })
         if (r.status === 401) return lock()
-        if (!r.ok) throw Error()
+        if (r.status === 409 && attempt === 0) {
+          await new Promise((res) => window.setTimeout(res, 650))
+          if (!signal.aborted) return run(1)
+          return
+        }
+        if (!r.ok) {
+          let msg = '画面检索暂不可用，请检查本地推理服务后重试。'
+          try {
+            const payload = await r.json()
+            if (payload?.error) msg = payload.error
+          } catch {}
+          if (!signal.aborted) set({ key, media: [], error: msg })
+          return
+        }
         const result = await r.json()
         if (!signal.aborted) set({ key, media: result.media })
       } catch {
-        if (!signal.aborted) set({ key, media: [], error: true })
+        if (!signal.aborted)
+          set({ key, media: [], error: '画面检索请求中断或网络异常，请稍后重试。' })
       }
-    }, 550)
+    }
+    const timer = window.setTimeout(() => void run(0), 550)
     return () => {
       clearTimeout(timer)
       controller.abort()
@@ -496,5 +518,5 @@ export function usePictureSearch(on: boolean, q: string, lock: () => void, broad
   }, [key, query, broad, lock])
   return key && response?.key === key
     ? { ...response, loading: false }
-    : { media: [], error: false, loading: !!key }
+    : { media: [], error: undefined as string | undefined, loading: !!key }
 }

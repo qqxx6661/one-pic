@@ -34,9 +34,35 @@ export async function handlePluginRoutes(ctx) {
     valid,
     send,
     json,
+    logger,
   } = ctx
   const { ocr, previews } = catalog
   const progress = () => ocr.status(req.headers['x-onepic-compact'] === '1' ? [] : undefined)
+
+  if (path === '/api/v1/logs') {
+    if (reader) return send(403), true
+    if (read) {
+      const url = new URL(req.url, 'http://localhost')
+      const level = url.searchParams.get('level') || undefined
+      const module = url.searchParams.get('module') || undefined
+      const limit = Number(url.searchParams.get('limit') || 200)
+      return json(logger.query({ level, module, limit })), true
+    }
+    if (req.method !== 'POST') return send(405), true
+    if (req.headers['content-type'] !== 'application/json') return send(415), true
+    const { data, error } = await readJson(req)
+    if (error || !data) return send(error || 400), true
+    if (!valid()) return send(401), true
+    if (data.action === 'level') {
+      if (!logger.setLevel(data.level)) return send(400), true
+      return json({ ok: true, level: logger.level() }), true
+    }
+    if (data.action === 'clear') {
+      logger.clear()
+      return json({ ok: true, level: logger.level() }), true
+    }
+    return send(400), true
+  }
 
   if (path === '/api/v1/tasks/failures') {
     if (req.method !== 'POST') return send(405), true
@@ -199,28 +225,55 @@ export async function handlePluginRoutes(ctx) {
       if (path === '/api/v1/search/vision') {
         const stop = new AbortController()
         res.once('close', () => stop.abort())
-        const results = await vision.search(data.query, stop.signal, data.broad, scope)
-        if (!valid()) return send(401), true
-        return (
-          json({
-            media: results
-              .map(({ id, version, atMs }) => {
-                const item = catalog.describe(id, scope)
-                if (item?.version !== version) return null
-                return atMs == null
-                  ? item
-                  : {
-                      ...item,
-                      atMs,
-                      poster: previews
-                        ? '/api/v1/video-frame/' + id + '/' + version + '/' + atMs + '.jpg'
-                        : item.poster,
-                    }
-              })
-              .filter(Boolean),
-          }),
-          true
-        )
+        try {
+          const results = await vision.search(data.query, stop.signal, data.broad, scope)
+          if (!valid()) return send(401), true
+          return (
+            json({
+              media: results
+                .map(({ id, version, atMs }) => {
+                  const item = catalog.describe(id, scope)
+                  if (item?.version !== version) return null
+                  return atMs == null
+                    ? item
+                    : {
+                        ...item,
+                        atMs,
+                        poster: previews
+                          ? '/api/v1/video-frame/' + id + '/' + version + '/' + atMs + '.jpg'
+                          : item.poster,
+                      }
+                })
+                .filter(Boolean),
+            }),
+            true
+          )
+        } catch (err) {
+          if (stop.signal.aborted) return true
+          if (err?.name === 'AbortError') {
+            send(
+              409,
+              JSON.stringify({ error: '已被新的搜索取代', code: 'superseded' }),
+              'application/json',
+            )
+            return true
+          }
+          logger?.warn('vision', 'search failed', {
+            status: err?.status || 503,
+            code: err?.code,
+            message: err?.message,
+          })
+          const status = [400, 409, 503, 504].includes(err?.status) ? err.status : 503
+          send(
+            status,
+            JSON.stringify({
+              error: err?.message || '画面检索暂不可用，请检查本地推理服务后重试',
+              code: err?.code || 'error',
+            }),
+            'application/json',
+          )
+          return true
+        }
       }
       if (path === '/api/v1/vision/batch') return json(await catalog.visionBatch(data)), true
       if (data.action === 'enhanced') {

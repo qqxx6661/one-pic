@@ -86,6 +86,72 @@ test('independent photo search respects folder scope, pause, deduplication, repl
   assert.equal((await lib.vision.search('dog', new AbortController().signal)).length, 1)
 })
 
+test('concurrent vision search supersedes stale query instead of failing with 409, and surfaces timeout/offline errors', async (t) => {
+  const { directory, database, password } = await fixture(t)
+  let failMode = null
+  const slowAi = {
+    status: ai.status,
+    async run(kind, data, signal) {
+      if (kind === 'text') {
+        if (failMode === 'timeout') {
+          throw Object.assign(Error('Inference timeout'), { code: 'ETIMEDOUT' })
+        }
+        if (failMode === 'offline') {
+          throw Error('Inference unavailable')
+        }
+        await sleep(90)
+        signal?.throwIfAborted()
+      }
+      const values = Array(768).fill(0)
+      values[data.toString() === '游泳' || data.toString() === 'tree' ? 1 : 0] = 1
+      return values
+    },
+  }
+  const app = await createApp({ directory, database, password, ai: slowAi, previewOptions })
+  await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve))
+  t.after(() => app.close())
+  const url = 'http://127.0.0.1:' + app.address().port
+  const post = (path, body, cookie = '') =>
+    fetch(url + '/api/' + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(cookie ? { cookie } : {}) },
+      body: JSON.stringify(body),
+    })
+  const cookie = (
+    await post('setup', { username: 'owner', code: password, password: 'AdminPassword123!' })
+  ).headers
+    .get('set-cookie')
+    .split(';')[0]
+  await app.warm()
+  assert.equal((await post('v1/inference', { action: 'install' }, cookie)).status, 200)
+  assert.equal((await post('v1/vision/batch', { action: 'start', scope: 'all' }, cookie)).status, 200)
+  await until(async () => {
+    const s = await (await fetch(url + '/api/v1/inference', { headers: { cookie } })).json()
+    return s.counts?.complete === 2
+  })
+
+  // Fire query #1 ("游") and immediately fire query #2 ("游泳") while #1 is still in flight
+  const firstPromise = post('v1/search/vision', { query: '游', broad: false }, cookie).catch(() => null)
+  await sleep(20)
+  const secondRes = await post('v1/search/vision', { query: '游泳', broad: false }, cookie)
+  assert.equal(secondRes.status, 200)
+  const secondData = await secondRes.json()
+  assert.equal(secondData.media.length, 1)
+  assert.equal(secondData.media[0].title, 'b.jpg')
+  await firstPromise
+
+  // Structured timeout & offline responses instead of opaque 500
+  failMode = 'timeout'
+  const timeoutRes = await post('v1/search/vision', { query: '游泳', broad: false }, cookie)
+  assert.equal(timeoutRes.status, 504)
+  assert.equal((await timeoutRes.json()).code, 'timeout')
+
+  failMode = 'offline'
+  const offlineRes = await post('v1/search/vision', { query: '游泳', broad: false }, cookie)
+  assert.equal(offlineRes.status, 503)
+  assert.equal((await offlineRes.json()).code, 'offline')
+})
+
 test('enhanced OCR can upgrade existing photos, preserves old text on empty output and counts logical bytes', async (t) => {
   const { directory, database } = await fixture(t)
   const engine = {

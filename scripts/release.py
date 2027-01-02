@@ -175,10 +175,17 @@ def release_assets(version, sha, check):
                     for name in sorted(expected - {"SHA256SUMS.txt"})}
             (root / "SHA256SUMS.txt").write_text("".join(h + "  " + n + "\n" for n, h in sums.items()))
             notes = root / "notes.md"
-            notes.write_text(f"""[在线演示]({SITE}?v={version}#inbox) · [文件夹管理]({SITE}?v={version}#folders) · [整理指南](https://github.com/{REPO}/blob/{tag}/docs/filing.md)
+            notes.write_text(f"""[在线演示]({SITE}?v={version}#map) · [超级搜索]({SITE}?v={version}#search) · [资源与日志]({SITE}?v={version}#resources) · [升级与权限](https://github.com/{REPO}/blob/{tag}/docs/nas.md)
 
-- **实况照片**　同一 Apple 标识下有同名照片、视频及一张同目录的 `-old` 编辑版时，主照片与视频配对。编辑版独立保留，其他歧义组合继续分开显示。
-- **照片查重**　修复部分 JPEG 在主图后附带相机数据时指纹生成失败的问题。可以重试失败条目，无需改写原件或重建全库索引。
+- **新增「照片地图（足迹）」视图与 EXIF / 视频 GPS 增量提取**：
+  - 自动提取照片 EXIF GPS（JPEG / HEIC / PNG / WebP）与视频 ISO6709 坐标（QuickTime / MP4），支持对升级前已有图库执行一键后台轻量位置回填（仅读文件头，不重跑缩略图或 AI 索引）；
+  - 左侧导航新增「地图」入口，支持点聚合、缩略图泡泡、点击查看该地点照片网格与大图，严格遵循普通账号权限隔离；
+  - 内置高德地图（自动 WGS-84 → GCJ-02 纠偏）、OpenStreetMap、自定义内网瓦片地址与纯离线坐标网格（零外网请求）四种底图模式。
+- **修复超级搜索「画面检索失败」并发竞态 Bug + 新增「相册」搜索维度**：
+  - 后端语义检索由粗暴 `409` 锁改为「新查询自动取代并排队等待旧推理完成」，前端补齐中文输入法合成期保护与清晰错误原因（超时/离线/禁用）；
+  - 超级搜索新增「相册」筛选并在「全部」结果顶部展示匹配相册卡片（例如搜索「游泳」直接命中含该词的相册）。
+- **新增 4 级结构化系统日志（`ERROR / WARN / INFO / DEBUG`）**：
+  - 支持环境变量 `ONEPIC_LOG_LEVEL` 初始化及管理员在「资源监控 → 系统日志」实时热切换级别（持久化生效、无需重启容器），内置敏感字段自动脱敏、内存环形队列查看、按级筛选与一键导出；消除服务端 500 静默吞错。
 - NAS 和 Linux x86-64 使用 `ghcr.io/{REPO}:{version}`。已启用本地推理时同步更新 `ghcr.io/{REPO}:ai-{version}`。保留原配置、媒体挂载和数据目录。
 - macOS 14 起，Apple 芯片选 arm64，Intel 选 x64。Windows 10 2004 起选 x64 安装包，需 WebView2。
 """)

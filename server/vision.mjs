@@ -1,6 +1,7 @@
 import { setImmediate as yieldTurn } from 'node:timers/promises'
 import { renderFrame } from './preview-worker.mjs'
 import { mediaIndex } from './media-index.mjs'
+import { defaultLogger } from './logger.mjs'
 
 const stepMs = 5000
 const model = 'siglip-multilingual-256-int8-443f7a60'
@@ -134,14 +135,16 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
     }
   }
 
-  let searching = false
+  let activeSearch = null
+  let searchTail = Promise.resolve()
   const photoChunk = db.prepare(`SELECT rowid,id,version,embedding FROM vision_jobs
     WHERE rowid>? AND model=? AND embedding IS NOT NULL ORDER BY rowid LIMIT 128`)
   const videoChunk = db.prepare(`SELECT v.rowid,v.id,j.version,v.atMs,v.embedding FROM video_vectors v
     JOIN video_jobs j ON v.id=j.id WHERE v.rowid>? AND j.model=? ORDER BY v.rowid LIMIT 128`)
   const reference = new Map()
   async function search(query, signal, broad = false, scope) {
-    if (!enabled() || searching) throw Object.assign(Error(), { status: 409 })
+    if (!enabled())
+      throw Object.assign(Error('尚未安装或启用画面检索插件'), { status: 409, code: 'disabled' })
     if (
       typeof broad !== 'boolean' ||
       typeof query !== 'string' ||
@@ -149,15 +152,56 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
       query.length > 256 ||
       query.includes('\0')
     )
-      throw Object.assign(Error(), { status: 400 })
-    searching = true
+      throw Object.assign(Error('搜索关键词无效'), { status: 400, code: 'invalid' })
+
+    // Supersede any previous in-flight semantic search instead of rejecting the
+    // newest query with 409 Conflict while the single-threaded AI worker finishes.
+    if (activeSearch) {
+      defaultLogger.debug('vision', 'superseding previous search')
+      activeSearch.abort()
+    }
+    const localAbort = new AbortController()
+    activeSearch = localAbort
+    const onExternalAbort = () => localAbort.abort()
+    if (signal?.aborted) localAbort.abort()
+    else signal?.addEventListener('abort', onExternalAbort, { once: true })
+
+    const prev = searchTail
+    let release
+    searchTail = new Promise((r) => {
+      release = r
+    })
+
+    const started = Date.now()
     try {
-      const label = /\p{Script=Han}/u.test(query) ? '一张图片' : 'an image'
-      const embedding = await workload.run('query', signal, async () => {
-        if (!broad && !reference.has(label))
-          reference.set(label, vector(await ai.run('text', Buffer.from(label), signal)))
-        return vector(await ai.run('text', Buffer.from(query.trim()), signal))
-      })
+      await prev
+      localAbort.signal.throwIfAborted()
+      if (!enabled())
+        throw Object.assign(Error('尚未安装或启用画面检索插件'), { status: 409, code: 'disabled' })
+      const effectiveSignal = localAbort.signal
+      const trimmed = query.trim()
+      const label = /\p{Script=Han}/u.test(trimmed) ? '一张图片' : 'an image'
+      defaultLogger.debug('vision', 'search start', { len: trimmed.length, broad })
+      let embedding
+      try {
+        embedding = await workload.run('query', effectiveSignal, async () => {
+          if (!broad && !reference.has(label))
+            reference.set(label, vector(await ai.run('text', Buffer.from(label), effectiveSignal)))
+          return vector(await ai.run('text', Buffer.from(trimmed), effectiveSignal))
+        })
+      } catch (err) {
+        if (effectiveSignal.aborted) throw err
+        if (err?.code === 'ETIMEDOUT') {
+          throw Object.assign(Error('画面检索推理超时，AI 模型可能正在加载或繁忙，请稍后重试'), {
+            status: 504,
+            code: 'timeout',
+          })
+        }
+        throw Object.assign(Error('本地推理服务暂不可用，请检查 AI 容器状态后重试'), {
+          status: 503,
+          code: 'offline',
+        })
+      }
       const baseline = broad ? null : reference.get(label)
       const top = []
       for (const [source, chunk] of [
@@ -166,7 +210,7 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
       ]) {
         let cursor = 0
         while (source.enabled()) {
-          signal.throwIfAborted()
+          effectiveSignal.throwIfAborted()
           const rows = chunk.all(cursor, model)
           if (!rows.length) break
           // Filter before scoring. Keep at most one frame batch of permission
@@ -217,7 +261,7 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
       }
       const results = []
       for (const { id, version, atMs } of top) {
-        if (!enabled() || signal.aborted) return []
+        if (!enabled() || effectiveSignal.aborted) return []
         const file = await open(id, version).catch(() => null)
         if (!file) continue
         await file.handle.close()
@@ -227,9 +271,16 @@ export function createVision(db, open, registry, mounts, workload, ai, render = 
             : hasFrame(id, version, atMs)
         if (valid) results.push(atMs == null ? { id, version } : { id, version, atMs })
       }
+      defaultLogger.info('vision', 'search completed', {
+        hits: results.length,
+        broad,
+        ms: Date.now() - started,
+      })
       return enabled() ? results : []
     } finally {
-      searching = false
+      signal?.removeEventListener('abort', onExternalAbort)
+      if (activeSearch === localAbort) activeSearch = null
+      release()
     }
   }
 

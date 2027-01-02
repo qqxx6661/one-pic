@@ -14,6 +14,7 @@ import { applySecurityHeaders, parseOrigin, serveStatic } from './route-http.mjs
 import { handleAuth } from './route-auth.mjs'
 import { handlePluginRoutes } from './route-plugins.mjs'
 import { handleMediaRoutes } from './route-media.mjs'
+import { createLogger, defaultLogger } from './logger.mjs'
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
 
@@ -30,6 +31,7 @@ export async function createApp({
   ai,
   maintenanceOptions,
   desktop,
+  logger,
 }) {
   if (desktop) {
     if (origin || mounts || !Array.isArray(directory) || !/^[a-f0-9]{64}$/.test(desktop.secret))
@@ -52,12 +54,14 @@ export async function createApp({
     throw Error(
       `Set ONEPIC_PASSWORD to at least ${minPasswordLength} characters before opening a private directory.`,
     )
+  const log = logger ?? (process.env.NODE_ENV === 'test' || process.argv.some((a) => a.includes('.test.')) ? createLogger({ silent: true }) : defaultLogger)
   const index = await readFile(join(dist, 'index.html'), 'utf8')
   const fresh = !!database && !existsSync(database)
   const catalog = directory
     ? await library(directory, database, recognizer, scanDelayMs, previewOptions, livePhotos, ai, {
         ...maintenanceOptions,
         folderManagement: true,
+        logger: log,
       })
     : null
   const resources = catalog && resourceReport(database, catalog.workload.sample, ai)
@@ -82,9 +86,18 @@ export async function createApp({
       return res.end()
     }
     applySecurityHeaders(res)
+    const startedAt = Date.now()
     const send = (code, body = '', type = 'text/plain') => {
       res.writeHead(code, { 'Content-Type': type })
       res.end(body)
+      const ms = Date.now() - startedAt
+      if (path.startsWith('/api/') && path !== '/api/v1/logs') {
+        if (code >= 500) log.error('http', 'api server error', { method: req.method, path, code, ms })
+        else if (code === 401 || code === 403)
+          log.warn('http', 'api access denied', { method: req.method, path, code, ms })
+        else if (ms >= 2000) log.warn('http', 'slow api request', { method: req.method, path, code, ms })
+        else log.debug('http', 'api request', { method: req.method, path, code, ms })
+      }
     }
     const path = req.url.split('?')[0]
     const read = req.method === 'GET' || req.method === 'HEAD'
@@ -116,6 +129,7 @@ export async function createApp({
       maintenanceOptions,
       send,
       json,
+      logger: log,
     }
     if (await handleAuth(baseCtx)) return
     if (!session) return send(401)
@@ -136,7 +150,13 @@ export async function createApp({
   }
 
   const app = createServer((req, res) =>
-    serve(req, res).catch(() => {
+    serve(req, res).catch((err) => {
+      const reqPath = req.url?.split('?')[0]
+      log.error('http', 'unhandled request error', {
+        method: req.method,
+        path: reqPath,
+        error: err,
+      })
       if (!res.headersSent) res.writeHead(500)
       res.end()
     }),
@@ -194,9 +214,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   process.once('SIGTERM', () => app.close())
   const port = Number(process.env.PORT || 4173)
   app.listen(port, origin ? '0.0.0.0' : '127.0.0.1', () => {
-    console.log(
-      `One Pic · ${directory || mounts ? '私人图库' : '示例模式'} · ${origin || 'http://127.0.0.1:' + port}`,
-    )
-    void app.warm?.()?.catch(() => {})
+    const line = `One Pic · ${directory || mounts ? '私人图库' : '示例模式'} · ${origin || 'http://127.0.0.1:' + port}`
+    console.log(line)
+    defaultLogger.info('server', 'listening', {
+      mode: directory || mounts ? 'private' : 'demo',
+      port,
+      logLevel: defaultLogger.level(),
+    })
+    void app.warm?.()?.catch((err) => defaultLogger.warn('scan', 'startup warm failed', { error: err }))
   })
 }

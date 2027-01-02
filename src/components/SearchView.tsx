@@ -1,7 +1,13 @@
 import type { ReactNode } from 'react'
-import { ChevronRight, Film, Play, Search } from 'lucide-react'
-import { mac, modeList, showcase, time, type Features, type Hit, type Media, type Mode } from '../library'
+import { ChevronRight, Film, Folder, Play, Search } from 'lucide-react'
+import { mac, modeList, showcase, time, type Album, type Features, type Hit, type Media, type Mode } from '../library'
 import { Poster } from '../Previews'
+
+export type AlbumMatch = {
+  album: Album
+  count?: number
+  cover?: string
+}
 
 type Props = {
   disk: boolean
@@ -33,13 +39,15 @@ type Props = {
   personalCount: number
   flags: Features
   picturesLoading: boolean
-  picturesError: boolean
+  picturesError?: string | false
   lookup: boolean
   matchesLoading: boolean
   matchesError: boolean
   catalogError: boolean
   hits: Hit[]
   hitOrder: Media[]
+  matchedAlbums?: AlbumMatch[]
+  openAlbum?: (album: Album) => void
   demoFlags: (item: Media) => Features
   open: (item: Media, at?: number, order?: Media[]) => void
   openVisionSetup: () => void
@@ -85,6 +93,8 @@ export function SearchView({
   catalogError,
   hits,
   hitOrder,
+  matchedAlbums = [],
+  openAlbum,
   demoFlags,
   open,
   openVisionSetup,
@@ -160,10 +170,14 @@ export function SearchView({
       )}
       {picturesLoading && (
         <p className="intro" role="status">
-          正在搜索相似画面…
+          正在搜索相似画面…（首次加载模型约需数秒）
         </p>
       )}
-      {picturesError && <p role="alert">画面检索暂不可用，请检查本地推理服务后重试。</p>}
+      {picturesError && (
+        <p role="alert">
+          {typeof picturesError === 'string' ? picturesError : '画面检索暂不可用，请检查本地推理服务后重试。'}
+        </p>
+      )}
       {disk && ocrProblem && <p className="intro">{ocrProblem}</p>}
       {!reader &&
         (managed ? !flags.ocr || !ocrEngine : !flags.scenes || !flags.ocr || !flags.vision) && (
@@ -193,6 +207,7 @@ export function SearchView({
       {lookup && matchesLoading && !hits.length && <p className="intro">正在查询画面文字…</p>}
       {q.trim() &&
         !hits.length &&
+        !matchedAlbums.length &&
         !picturesLoading &&
         !picturesError &&
         (!visual || searchable) &&
@@ -201,16 +216,51 @@ export function SearchView({
         !(lookup && (matchesLoading || matchesError)) && (
           <div className="empty">
             <Search />
-            <h2>{visual ? '已建立的索引中没有匹配画面' : '没有匹配结果'}</h2>
+            <h2>
+              {visual
+                ? '已建立的索引中没有匹配画面'
+                : mode === '相册'
+                  ? '没有名称匹配的相册'
+                  : '没有匹配结果'}
+            </h2>
             <p>
               {visual && !broad
                 ? '可以放宽匹配范围，或尝试其他描述。'
-                : mac
-                  ? '试试文件名中更短的关键词。'
-                  : '试试更短的关键词，或切换搜索范围。'}
+                : mode === '相册'
+                  ? '试试相册名中的部分关键词，例如年份或地点。'
+                  : mac
+                    ? '试试文件名中更短的关键词。'
+                    : '试试更短的关键词，或切换搜索范围。'}
             </p>
           </div>
         )}
+      {matchedAlbums.length > 0 && openAlbum && (
+        <section className="searchAlbums" aria-label="匹配的相册">
+          <h2 className="searchSectionTitle">相册（{matchedAlbums.length} 本）</h2>
+          <div className="searchAlbumGrid">
+            {matchedAlbums.map(({ album, count, cover }) => (
+              <button
+                key={album.id ?? album.name}
+                type="button"
+                className="searchAlbumCard"
+                onClick={() => openAlbum(album)}
+              >
+                <div className="searchAlbumCover">
+                  {cover ? <Poster url={cover} alt={album.name} /> : <Folder size={22} />}
+                </div>
+                <div className="searchAlbumMeta">
+                  <strong title={album.name}>{album.name}</strong>
+                  <small>
+                    {count !== undefined
+                      ? (album.group ? album.group + ' · ' : '') + count + ' 项'
+                      : album.relative || album.group || '点击打开相册'}
+                  </small>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
       <div className="results">
         {hits.map(({ item, scene, channel, at }) => (
           <button

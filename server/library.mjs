@@ -68,9 +68,18 @@ export async function library(
       bytes INTEGER NOT NULL, modified REAL NOT NULL, date TEXT NOT NULL
     )`)
   const fields = db.prepare('PRAGMA table_info(media)').all()
-  for (const name of ['mount', 'version', 'details', 'cid', 'motion', 'parent', 'sortTime'])
+  for (const name of ['mount', 'version', 'details', 'cid', 'motion', 'parent', 'sortTime', 'lat', 'lon', 'gps_checked'])
     if (!fields.some((field) => field.name === name))
-      db.exec('ALTER TABLE media ADD COLUMN ' + name + (name === 'sortTime' ? ' REAL' : ' TEXT'))
+      db.exec(
+        'ALTER TABLE media ADD COLUMN ' +
+          name +
+          (name === 'sortTime' || name === 'lat' || name === 'lon'
+            ? ' REAL'
+            : name === 'gps_checked'
+              ? ' INTEGER NOT NULL DEFAULT 0'
+              : ' TEXT'),
+      )
+  options.logger?.attachDb(db)
   const workload = createWorkload(db, {
     diskLow: space.diskLow,
     sample: previewOptions?.sample,
@@ -91,6 +100,7 @@ export async function library(
     DROP INDEX IF EXISTS media_video_order;
     CREATE INDEX IF NOT EXISTS timeline ON media(-sortTime,name,id) WHERE parent IS NULL;
     CREATE INDEX IF NOT EXISTS live_assets ON media(mount,cid) WHERE cid IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS media_gps ON media(lat,lon) WHERE parent IS NULL AND lat IS NOT NULL AND lon IS NOT NULL;
     CREATE TEMP TABLE staging AS SELECT * FROM media WHERE 0;
     CREATE UNIQUE INDEX temp.staging_ids ON staging(id);
     CREATE TEMP TABLE seen(rid INTEGER PRIMARY KEY);
@@ -104,8 +114,8 @@ export async function library(
     return Number(stem(photo) === stem(video) && stem(extra) === stem(photo) + '-old')
   })
   const put = db.prepare(`INSERT INTO staging
-    (id,path,name,type,bytes,modified,date,mount,version,sortTime,details,cid)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+    (id,path,name,type,bytes,modified,date,mount,version,sortTime,details,cid,lat,lon,gps_checked)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
   const keep = db.prepare('INSERT INTO seen VALUES(?)')
   const previous = db.prepare('SELECT rowid AS rid,version,mount,path,sortTime FROM media WHERE id=?')
   const get = db.prepare('SELECT * FROM media WHERE id=?')
@@ -225,7 +235,7 @@ export async function library(
           if (scanDelayMs && ++opened % 64 === 0) await sleep(workload.plan().scanMs)
           const { handle, stat, stamp } = await access(root, path)
           try {
-            const { contentId, ...metadata } = await readMetadata(handle, stat.size, type)
+            const { contentId, lat, lon, ...metadata } = await readMetadata(handle, stat.size, type)
             if (version(await handle.stat({ bigint: true })) !== stamp)
               throw Error('File changed during scan')
             const time = metadata.takenAt
@@ -245,6 +255,9 @@ export async function library(
               time,
               details === '{}' ? null : details,
               contentId ? key(contentId) : null,
+              lat ?? null,
+              lon ?? null,
+              1,
             ])
             if (prev) stats.updated++
             else stats.added++
@@ -377,7 +390,7 @@ export async function library(
     ready = true
   }
 
-  function present({ id, name, type, date, bytes, path, mount, version, details, motion, parent }, scope) {
+  function present({ id, name, type, date, bytes, path, mount, version, details, motion, parent, lat, lon }, scope) {
     const root = mounts.roots.find((r) => r.id === mount)
     const url = '/api/file/' + id
     const video = type.startsWith('video/')
@@ -400,6 +413,7 @@ export async function library(
           : (display ?? url),
       ...(tags.length > 0 && { collections: tags }),
       ...(details && { camera: JSON.parse(details) }),
+      ...(lat != null && lon != null && { gps: { lat, lon } }),
       ...(display && { display }),
       ...(clip && {
         live: {
@@ -676,7 +690,121 @@ export async function library(
     }
     return preparing
   }
+  let mapBackfillState = { running: false, done: 0, total: 0, found: 0 }
+  function mapPoints(scope) {
+    const whereScope = scope ? ' AND ' + scope.visible : ''
+    const sqlPrefix = scope ? scope.withRoots : ''
+    const args = scope ? [scope.json] : []
+    const rows = db
+      .prepare(
+        sqlPrefix +
+          `SELECT id,name,type,date,version,lat,lon FROM media
+           WHERE parent IS NULL AND lat IS NOT NULL AND lon IS NOT NULL ${whereScope}
+           ORDER BY -sortTime, id`,
+      )
+      .all(...args)
+    const pending = db
+      .prepare(
+        sqlPrefix +
+          `SELECT count(*) n FROM media WHERE parent IS NULL AND gps_checked=0 ${whereScope}`,
+      )
+      .get(...args).n
+    const usePreview = Boolean(previews?.installed)
+    const points = rows.map((r) => {
+      const video = r.type.startsWith('video/')
+      const display = isHeif(r.type) && previews ? '/api/v1/display/' + r.id + '/' + r.version + '.jpg' : undefined
+      return {
+        id: r.id,
+        lat: r.lat,
+        lon: r.lon,
+        date: r.date,
+        title: r.name,
+        video,
+        poster: usePreview
+          ? '/api/v1/previews/' + r.id + '/' + r.version + '.jpg'
+          : video
+            ? undefined
+            : (display ?? '/api/file/' + r.id),
+      }
+    })
+    return {
+      points,
+      total: points.length,
+      pending,
+      backfill: { ...mapBackfillState },
+    }
+  }
+  function startMapBackfill() {
+    if (mapBackfillState.running) return { ...mapBackfillState }
+    const total = db.prepare('SELECT count(*) n FROM media WHERE parent IS NULL AND gps_checked=0').get().n
+    if (!total) return { running: false, done: 0, total: 0, found: 0 }
+    mapBackfillState = { running: true, done: 0, total, found: 0 }
+    options.logger?.info('map', 'starting incremental gps backfill', { total })
+    const batchStmt = db.prepare(
+      'SELECT id,version,type FROM media WHERE parent IS NULL AND gps_checked=0 LIMIT 32',
+    )
+    const markStmt = db.prepare('UPDATE media SET lat=?, lon=?, gps_checked=1 WHERE id=? AND version=?')
+    const markOnlyStmt = db.prepare('UPDATE media SET gps_checked=1 WHERE id=?')
+    void (async () => {
+      try {
+        while (!closed) {
+          const rows = batchStmt.all()
+          if (!rows.length) break
+          const updates = []
+          for (const row of rows) {
+            if (closed) break
+            let lat = null,
+              lon = null
+            const openedFile = await openMedia(row.id, row.version).catch(() => null)
+            if (openedFile) {
+              try {
+                const meta = await readMetadata(openedFile.handle, openedFile.size, openedFile.type)
+                if (meta.lat !== undefined && meta.lon !== undefined) {
+                  lat = meta.lat
+                  lon = meta.lon
+                  mapBackfillState.found++
+                }
+              } catch {
+              } finally {
+                await openedFile.handle.close()
+              }
+              updates.push({ id: row.id, version: row.version, lat, lon, ok: true })
+            } else {
+              updates.push({ id: row.id, version: row.version, ok: false })
+            }
+            mapBackfillState.done++
+          }
+          if (!closed && updates.length) {
+            db.exec('BEGIN')
+            try {
+              for (const u of updates) {
+                if (u.ok) markStmt.run(u.lat, u.lon, u.id, u.version)
+                else markOnlyStmt.run(u.id)
+              }
+              db.exec('COMMIT')
+            } catch (err) {
+              db.exec('ROLLBACK')
+              throw err
+            }
+          }
+          await sleep(15)
+        }
+        options.logger?.info('map', 'gps backfill finished', {
+          done: mapBackfillState.done,
+          found: mapBackfillState.found,
+        })
+      } catch (err) {
+        options.logger?.error('map', 'gps backfill failed', { error: err })
+      } finally {
+        mapBackfillState.running = false
+      }
+    })()
+    return { ...mapBackfillState }
+  }
+
   return {
+    mapPoints,
+    startMapBackfill,
     ocr,
     vision,
     faces,

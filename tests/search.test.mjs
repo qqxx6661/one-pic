@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { samples, search, initialFeatures as flags } from '../src/library.ts'
+import { samples, search, modeList, initialFeatures as flags } from '../src/library.ts'
 
 test('text results point to specific scene times, separate from visual labels', () => {
   const hits = search(samples, '海边', '文字', flags)
@@ -24,4 +24,8 @@ test('imports surface filename matches only', () => {
   assert.equal(search(personal, '海边', '全部', flags)[0].channel, '文件名')
   assert.equal(search(personal, '海边', '画面', flags).length, 0)
   assert.equal(search(personal, '海边', '文字', flags).length, 0)
+})
+test('super search exposes album filter mode and demo samples include synthetic map coordinates', () => {
+  assert.ok(modeList.includes('相册'))
+  assert.equal(samples.every((s) => typeof s.gps?.lat === 'number' && typeof s.gps?.lon === 'number'), true)
 })

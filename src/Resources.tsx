@@ -1,4 +1,4 @@
-import { desktop } from './library'
+import { desktop, showcase } from './library'
 import { operation } from './operations'
 import { useEffect, useState } from 'react'
 import {
@@ -16,6 +16,10 @@ import {
   Folder,
   Database,
   ChartLine,
+  ScrollText,
+  RefreshCw,
+  Trash2,
+  Download,
 } from 'lucide-react'
 import type { Ocr } from './Ocr'
 import { Disclosure } from './Disclosure'
@@ -466,6 +470,7 @@ export function Resources({ ocr, folders }: { ocr: Ocr; folders: () => void }) {
       <Meters data={data} />
       <Trends data={data} points={data.history ?? []} />
       <Storage data={data} folders={folders} />
+      <SystemLogs lock={ocr.lock} />
       {previews && (
         <Disclosure
           title="缩略图缓存（核心内置）"
@@ -807,5 +812,206 @@ function Trends({ data, points }: { data: Report; points: Sample[] }) {
         {points.length < 2 ? '正在收集样本。' : ''}保留最近约 10 分钟。仅存于内存，服务重启后重新采样。
       </small>
     </section>
+  )
+}
+
+type LogEntry = {
+  seq: number
+  at: string
+  level: 'error' | 'warn' | 'info' | 'debug'
+  module: string
+  message: string
+  meta?: unknown
+}
+const LOG_LABELS = {
+  error: '仅 Error',
+  warn: 'Warn 及以上',
+  info: 'Info 及以上（默认）',
+  debug: 'Debug 全量',
+} as const
+
+function SystemLogs({ lock }: { lock: () => void }) {
+  const [level, setLevel] = useState<'error' | 'warn' | 'info' | 'debug'>('info')
+  const [filter, setFilter] = useState<'' | 'error' | 'warn' | 'info' | 'debug'>('')
+  const [entries, setEntries] = useState<LogEntry[]>([])
+  const [total, setTotal] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+
+  async function refresh(nextFilter = filter) {
+    if (showcase) {
+      setEntries([
+        {
+          seq: 1,
+          at: new Date().toISOString(),
+          level: 'info',
+          module: 'server',
+          message: '公开演示模式仅展示日志界面样例，不输出真实主机日志。',
+        },
+      ])
+      setTotal(1)
+      return
+    }
+    setBusy(true)
+    setErr('')
+    try {
+      const qs = new URLSearchParams({ limit: '200' })
+      if (nextFilter) qs.set('level', nextFilter)
+      const r = await fetch('/api/v1/logs?' + qs.toString(), { cache: 'no-store' })
+      if (r.status === 401) return lock()
+      if (!r.ok) throw Error()
+      const data = await r.json()
+      setLevel(data.level)
+      setEntries(data.entries ?? [])
+      setTotal(data.total ?? 0)
+    } catch {
+      setErr('暂时无法加载系统日志')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    void refresh(filter)
+  }, [filter])
+
+  async function changeLevel(next: 'error' | 'warn' | 'info' | 'debug') {
+    if (showcase) {
+      setLevel(next)
+      return
+    }
+    setBusy(true)
+    setErr('')
+    try {
+      const r = await fetch('/api/v1/logs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'level', level: next }),
+      })
+      if (r.status === 401) return lock()
+      if (!r.ok) throw Error()
+      setLevel(next)
+      await refresh(filter)
+    } catch {
+      setErr('日志级别保存失败')
+      setBusy(false)
+    }
+  }
+
+  async function clearLogs() {
+    if (showcase) {
+      setEntries([])
+      setTotal(0)
+      return
+    }
+    setBusy(true)
+    try {
+      const r = await fetch('/api/v1/logs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'clear' }),
+      })
+      if (r.status === 401) return lock()
+      if (r.ok) {
+        setEntries([])
+        setTotal(0)
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function exportLogs() {
+    const lines = entries
+      .map(
+        (e) =>
+          `[${e.at}] [${e.level.toUpperCase()}] [${e.module}] ${e.message}` +
+          (e.meta !== undefined ? ' ' + JSON.stringify(e.meta) : ''),
+      )
+      .join('\n')
+    const blob = new Blob([lines], { type: 'text/plain;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `onepic-logs-${level}.txt`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  return (
+    <Disclosure
+      icon={ScrollText}
+      title="系统日志"
+      status={level.toUpperCase()}
+      tone={level === 'debug' ? 'warn' : 'quiet'}
+      summary={`当前记录级别 ${LOG_LABELS[level]} · 内存保留 ${total} 条（自动脱敏）`}
+    >
+      <div className="logControls">
+        <div className="logLevelGroup">
+          <span className="subtle">记录级别（实时生效，无需重启）：</span>
+          <div className="speeds">
+            {(['error', 'warn', 'info', 'debug'] as const).map((lvl) => (
+              <button
+                key={lvl}
+                type="button"
+                aria-pressed={level === lvl}
+                disabled={busy}
+                onClick={() => void changeLevel(lvl)}
+              >
+                {lvl.toUpperCase()}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="logToolbar">
+          <div className="filters">
+            {([['', '全部'], ['error', 'Error'], ['warn', 'Warn'], ['info', 'Info'], ['debug', 'Debug']] as const).map(
+              ([val, label]) => (
+                <button
+                  key={val || 'all'}
+                  type="button"
+                  className={filter === val ? 'active' : ''}
+                  onClick={() => setFilter(val)}
+                >
+                  {label}
+                </button>
+              ),
+            )}
+          </div>
+          <div className="logActions">
+            <button type="button" className="soft" disabled={busy} onClick={() => void refresh(filter)}>
+              <RefreshCw size={14} />
+              刷新
+            </button>
+            <button type="button" className="soft" disabled={busy || !entries.length} onClick={exportLogs}>
+              <Download size={14} />
+              导出
+            </button>
+            <button type="button" className="soft" disabled={busy || !total} onClick={() => void clearLogs()}>
+              <Trash2 size={14} />
+              清空
+            </button>
+          </div>
+        </div>
+      </div>
+      {err && <p role="alert">{err}</p>}
+      <div className="logList" role="log" aria-live="polite">
+        {!entries.length ? (
+          <p className="subtle">当前筛选条件下暂无日志记录。</p>
+        ) : (
+          entries.map((e) => (
+            <div key={e.seq} className={'logRow log-' + e.level}>
+              <time>{e.at.slice(11, 23)}</time>
+              <span className={'logBadge logBadge-' + e.level}>{e.level.toUpperCase()}</span>
+              <code className="logMod">{e.module}</code>
+              <span className="logMsg">
+                {e.message}
+                {e.meta !== undefined && <code className="logMeta">{JSON.stringify(e.meta)}</code>}
+              </span>
+            </div>
+          ))
+        )}
+      </div>
+    </Disclosure>
   )
 }
